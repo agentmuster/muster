@@ -75,6 +75,17 @@ export function BackgroundButton(props: {background?: ThreadBackground; open: ()
   );
 }
 
+/** On phones, a line above the message box with what the agent is doing right now. */
+export function ActivityStrip(props: {activity?: string; running: boolean}) {
+  if (!props.running || !props.activity) return null;
+  return (
+    <div className="activity-strip" role="status" aria-live="polite">
+      <i className="background-spinner" aria-hidden="true" />
+      <span>{props.activity}</span>
+    </div>
+  );
+}
+
 /** A strip above the message box while background work runs. */
 export function BackgroundStrip(props: {background?: ThreadBackground; open: () => void}) {
   const label = backgroundLabel(props.background);

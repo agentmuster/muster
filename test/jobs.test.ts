@@ -19,7 +19,7 @@ process.env.MUSTER_WORKFLOW_PROJECTS = path.join(dir, 'workflow-projects');
 process.env.MUSTER_RESIDENT_GRACE_MS = '600';
 process.env.MUSTER_BACKGROUND_WATCH_MS = '150';
 
-const {Jobs} = await import('../server/jobs.js');
+const {Jobs, toolActivity} = await import('../server/jobs.js');
 const {takeover} = await import('../server/browser.js');
 const {processAlive} = await import('../server/process-tree.js');
 takeover.paused = false;
@@ -647,4 +647,14 @@ test('stopping background work ends the resident Pi and marks the work stopped',
   assert(!manager.residents.has(thread.id));
   assert(await waitFor(() => thread.background!.active === 0, 3000));
   assert.equal(thread.background!.items[0].state, 'stopped');
+});
+
+test('the activity line says what the agent is doing, without secrets', () => {
+  assert.equal(toolActivity('bash', {command: 'npm test\nnpm run lint'}, '/w'), 'Running npm test');
+  assert.equal(toolActivity('read', {path: '/w/src/export/accounts.js'}, '/w'), 'Reading src/export/accounts.js');
+  assert.equal(toolActivity('edit', {path: '/elsewhere/a.ts'}, '/w'), 'Editing /elsewhere/a.ts');
+  assert.equal(toolActivity('past_sessions_search', {query: 'export region'}, '/w'), 'Searching earlier sessions for “export region”');
+  assert.equal(toolActivity('mystery_tool', {}, '/w'), 'Using mystery_tool');
+  const secret = toolActivity('bash', {command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456" https://x'}, '/w');
+  assert(!secret.includes('sk-abcdefghijklmnopqrstuvwxyz123456'), secret);
 });

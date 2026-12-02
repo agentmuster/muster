@@ -3205,3 +3205,30 @@ img.mark {
     font-size: 14px;
   }
 }
+
+/* What the agent is doing, above the message box. Desktops show it in the thread header instead. */
+.activity-strip {
+  display: none;
+}
+@media (max-width: 620px) {
+  .activity-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin: 0 auto 6px;
+    padding: 7px 12px;
+    border: 1px solid #343b44;
+    border-radius: 10px;
+    background: #171b20;
+    color: #c9d2db;
+    font-size: 12.5px;
+  }
+  .activity-strip span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

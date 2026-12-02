@@ -438,6 +438,48 @@ const SYSTEM_PROMPT =
   'image, PDF, export, archive or command output saved to disk), call share_file with its path so it ' +
   'appears there too, and mention its path in your reply.';
 
+/** A line saying what the agent is doing, from a tool call: "Running npm test", "Reading src/app.ts". */
+export function toolActivity(tool: string, args: any, cwd: string) {
+  const text = (value: unknown, max = 90) => {
+    const line = String(value ?? '').split('\n').find(part => part.trim()) ?? '';
+    const clean = redact(line.trim().replace(/\s+/g, ' '));
+    return clean.length > max ? clean.slice(0, max - 1) + '…' : clean;
+  };
+  const file = (value: unknown) => {
+    const raw = String(value ?? '');
+    const relative = raw && path.isAbsolute(raw) ? path.relative(cwd, raw) : raw;
+    return text(relative && !relative.startsWith('..') ? relative : raw, 70);
+  };
+  switch (tool) {
+    case 'bash':
+      return args?.command ? 'Running ' + text(args.command) : 'Running a command';
+    case 'read':
+      return args?.path ? 'Reading ' + file(args.path) : 'Reading a file';
+    case 'edit':
+      return args?.path ? 'Editing ' + file(args.path) : 'Editing a file';
+    case 'write':
+      return args?.path ? 'Writing ' + file(args.path) : 'Writing a file';
+    case 'grep':
+    case 'find':
+    case 'ls':
+      return 'Looking through files' + (args?.pattern ? ' for ' + text(args.pattern, 50) : '');
+    case 'past_sessions_search':
+      return args?.query ? `Searching earlier sessions for “${text(args.query, 60)}”` : 'Searching earlier sessions';
+    case 'past_sessions_recent':
+      return 'Listing recent sessions';
+    case 'past_session_read':
+      return 'Reading an earlier session';
+    case 'ask_user_question':
+      return 'Asking you a question';
+    case 'browseros':
+      return 'Using the browser' + (args?.action ? ': ' + text(args.action, 30) : '');
+    case 'subagent':
+      return 'Starting a subagent';
+    default:
+      return 'Using ' + text(tool, 40);
+  }
+}
+
 /**
  * What every app-run Pi gets on top of the owner's own setup: the app's browser, files and module tools, and
  * the system prompt. BrowserOS neo MCP is disabled so browser work cannot bypass the takeover pause; that
@@ -972,7 +1014,7 @@ export class Jobs {
         this.extensionUi(live, record);
         return;
       case 'tool_execution_start': {
-        this.activity(live, 'Using ' + String(record.toolName));
+        this.activity(live, toolActivity(String(record.toolName), record.args, live.thread.cwd));
         if ((record.toolName === 'write' || record.toolName === 'edit') && typeof record.args?.path === 'string') {
           (live.pendingFiles ??= new Map()).set(String(record.toolCallId), record.args.path);
         }
@@ -1249,8 +1291,11 @@ export class Jobs {
   }
 
   private activity(live: Live, text: string) {
+    if (live.thread.run!.activity === text) return;
     live.thread.run!.activity = text;
     live.dirty = true;
+    // Open threads show it at once; quick steps such as a history search would fall between status polls.
+    this.threadBus(live.thread.id).emit('event', {type: 'ACTIVITY', activity: text});
   }
 
   private assistantEvent(live: Live, event: any) {

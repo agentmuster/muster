@@ -10,7 +10,7 @@ import {ActionsPanel, ModulesSettings, type ModuleInfo} from './modules';
 import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
 import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {QuestionCard, type PendingQuestion} from './question';
-import {BackgroundButton, BackgroundPanel, BackgroundStrip, backgroundLabel, type ThreadBackground} from './background';
+import {ActivityStrip, BackgroundButton, BackgroundPanel, BackgroundStrip, backgroundLabel, type ThreadBackground} from './background';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
 
 type Chunk = {line: number; role: string; text: string; branch: string};
@@ -2340,6 +2340,9 @@ function App() {
       const event = JSON.parse(message.data);
       if (event.type === 'snapshot') setActivity(event.output || '');
       if (event.type === 'FILES') setThread(open => (open ? {...open, files: event.files} : open));
+      if (event.type === 'ACTIVITY' && typeof event.activity === 'string') {
+        setThread(open => (open?.run ? {...open, run: {...open.run, activity: event.activity}} : open));
+      }
       if (event.type === 'QUESTION') {
         setThread(open => (open ? {...open, question: event.question ?? undefined} : open));
         void refresh();
@@ -3048,6 +3051,7 @@ function App() {
                     panel: (
                       <>
                         {thread.question && <QuestionCard threadId={thread.id} question={thread.question} api={api} report={report} />}
+                        <ActivityStrip running={running && !thread.question} activity={thread.run?.activity} />
                         <BackgroundStrip background={thread.background} open={() => setBackgroundOpen(true)} />
                         <QueuePanel
                           thread={thread}
