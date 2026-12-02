@@ -3152,6 +3152,37 @@ function App() {
 if (new URLSearchParams(location.search).has('r')) history.replaceState(null, '', urlWith({r: ''}));
 createRoot(document.getElementById('root')!).render(<App />);
 
+// Copying selected text puts plain text on the clipboard. Otherwise the browser adds the page's styling, and apps
+// such as Teams paste it with dark backgrounds and colors. Text fields and the terminal copy as they normally do.
+document.addEventListener('copy', event => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.('input, textarea, [contenteditable="true"], .xterm')) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !event.clipboardData) return;
+  event.clipboardData.setData('text/plain', plainSelection(selection));
+  event.preventDefault();
+});
+
+/** The selection as plain text laid out like the page: paragraphs apart, list items marked "• " or "1. ". */
+function plainSelection(selection: Selection) {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;white-space:normal';
+  for (let i = 0; i < selection.rangeCount; i++) box.append(selection.getRangeAt(i).cloneContents());
+  for (const item of box.querySelectorAll('li')) {
+    const list = item.parentElement;
+    const number = list?.tagName === 'OL' ? [...list.children].indexOf(item) + Number(list.getAttribute('start') || 1) : 0;
+    item.prepend(number ? `${number}. ` : '• ');
+  }
+  // A blank line after each paragraph, list, table and code block, as they look on the page.
+  for (const block of box.querySelectorAll('p, .copilotKitParagraph, ul, ol, table, pre, h1, h2, h3, h4, blockquote')) {
+    if (!block.parentElement?.closest('li')) block.after(document.createElement('br'));
+  }
+  document.body.append(box);
+  const text = box.innerText.replace(/\n{3,}/g, '\n\n').trim();
+  box.remove();
+  return text || selection.toString();
+}
+
 // Installable app: the service worker only adds an offline page; everything else goes to the network.
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
   window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js').catch(() => {}));
