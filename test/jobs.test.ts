@@ -1,6 +1,6 @@
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
-import {chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {execFileSync, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
@@ -164,6 +164,26 @@ test('Pi starts with the owner setup, the chosen model, and BrowserOS neo MCP di
   const mcp = JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8'));
   assert.equal(typeof mcp.mcpServers, 'object');
   assert.equal(thread.model, 'anthropic/claude-opus-5-5');
+});
+
+test('a Pi without the MCP adapter is not given --mcp-config, which it would refuse', async () => {
+  const plain = path.join(dir, 'plain-pi');
+  mkdirSync(plain, {recursive: true});
+  const argsFile = path.join(dir, 'plain-args.json');
+  process.env.FAKE_PI_ARGS_FILE = argsFile;
+  process.env.FAKE_PI_NO_MCP = '1';
+  process.env.FAKE_PI_SCENARIO = 'ok';
+  try {
+    const manager = new Jobs(noContext);
+    const thread = manager.create(plain, [], false);
+    await settled(await manager.start(thread.id, 'synthetic task'));
+    const args: string[] = JSON.parse(readFileSync(argsFile, 'utf8'));
+    assert(!args.includes('--mcp-config'));
+    assert(args.includes('--append-system-prompt'), 'the rest of the setup still applies');
+  } finally {
+    delete process.env.FAKE_PI_ARGS_FILE;
+    delete process.env.FAKE_PI_NO_MCP;
+  }
 });
 
 test('an extension question waits for the owner, who can answer it or skip it', async () => {

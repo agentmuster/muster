@@ -4,6 +4,12 @@ import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {createTwoFilesPatch} from 'diff';
 import {spawn} from 'node:child_process';
 
+// Extension flags show in --help; the MCP adapter's --mcp-config is there unless FAKE_PI_NO_MCP is set.
+if (process.argv.includes('--help')) {
+  process.stdout.write('Usage: pi [options]\n  --model <id>\n' + (process.env.FAKE_PI_NO_MCP ? '' : '  --mcp-config <value>        Path to MCP config file\n'));
+  process.exit(0);
+}
+
 if (process.argv.includes('--list-models')) {
   process.stdout.write('provider       model              context  max-out  thinking  images\n');
   process.stdout.write('openai-codex   gpt-6.1-sol        500K     128K     yes       yes\n');

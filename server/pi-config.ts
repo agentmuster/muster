@@ -148,6 +148,24 @@ const MCP_SOURCES = [
   path.join(AGENT_DIR, 'mcp.json'),
 ];
 
+const flagChecks = new Map<string, {at: number; result: Promise<boolean>}>();
+
+/**
+ * Whether the owner's Pi accepts --mcp-config in this folder. The flag comes from the MCP adapter extension, which
+ * not every setup has, and Pi refuses to start with an option it doesn't know. `pi --help` lists extension flags.
+ */
+export function acceptsMcpConfig(cwd: string): Promise<boolean> {
+  const hit = flagChecks.get(cwd);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
+  const result = new Promise<boolean>(resolve => {
+    execFile(PI_BIN, ['--help'], {cwd, timeout: 30_000, maxBuffer: 4_000_000, env: process.env}, (error, stdout) =>
+      resolve(!error && /--mcp-config\b/.test(String(stdout))),
+    );
+  });
+  flagChecks.set(cwd, {at: Date.now(), result});
+  return result;
+}
+
 /**
  * Writes the MCP config passed with --mcp-config. That flag replaces the Pi global layer
  * (~/.pi/agent/mcp.json), so the file starts from that layer and adds `disabled: true` for every

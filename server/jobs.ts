@@ -12,7 +12,7 @@ import {DATA} from './security.js';
 import {takeover} from './browser.js';
 import {redact} from './redact.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
-import {PI_BIN, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
+import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
 import {scanBackground, type BackgroundItem, type PiSession} from './background.js';
 import {foreignTranscript, piTranscript, transcriptExcerpts} from './transcripts.js';
@@ -440,13 +440,14 @@ const SYSTEM_PROMPT =
 
 /**
  * What every app-run Pi gets on top of the owner's own setup: the app's browser, files and module tools, and
- * the system prompt. BrowserOS neo MCP is disabled so browser work cannot bypass the takeover pause.
+ * the system prompt. BrowserOS neo MCP is disabled so browser work cannot bypass the takeover pause; that
+ * needs --mcp-config, which only a Pi with the MCP adapter accepts (and only that Pi loads MCP servers).
  */
-export function piSetup() {
+export async function piSetup(cwd: string) {
   const moduleTools = modules.agentTools().map(({name, label, description, parameters}) => ({name, label, description, parameters}));
   return {
     args: [
-      '--mcp-config', mcpOverrideFile(),
+      ...((await acceptsMcpConfig(cwd)) ? ['--mcp-config', mcpOverrideFile()] : []),
       '-e', path.join(ROOT, 'server/pi-browser-extension.ts'),
       '-e', path.join(ROOT, 'server/pi-files-extension.ts'),
       // Tools from enabled modules, such as Teams search; each call goes back through the app.
@@ -791,7 +792,7 @@ export class Jobs {
         this.save(thread);
         await this.matchModel(live);
       } else {
-        const {args: setup, env: setupEnv} = piSetup();
+        const {args: setup, env: setupEnv} = await piSetup(thread.cwd);
         const args = [
           '--mode', 'rpc',
           ...this.sessionArgs(thread),

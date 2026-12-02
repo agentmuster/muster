@@ -10,8 +10,8 @@ export type SlashCommand = {name: string; description: string; source: string};
 const CACHE_MS = 10 * 60_000;
 const cache = new Map<string, {at: number; commands: Promise<SlashCommand[]>}>();
 
-function ask(cwd: string): Promise<SlashCommand[]> {
-  const {args, env} = piSetup();
+async function ask(cwd: string): Promise<SlashCommand[]> {
+  const {args, env} = await piSetup(cwd);
   return new Promise((resolve, reject) => {
     const child = spawn(PI_BIN, ['--mode', 'rpc', '--no-session', ...args], {
       cwd,
