@@ -415,8 +415,29 @@ export function validateInput(m: any): {method: string; params: Record<string, u
 // Remote viewer
 
 const FRAME_BUFFER_LIMIT = 2_000_000;
-/** Width in device pixels for fallback screenshots; about 60 KB per frame. */
-const SHOT_WIDTH = 1200;
+/** Widest fallback screenshot, in device pixels. A page laid out for the viewer is smaller than this. */
+const SHOT_WIDTH = 2000;
+const SHOT_QUALITY = 80;
+/** How often to take a screenshot while the screencast is silent, and once the page has stopped changing. */
+const SHOT_MS = 200;
+const STILL_SHOT_MS = 1000;
+
+/** The viewer's screen: the page is laid out at this size (fit) or keeps the desktop window's size. */
+export type ViewerViewport = {width: number; height: number; scale: number; fit: boolean};
+
+/** Checks a viewport message from the viewer. */
+export function checkedViewport(m: any): ViewerViewport {
+  const size = (value: unknown, min: number, max: number) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Invalid viewport');
+    return Math.round(Math.min(max, Math.max(min, value)));
+  };
+  return {
+    width: size(m.width, 320, 3840),
+    height: size(m.height, 320, 3840),
+    scale: Math.min(3, Math.max(1, typeof m.scale === 'number' && Number.isFinite(m.scale) ? m.scale : 1)),
+    fit: m.fit !== false,
+  };
+}
 
 export async function viewerSocket(ws: WebSocket, owner: string) {
   if (!takeover.paused || takeover.owner !== owner) {
@@ -441,6 +462,14 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
   // screencast is silent, screenshots stand in: on attach, after each input, and every few seconds.
   let lastFrameAt = 0;
   let lastShotAt = 0;
+  let lastShot = '';
+  // Identical screenshots in a row; a still page is captured less often until the next input.
+  let still = 0;
+  let viewport: ViewerViewport | undefined;
+  // The page's size in CSS pixels, which taps are mapped into. The screencast's own frame sizes don't
+  // match the page in BrowserOS once frames are scaled down.
+  let pageSize: {width: number; height: number} | undefined;
+  let pageSizeAt = 0;
   let capturing = false;
   const shotTimers = new Set<NodeJS.Timeout>();
   // The viewer shows dialogs on its own tab and finishes attaching once one is answered.
@@ -466,7 +495,8 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
 
   const deliverFrame = (params: any, session: string) => {
     if (session !== sid) return true;
-    if (!send({type: 'frame', data: params.data, metadata: params.metadata, target})) return false;
+    const metadata = pageSize ? {...params.metadata, deviceWidth: pageSize.width, deviceHeight: pageSize.height} : params.metadata;
+    if (!send({type: 'frame', data: params.data, metadata, target})) return false;
     lastFrameAt = Date.now();
     void cdp.send('Page.screencastFrameAck', {sessionId: params.sessionId}, session).catch(() => {});
     return true;
@@ -516,15 +546,29 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
     try {
       const metrics = await cdp.send('Page.getLayoutMetrics', {}, session);
       const css = metrics.cssVisualViewport;
+      pageSize = {width: css.clientWidth, height: css.clientHeight};
+      pageSizeAt = Date.now();
       const ratio = metrics.visualViewport.clientWidth / css.clientWidth || 1;
       const scale = Math.min(1, SHOT_WIDTH / (css.clientWidth * ratio));
       const shot = await cdp.send(
         'Page.captureScreenshot',
-        {format: 'jpeg', quality: 60, clip: {x: css.pageX, y: css.pageY, width: css.clientWidth, height: css.clientHeight, scale}},
+        {
+          format: 'jpeg',
+          quality: SHOT_QUALITY,
+          optimizeForSpeed: true,
+          clip: {x: css.pageX, y: css.pageY, width: css.clientWidth, height: css.clientHeight, scale},
+        },
         session,
       );
       if (session !== sid || closed) return;
       lastShotAt = Date.now();
+      // An unchanged page costs nothing to send.
+      if (shot.data === lastShot) {
+        still++;
+        return;
+      }
+      still = 0;
+      lastShot = shot.data;
       send({type: 'frame', data: shot.data, metadata: {deviceWidth: css.clientWidth, deviceHeight: css.clientHeight}, target});
     } catch {
       // A tab that is navigating can refuse a capture; the next attempt follows shortly.
@@ -536,7 +580,8 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
   /** Refreshes the picture after input unless the live screencast already did. */
   const refreshSoon = () => {
     const since = Date.now();
-    for (const delay of [150, 700, 1800]) {
+    still = 0;
+    for (const delay of [60, 300, 900]) {
       const timer = setTimeout(() => {
         shotTimers.delete(timer);
         if (lastFrameAt < since) void capture();
@@ -545,10 +590,56 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
     }
   };
 
+  // BrowserOS's window is usually behind other windows, where Chrome draws a couple of frames a second at most.
+  // Screenshots fill in several times a second, and once a second when the page stops changing.
   const idleShots = setInterval(() => {
     const now = Date.now();
-    if (sid && now - lastFrameAt > 2500 && now - lastShotAt > 2500) void capture();
-  }, 1000);
+    const every = still > 8 ? STILL_SHOT_MS : SHOT_MS;
+    // A screencast that is really streaming (a visible window) sends frames far more often than this.
+    if (sid && now - lastFrameAt > 150 && now - lastShotAt >= every) void capture();
+    else if (sid && now - pageSizeAt > 1000) void measure(sid);
+  }, SHOT_MS / 2);
+
+  /** Reads the page's size, so taps land where they were aimed even while only the screencast runs. */
+  const measure = async (session: string) => {
+    pageSizeAt = Date.now();
+    try {
+      const css = (await cdp.send('Page.getLayoutMetrics', {}, session)).cssVisualViewport;
+      if (session === sid) pageSize = {width: css.clientWidth, height: css.clientHeight};
+    } catch {
+      // Measured again shortly.
+    }
+  };
+
+  /** Lays the page out at the viewer's size, or back at the window's own size. */
+  const applyViewport = async (session: string) => {
+    if (viewport?.fit) {
+      await cdp
+        .send(
+          'Emulation.setDeviceMetricsOverride',
+          {
+            width: viewport.width,
+            height: viewport.height,
+            deviceScaleFactor: viewport.scale,
+            // Mobile emulation lays pages out 980 pixels wide in BrowserOS; a narrow desktop window at the
+            // viewer's width gets responsive pages' phone layout instead.
+            mobile: false,
+            screenWidth: viewport.width,
+            screenHeight: viewport.height,
+          },
+          session,
+        )
+        .catch(() => {});
+    } else {
+      await cdp.send('Emulation.clearDeviceMetricsOverride', {}, session).catch(() => {});
+    }
+  };
+
+  const startScreencast = (session: string) => {
+    const width = viewport?.fit ? Math.round(viewport.width * viewport.scale) : 1600;
+    const height = viewport?.fit ? Math.round(viewport.height * viewport.scale) : 1200;
+    return cdp.send('Page.startScreencast', {format: 'jpeg', quality: SHOT_QUALITY, maxWidth: width, maxHeight: height, everyNthFrame: 1}, session);
+  };
 
   const stop = async () => {
     const previous = sid;
@@ -556,6 +647,9 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
     heldFrame = undefined;
     if (previous) {
       await cdp.send('Page.stopScreencast', {}, previous).catch(() => {});
+      // The tab goes back to its window's size for the agent and the desktop.
+      await cdp.send('Emulation.clearDeviceMetricsOverride', {}, previous).catch(() => {});
+      await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: false}, previous).catch(() => {});
       await cdp.detach(previous);
     }
   };
@@ -587,7 +681,14 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
       await stop();
       return;
     }
-    await cdp.send('Page.startScreencast', {format: 'jpeg', quality: 70, maxWidth: 1600, maxHeight: 1200, everyNthFrame: 1}, sid);
+    lastShot = '';
+    pageSize = undefined;
+    // BrowserOS's window is usually behind others, where Chrome treats its tabs as hidden: timers run once a
+    // second and animations stop, so menus and dialogs appear late. While the owner is here, it counts as focused.
+    await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: true}, sid).catch(() => {});
+    await applyViewport(sid);
+    await measure(sid);
+    await startScreencast(sid);
     // The viewer may have closed while the screencast was starting.
     if (closed) {
       await stop();
@@ -607,6 +708,19 @@ export async function viewerSocket(ws: WebSocket, owner: string) {
     }
     if (m.type === 'tabs') {
       send({type: 'tabs', tabs: await cdp.tabs()});
+      return;
+    }
+    if (m.type === 'viewport') {
+      viewport = checkedViewport(m);
+      if (!sid || (target && dialogs.dialog(target))) return;
+      const session = sid;
+      await cdp.send('Page.stopScreencast', {}, session).catch(() => {});
+      await applyViewport(session);
+      if (session !== sid || closed) return;
+      await measure(session);
+      lastShot = '';
+      await startScreencast(session);
+      refreshSoon();
       return;
     }
     if (m.type === 'attach' && typeof m.id === 'string' && m.id.length < 128) {

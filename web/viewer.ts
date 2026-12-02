@@ -4,10 +4,12 @@ const root = document.querySelector<HTMLDivElement>('#viewer')!;
 root.innerHTML = `
   <div class="toolbar">
     <select id="tabs" aria-label="Choose BrowserOS tab"><option>Connecting…</option></select>
-    <button id="refresh">Refresh tabs</button>
+    <button id="refresh" title="Refresh the tab list" aria-label="Refresh the tab list">↻</button>
+    <button id="layout" title="Lay pages out for this screen, or keep the desktop window's layout"></button>
+    <span class="break"></span>
     <input id="url" placeholder="https://…" aria-label="Navigate or open a page"/>
     <button id="go">Go</button>
-    <button id="new">New tab</button>
+    <button id="new" title="Open the address in a new tab" aria-label="Open the address in a new tab">+ Tab</button>
     <button id="fit" hidden title="Back to fitting the whole page">1× · Fit</button>
   </div>
   <div id="notice" role="status">Choose the tab you want to control.</div>
@@ -112,8 +114,40 @@ function sendText(text: string) {
 
 setInterval(() => send({type: 'ping'}), 12_000);
 
+// Pages are laid out at this screen's size and pixel density so text stays sharp, unless the owner
+// asks for the desktop layout. The tab goes back to its window's size when the viewer lets go of it.
+let fitPage = localStorage.getItem('muster.viewerFit') !== 'off';
+const layout = el<HTMLButtonElement>('layout');
+function showLayout() {
+  layout.textContent = fitPage ? 'Desktop view' : 'Fit to screen';
+}
+showLayout();
+function sendViewport() {
+  send({
+    type: 'viewport',
+    width: Math.max(320, Math.round(screen.clientWidth)),
+    height: Math.max(320, Math.round(screen.clientHeight)),
+    scale: Math.min(3, window.devicePixelRatio || 1),
+    fit: fitPage,
+  });
+}
+layout.onclick = () => {
+  fitPage = !fitPage;
+  localStorage.setItem('muster.viewerFit', fitPage ? 'on' : 'off');
+  showLayout();
+  zoom = 1;
+  applyZoom();
+  sendViewport();
+};
+let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(sendViewport, 300);
+});
+
 function onOpen() {
   retries = 0;
+  sendViewport();
   notice.textContent = reopen ? 'Reconnected. Reopening the tab…' : 'Connected. Loading tabs…';
 }
 

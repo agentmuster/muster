@@ -10,7 +10,7 @@ process.env.MUSTER_WORKSPACE_ROOTS = dir;
 delete process.env.MUSTER_ALLOWED_HOSTS;
 
 const {Auth, AccessVerifier, LoginThrottle, allowedHost, allowedOrigin, desktopKey, hosts, verifyPassword, sessionCookie} = await import('../server/security.js');
-const {Takeover, validateInput, checkedUrl, suggestTab} = await import('../server/browser.js');
+const {Takeover, validateInput, checkedUrl, suggestTab, checkedViewport} = await import('../server/browser.js');
 const {canonicalCwd, pickSources, formatExcerpts, LineBuffer} = await import('../server/jobs.js');
 const {redact} = await import('../server/redact.js');
 
@@ -293,4 +293,12 @@ test('Cloudflare Access tokens sign the owner in only when signature, audience, 
   assert.equal(session?.access, 'owner@example.com');
   assert(auth.sessions.has(session!.id), 'live streams find Access sign-ins in the session list');
   assert.equal(auth.get({headers: {}} as any), undefined, 'no token, no password session');
+});
+
+test('the viewer viewport is bounded, and fits the page unless asked not to', () => {
+  assert.deepEqual(checkedViewport({width: 390.4, height: 700, scale: 3}), {width: 390, height: 700, scale: 3, fit: true});
+  assert.deepEqual(checkedViewport({width: 10, height: 99999, scale: 9, fit: false}), {width: 320, height: 3840, scale: 3, fit: false});
+  assert.equal(checkedViewport({width: 800, height: 600, scale: 'x'}).scale, 1);
+  assert.throws(() => checkedViewport({width: 'wide', height: 600}), /Invalid viewport/);
+  assert.throws(() => checkedViewport({width: Infinity, height: 600}), /Invalid viewport/);
 });

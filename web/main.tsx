@@ -69,6 +69,8 @@ type Thread = {
   origin?: {action: string; engine: string; title: string; path: string};
   contextUsage?: {tokens: number | null; contextWindow: number | null; percent: number | null; at: number};
   queue?: QueuedMessage[];
+  /** What the agent asked the owner to do in the browser, while it waits. */
+  help?: {at: number; text: string};
   /** The Pi session file the thread writes, when it continues or forked one. */
   piSession?: {mode: 'continue' | 'fork'; path?: string};
   /** Set in the thread list when the thread is waiting on you. */
@@ -1866,23 +1868,39 @@ function Preview(props: {source: Source; close: () => void; use: () => void; ope
   );
 }
 
-function BrowserPanel(props: {hide: () => void; release: () => void}) {
+/** The newest request for browser help from a thread that is waiting on it. */
+function helpRequest(threads: Thread[]) {
+  return threads
+    .filter(t => t.help && t.attention?.kind === 'help')
+    .sort((a, b) => b.help!.at - a.help!.at)[0];
+}
+
+function BrowserPanel(props: {hide: () => void; release: () => void; request?: Thread}) {
+  const request = props.request;
   return (
     <section className="browser-panel" role="dialog" aria-modal="true" aria-label="Remote BrowserOS">
       <header>
-        <div>
-          <strong>BrowserOS · your desktop session</strong>
-          <small>Credentials bypass chat. External agents are not paused by this app.</small>
-        </div>
-        <button onClick={props.hide}>Hide viewer</button>
+        {request ? (
+          <div className="browser-ask">
+            <small>The agent is waiting for you to</small>
+            <strong>{request.help!.text.trim() || 'help on this page. It didn’t say what; check the thread.'}</strong>
+            <small>{request.title}</small>
+          </div>
+        ) : (
+          <div>
+            <strong>BrowserOS · your desktop session</strong>
+            <small>The agent is paused while you have the browser.</small>
+          </div>
+        )}
+        <button onClick={props.hide}>Hide</button>
         <button className="primary" onClick={props.release}>
-          Return control to agent
+          {request ? 'Done, hand back' : 'Return control to agent'}
         </button>
       </header>
       <iframe title="Live BrowserOS remote view" src="/viewer" sandbox="allow-scripts allow-same-origin" />
       <footer>
-        Page view only. Native OS dialogs, Touch ID and hardware security keys may require another sign-in method or
-        physical access.
+        Credentials you type here go to the page, not the chat. Native OS dialogs, Touch ID and security keys may need
+        physical access. Other agents outside Muster are not paused.
       </footer>
     </section>
   );
@@ -2645,9 +2663,10 @@ function App() {
           </button>
         </div>
       )}
-      {notices.length > 0 && (
+      {/* Notices never cover the browser viewer or repeat what the open thread already shows. */}
+      {!browser && notices.some(notice => notice.thread !== thread?.id) && (
         <div className="notices" role="status" aria-live="polite">
-          {notices.map(notice => (
+          {notices.filter(notice => notice.thread !== thread?.id).map(notice => (
             <div key={notice.id} className={'notice ' + notice.attention.kind}>
               <button
                 className="notice-open"
@@ -2998,7 +3017,11 @@ function App() {
             )}
             {status?.takeover && (
               <div className="takeover-banner">
-                <span>Browser control is paused for you. Closing the viewer does not resume the agent.</span>
+                <span>
+                  {thread.help?.text.trim()
+                    ? 'The agent is waiting for you to: ' + thread.help.text.trim()
+                    : 'Browser control is paused for you. Closing the viewer does not resume the agent.'}
+                </span>
                 <button onClick={() => void takeControl()}>Open viewer</button>
                 <button className="primary" onClick={() => void release()}>
                   Return control to agent
@@ -3083,7 +3106,7 @@ function App() {
           open={action => void openFromSession(preview, action)}
         />
       )}
-      {browser && <BrowserPanel hide={() => setBrowser(false)} release={() => void release()} />}
+      {browser && <BrowserPanel hide={() => setBrowser(false)} release={() => void release()} request={helpRequest(threads)} />}
       {lightbox && <Lightbox src={lightbox} close={() => setLightbox('')} />}
       {panel === 'modules' && (
         <ModulesSettings api={api} close={() => setPanel('')} changed={setModuleList} initial={moduleFocus} />

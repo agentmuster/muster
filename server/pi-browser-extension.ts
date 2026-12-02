@@ -6,11 +6,13 @@ export default function (pi: any) {
     description:
       'Control the persistent BrowserOS browser. Actions: tabs, open(url), navigate(tab,url), read(tab), ' +
       'click(tab,selector), type(tab,selector,text), screenshot(tab), dialog(tab,accept,text), close(tab), ' +
-      'request_help(tab). A page showing an alert, confirm, prompt or "Leave site?" dialog is frozen until it is ' +
+      'request_help(tab,text). A page showing an alert, confirm, prompt or "Leave site?" dialog is frozen until it is ' +
       'answered: dialog with accept true (OK) or false (Cancel), plus text for a prompt. Only accept a ' +
       'confirmation that deletes, sends, pays or publishes something when the owner asked for exactly that; ' +
       'otherwise call request_help. Pass the sign-in tab ' +
-      'to request_help so the owner sees it first. Use request_help for every ' +
+      'to request_help so the owner sees it first, and in text say exactly what the owner should do there, in one ' +
+      'or two plain sentences (for example "Sign in to GitHub and approve the Muster app, then hand back."): the ' +
+      'owner sees it at the top of the browser viewer, often on a phone. Use request_help for every ' +
       'login, password, MFA, OAuth consent, CAPTCHA, or sensitive credential step. Human takeover pauses the run ' +
       'until the owner returns control. Do not use bash or other tools to bypass this browser gate.',
     parameters: {
@@ -24,7 +26,7 @@ export default function (pi: any) {
         tab: {type: 'string'},
         url: {type: 'string'},
         selector: {type: 'string'},
-        text: {type: 'string'},
+        text: {type: 'string', description: 'For type: the text to enter. For request_help: what the owner should do on the page.'},
       },
       required: ['action'],
       additionalProperties: false,

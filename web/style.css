@@ -3181,3 +3181,27 @@ img.mark {
   color: #c9f28d;
   font-size: 12.5px;
 }
+
+/* What the agent asked for, at the top of the browser viewer */
+.browser-ask {
+  border-left: 3px solid var(--accent);
+  padding: 2px 0 2px 12px;
+}
+.browser-panel .browser-ask strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #f1f4ee;
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.browser-panel .browser-ask small {
+  margin: 0;
+  font-size: 11px;
+}
+@media (max-width: 620px) {
+  .browser-panel .browser-ask strong {
+    font-size: 14px;
+  }
+}

@@ -88,3 +88,21 @@
 #stuck span {
   flex: 1;
 }
+
+/* Phones: the tab list, refresh and layout on one row, the address bar on the next. */
+.toolbar .break {
+  display: none;
+}
+@media (max-width: 650px) {
+  .toolbar .break {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .toolbar select,
+  .toolbar input {
+    flex: 1 1 0;
+    max-width: none;
+    min-width: 0;
+  }
+}
