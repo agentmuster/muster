@@ -601,8 +601,10 @@ export class Jobs {
     }
     const isPi = row.engine === 'pi' && !row.sidechain && existsSync(row.path);
     if (action === 'continue' && !isPi) throw new Error('Only Pi sessions can be continued in place. Split it instead.');
-    if (action === 'continue' && [...this.threads.values()].some(t => t.piSession?.mode === 'continue' && t.piSession.path === row.path)) {
-      throw new Error('This session is already open as a thread here. Use that thread or split it.');
+    // A session that already has a thread here opens that thread, so two runs never write one file.
+    if (action === 'continue') {
+      const existing = this.threadForSessionFile(row.path);
+      if (existing) return existing;
     }
     const thread = this.create(cwd, action === 'new' ? [sessionId] : [], false);
     const title = String(row.title || 'Earlier session').replace(/\s+/g, ' ').slice(0, 80);
@@ -623,6 +625,24 @@ export class Jobs {
     }
     this.save(thread);
     return thread;
+  }
+
+  /** The thread that writes this Pi session file: one continuing it, one forked into it, or the thread whose own file it is. */
+  threadForSessionFile(file: string) {
+    const real = (value: string) => {
+      try {
+        return realpathSync(value);
+      } catch {
+        return path.resolve(value);
+      }
+    };
+    const target = real(file);
+    for (const thread of this.threads.values()) {
+      const pi = thread.piSession;
+      const own = pi ? pi.path : path.join(DIR, thread.id + '.jsonl');
+      if (own && real(own) === target) return thread;
+    }
+    return undefined;
   }
 
   /** The Pi session flags for a thread's next run. */

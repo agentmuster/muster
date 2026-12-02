@@ -375,7 +375,9 @@ app.post('/api/threads/from-session', async (req, res, next) => {
       return;
     }
     const fallback = typeof cwd === 'string' && cwd ? cwd : workspaceRoots[0];
-    res.json(await jobs.createFromSession(sessionId, action, fallback));
+    // Continue on a session that already has a thread returns that thread. Events and output travel over the event stream.
+    const {events, output, ...thread} = await jobs.createFromSession(sessionId, action, fallback);
+    res.json(thread);
   } catch (error) {
     next(error);
   }

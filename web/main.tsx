@@ -69,6 +69,8 @@ type Thread = {
   origin?: {action: string; engine: string; title: string; path: string};
   contextUsage?: {tokens: number | null; contextWindow: number | null; percent: number | null; at: number};
   queue?: QueuedMessage[];
+  /** The Pi session file the thread writes, when it continues or forked one. */
+  piSession?: {mode: 'continue' | 'fork'; path?: string};
   /** Set in the thread list when the thread is waiting on you. */
   attention?: Attention;
   seenAt?: number;
@@ -500,6 +502,7 @@ type FinderMatch = {
   engine: string;
   title: string;
   cwd: string;
+  path: string;
   modified: number;
   canContinue: boolean;
   recentlyActive: boolean;
@@ -1450,6 +1453,11 @@ const ACTIONS: {key: FinderMatch['action']; label: string; help: string}[] = [
 ];
 
 /** The start screen: describe the work, let the LLM find earlier sessions, then pick how to resume. */
+/** The thread here that already writes this session file, if any. Continue opens that thread. */
+function sessionThread(threads: Thread[], file: string) {
+  return threads.find(t => (t.piSession?.path && t.piSession.path === file) || file.endsWith('/threads/' + t.id + '.jsonl'));
+}
+
 function FinderPanel(props: {
   model: string;
   thinking: string;
@@ -1460,6 +1468,7 @@ function FinderPanel(props: {
   inspect: (id: string) => void;
   report: (error: any) => void;
   open: (thread: Thread, prefill?: string) => void;
+  threads: Thread[];
   /** Opened with the + button: start empty and ready to type. */
   fresh?: boolean;
 }) {
@@ -1510,7 +1519,7 @@ function FinderPanel(props: {
   };
 
   const act = async (match: FinderMatch, action: FinderMatch['action']) => {
-    const risky = action === 'continue' && match.recentlyActive;
+    const risky = action === 'continue' && match.recentlyActive && !sessionThread(props.threads, match.path);
     if (risky && !confirm('This session changed in the last few minutes and may be open in another Pi. Continue anyway?')) {
       return;
     }
@@ -2417,7 +2426,8 @@ function App() {
 
   /** Opens a history session as a thread: continue it in place, split a copy, or start new with its context. */
   const openFromSession = async (source: Source, action: SessionAction) => {
-    const recent = Date.now() / 1000 - source.modified < 300;
+    // A session that already has a thread here opens it, so the "open in another Pi" warning doesn't apply.
+    const recent = Date.now() / 1000 - source.modified < 300 && !sessionThread(threads, source.path);
     if (action === 'continue' && recent &&
         !confirm('This session changed in the last few minutes and may be open in another Pi. Continue anyway?')) {
       return;
@@ -2801,6 +2811,7 @@ function App() {
             inspect={inspect}
             report={report}
             open={openThread}
+            threads={threads}
           />
         ) : (
           <>

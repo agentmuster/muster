@@ -78,7 +78,7 @@ test('Claude transcripts skip injected context and sidechains', async () => {
   assert(!messages.some(m => m.content.includes('subagent noise')));
 });
 
-test('continue resumes the original Pi file and blocks a second continue', async () => {
+test('continue resumes the original Pi file, and continuing it again opens the same thread', async () => {
   const argsFile = path.join(dir, 'continue-args.json');
   process.env.FAKE_PI_ARGS_FILE = argsFile;
   process.env.FAKE_PI_SCENARIO = 'ok';
@@ -86,12 +86,22 @@ test('continue resumes the original Pi file and blocks a second continue', async
   const thread = await jobs.createFromSession('aaaaaaaaaaaaaaaaaaaaaaaa', 'continue', dir);
   assert.equal(thread.messages.length, 5);
   assert.equal(thread.piSession?.mode, 'continue');
-  await assert.rejects(jobs.createFromSession('aaaaaaaaaaaaaaaaaaaaaaaa', 'continue', dir), /already open/);
+  const again = await jobs.createFromSession('aaaaaaaaaaaaaaaaaaaaaaaa', 'continue', dir);
+  assert.equal(again.id, thread.id, 'no second thread writes the same file');
+  assert.equal(jobs.list().length, 1);
   const live = await jobs.start(thread.id, 'carry on');
   await new Promise(resolve => live.bus.on('event', (e: any) => e.type === 'RUN_FINISHED' && resolve(null)));
   const args: string[] = JSON.parse(readFileSync(argsFile, 'utf8'));
   assert.equal(args[args.indexOf('--session') + 1], piFile);
   delete process.env.FAKE_PI_ARGS_FILE;
+});
+
+test('continue on a Muster thread\'s own session file opens that thread', async () => {
+  const jobs = new Jobs(noContext);
+  const owner = jobs.create(dir, [], false);
+  const own = path.join(process.env.MUSTER_DATA_DIR!, 'threads', owner.id + '.jsonl');
+  assert.equal(jobs.threadForSessionFile(own)?.id, owner.id);
+  assert.equal(jobs.threadForSessionFile(path.join(dir, 'nobody.jsonl')), undefined, 'a session no thread writes belongs to none');
 });
 
 test('split forks a Pi session on the first run', async () => {
