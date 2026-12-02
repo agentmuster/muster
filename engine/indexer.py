@@ -44,6 +44,16 @@ MAX_MESSAGE = 32000
 CHUNK_SIZE = 2000
 CHUNK_STRIDE = 1800
 SCHEMA_VERSION = '2'
+# Raised when titles are made differently; existing titles are tidied in place instead of rebuilding the index.
+TITLES_VERSION = '2'
+PASTED_TAG = re.compile(r'<pasted_content\b[^>]*>[\s\S]*?(?:</pasted_content>|\Z)')
+
+
+def pasted_title(text):
+    """Names pastes in a title instead of quoting them; other apps wrap pastes in <pasted_content> tags."""
+    text = PASTED_TAG.sub(' [pasted text] ', text)
+    text = re.sub(r'(\[pasted text\]\s*)+', '[pasted text] ', text)
+    return re.sub(r'\s+', ' ', text).strip()
 
 # Redaction is best-effort. Keep this list in step with server/redact.ts.
 _KEY_NAMES = (
@@ -294,7 +304,7 @@ def parse_session(path, engine):
             continue
         seen.add(key)
         if not first_prompt and role == 'user':
-            first_prompt = re.sub(r'\s+', ' ', text)[:160]
+            first_prompt = pasted_title(text)[:160]
         messages.append((line, role, text, branch))
 
     if engine == 'claude' and (meta.pop('mirror', False) or path.stem in bridge_sessions()):
@@ -319,6 +329,19 @@ def status(data, state):
 SEMANTIC_INTERVAL = int(os.environ.get('MUSTER_SEMANTIC_INTERVAL') or os.environ.get('META_SEMANTIC_INTERVAL') or '600')
 
 
+def tidy_titles(db):
+    """Brings titles saved by an older version in line with how titles are made now."""
+    row = db.execute("SELECT value FROM meta WHERE key='titles'").fetchone()
+    if row and row['value'] == TITLES_VERSION:
+        return
+    for session in db.execute('SELECT id, title FROM sessions').fetchall():
+        title = pasted_title(session['title'] or '') or session['title']
+        if title != session['title']:
+            db.execute('UPDATE sessions SET title = ? WHERE id = ?', (title, session['id']))
+    db.execute("INSERT OR REPLACE INTO meta VALUES('titles', ?)", (TITLES_VERSION,))
+    db.commit()
+
+
 def index(data=DATA, roots=ROOTS, force_semantic=False):
     import fcntl
     data.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -328,6 +351,7 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
         except BlockingIOError:
             raise RuntimeError('Index already running')
         db = connect(data, reset_stale=True)
+        tidy_titles(db)
         files = []
         for engine, root in roots:
             if root.exists():

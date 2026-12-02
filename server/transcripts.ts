@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import readline from 'node:readline';
 import {redact} from './redact.js';
+import {pastedTagsToFences} from '../shared/pasted.js';
 
 // Turns an earlier session file into chat messages (AG-UI shape) so a continued or split thread
 // shows its history, and into bounded text excerpts that seed a Pi thread split from Claude Code or Codex.
@@ -62,7 +63,7 @@ function piMessage(entry: any): Message[] {
   if (entry.type !== 'message') return [];
   const message = entry.message ?? {};
   if (message.role === 'user') {
-    const text = blockText(message.content);
+    const text = pastedTagsToFences(blockText(message.content));
     return text.trim() ? [{id: entry.id, role: 'user', content: clip(text, TEXT_LIMIT)}] : [];
   }
   if (message.role === 'assistant') {
@@ -129,7 +130,7 @@ export async function foreignTranscript(engine: string, file: string, limit = 12
           }
         }
         const text = blockText(content);
-        if (text.trim() && !boilerplate(text)) push({id, role: 'user', content: clip(text, TEXT_LIMIT)});
+        if (text.trim() && !boilerplate(text)) push({id, role: 'user', content: clip(pastedTagsToFences(text), TEXT_LIMIT)});
       } else {
         const blocks: any[] = Array.isArray(content) ? content : [];
         const thinking = blocks.filter(b => b.type === 'thinking' && b.thinking).map(b => b.thinking).join('\n\n');

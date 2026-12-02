@@ -581,6 +581,10 @@ test('thread titles name pasted blocks instead of quoting them', async () => {
   assert.equal(titleFrom('Why does this fail?\n\n' + paste), 'Why does this fail? [pasted text]');
   assert.equal(titleFrom(paste), '[pasted text]');
   assert.equal(titleFrom('  plain   question  '), 'plain question');
+  assert.equal(titleFrom('on support agent <pasted_content id="0c63"> huge customer clashback'), 'on support agent [pasted text]');
+  const {tidyTitle} = await import('../server/jobs.js');
+  assert.equal(tidyTitle('Split · on support agent <pasted_content id="0c63"> we are getting'), 'on support agent [pasted text] (Split)');
+  assert.equal(tidyTitle('Already fine'), 'Already fine');
 });
 
 test('images a tool returns are saved and linked from its result, so the chat can show them', async () => {

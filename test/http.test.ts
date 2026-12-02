@@ -103,7 +103,8 @@ after(async () => {
   child?.kill('SIGTERM');
   if (child?.exitCode === null) await once(child, 'exit');
   fakeCdp?.close();
-  rmSync(tempRoot, {recursive: true, force: true});
+  // The server's indexer runs as its own process and can still be writing for a moment.
+  rmSync(tempRoot, {recursive: true, force: true, maxRetries: 10, retryDelay: 200});
 });
 
 test('authentication, CSRF, Host and bounded parser gates', async () => {

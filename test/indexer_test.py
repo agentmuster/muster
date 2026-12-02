@@ -273,6 +273,21 @@ class IndexTests(unittest.TestCase):
         self.assertTrue(idx.search('text', self.data)['warnings'])
         self.assertEqual(idx.index(self.data, [('pi', self.sources)])['sessions'], 1)
 
+    def test_pasted_content_tags_become_a_named_paste_in_titles(self):
+        self.pi_session('p', '/w', 'on support agent <pasted_content id="0c63"> customer clashback report')
+        idx.index(self.data, [('pi', self.sources)])
+        db = idx.connect(self.data)
+        self.assertEqual(db.execute('SELECT title FROM sessions').fetchone()['title'], 'on support agent [pasted text]')
+        # Titles saved by an older version are tidied in place on the next run.
+        db.execute("UPDATE sessions SET title = 'fix <pasted_content id=\"a\">x</pasted_content> now'")
+        db.execute("DELETE FROM meta WHERE key = 'titles'")
+        db.commit()
+        db.close()
+        idx.index(self.data, [('pi', self.sources)])
+        db = idx.connect(self.data)
+        self.assertEqual(db.execute('SELECT title FROM sessions').fetchone()['title'], 'fix [pasted text] now')
+        db.close()
+
     def test_status_records_pid(self):
         self.pi_session('a', '/w', 'text')
         idx.index(self.data, [('pi', self.sources)])

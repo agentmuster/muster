@@ -11,6 +11,7 @@ import {writePrivate} from './account.js';
 import {DATA} from './security.js';
 import {takeover} from './browser.js';
 import {redact} from './redact.js';
+import {pastedTitle, splitTitle} from '../shared/pasted.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
 import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
@@ -242,8 +243,14 @@ export const MAX_QUEUE = 20;
 
 /** A thread title from its first message: pasted blocks are named, not quoted. */
 export function titleFrom(prompt: string) {
-  const text = prompt.replace(/^(`{4,})pasted[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, ' [pasted text] ').replace(/\s+/g, ' ').trim();
-  return (text || 'Pasted text').slice(0, 90);
+  return (pastedTitle(prompt) || 'Pasted text').slice(0, 90);
+}
+
+/** Titles saved before pastes were named and splits were marked at the end. */
+export function tidyTitle(title: string) {
+  const split = title.startsWith('Split · ');
+  const text = pastedTitle(split ? title.slice('Split · '.length) : title) || 'Pasted text';
+  return split ? splitTitle(text) : text;
 }
 
 /** The text sent to Pi for a queued message; an image-only message needs some words. */
@@ -513,6 +520,11 @@ export class Jobs {
     for (const file of readdirSync(DIR).filter(name => name.endsWith('.json'))) {
       try {
         const thread = JSON.parse(readFileSync(path.join(DIR, file), 'utf8')) as Thread;
+        const title = tidyTitle(thread.title);
+        if (title !== thread.title) {
+          thread.title = title;
+          this.save(thread);
+        }
         this.recover(thread);
         this.threads.set(thread.id, thread);
       } catch {
@@ -655,7 +667,7 @@ export class Jobs {
     if (action !== 'new') {
       const messages = isPi ? await piTranscript(row.path) : await foreignTranscript(row.engine, row.path);
       thread.messages = messages;
-      thread.title = (action === 'split' ? 'Split · ' : '') + title;
+      thread.title = action === 'split' ? splitTitle(title) : title;
       thread.contextPrepared = true;
       if (isPi) {
         thread.contextDelivered = true;

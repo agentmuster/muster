@@ -9,6 +9,7 @@ import {appendDictation, Dictation, recognitionConstructor, type DictationState}
 import {ActionsPanel, ModulesSettings, type ModuleInfo} from './modules';
 import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
 import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
+import {fencePasted, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
 import {ActivityStrip, BackgroundButton, BackgroundPanel, BackgroundStrip, backgroundLabel, type ThreadBackground} from './background';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
@@ -234,20 +235,13 @@ const isLargePaste = (text: string) => text.length > 2000 || text.split('\n').le
 /** A sent message this long shows as a card even without the pasted marker. */
 const isLongMessage = (text: string) => text.length > 4000 || text.split('\n').length > 40;
 
-/**
- * Wraps pasted text in a fenced block marked "pasted", so the agent sees it as pasted content and the chat
- * can show it as a card. The fence is longer than any run of backticks inside, so pasted code cannot end it.
- */
-function fencePasted(text: string) {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(match => match[0].length));
-  const fence = '`'.repeat(Math.max(4, longest + 1));
-  return `${fence}pasted\n${text.replace(/\n+$/, '')}\n${fence}`;
-}
 
 type Segment = {kind: 'text'; text: string} | {kind: 'snippet'; text: string; label: string};
 
 /** Splits a message into its own words and the pasted blocks inside it. */
-function splitPasted(content: string): Segment[] {
+function splitPasted(raw: string): Segment[] {
+  // Other apps mark pastes with <pasted_content> tags; show those as pastes too.
+  const content = pastedTagsToFences(raw);
   const segments: Segment[] = [];
   const pattern = /^(`{4,})pasted[^\n]*\n([\s\S]*?)\n\1[ \t]*$/gm;
   let last = 0;
