@@ -24,10 +24,13 @@ process.stdin.on('data', chunk => {
       if (text.includes('Call submit_lesson')) {
         const message = text.slice(text.indexOf("# The owner's message"), text.indexOf('# Current lessons'));
         const args = /\bagain\b/i.test(message)
-          ? {ref: 'L1', rule: 'Read Servis tickets with the servis CLI', why: '', how: '', scope: 'global'}
+          ? {kind: 'how-to-work', later: 'Any task that needs a ticket', ref: 'L1', rule: 'Read Servis tickets with the servis CLI', why: '', how: '', scope: 'global'}
           : /browser/i.test(message) && /\bCLI\b/.test(message)
-            ? {ref: 'new', rule: 'Read Jira issues with the jira CLI, not the browser', why: 'No sign-in needed', how: 'jira issue view <key>', scope: /this repo/i.test(message) ? 'folder' : 'global'}
-            : {ref: 'none', rule: '', why: '', how: '', scope: 'global'};
+            ? {kind: 'how-to-work', later: 'Looking up an issue for another fix', ref: 'new', rule: 'Read Jira issues with the jira CLI, not the browser', why: 'No sign-in needed', how: 'jira issue view <key>', scope: /this repo/i.test(message) ? 'folder' : 'global'}
+            : /coach suggestions/i.test(message)
+              // A feature request phrased as a rule: the model may even give it a ref, but the kind decides.
+              ? {kind: 'what-to-build', later: '', ref: 'new', rule: 'Make coach suggestions visually distinct', why: '', how: '', scope: 'global'}
+              : {kind: 'one-off', later: '', ref: 'none', rule: '', why: '', how: '', scope: 'global'};
         setTimeout(() => emit({type: 'tool_execution_start', toolCallId: 'c', toolName: 'submit_lesson', args}), delay);
         continue;
       }

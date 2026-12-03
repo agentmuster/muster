@@ -18,13 +18,15 @@ export default function (pi: any) {
             type: 'object',
             properties: {
               ref: {type: 'string', description: '"new", or the L-ref of a lesson these messages refine'},
+              kind: {type: 'string', enum: ['how-to-work', 'what-to-build', 'one-off'], description: 'Only how-to-work is kept'},
+              later: {type: 'string', description: 'A different future task where this changes what the agent does'},
               rule: {type: 'string', description: 'One imperative sentence an agent can act on, under 160 characters'},
               why: {type: 'string', description: "The owner's reason, in a few words"},
               how: {type: 'string', description: 'A concrete command or step with full paths, if known'},
               scope: {type: 'string', description: '"global", or the project folder it applies to'},
               evidence: {type: 'array', items: {type: 'string'}, description: 'c-refs of the owner messages; for an existing lesson, also o-refs of coach notes that did not land'},
             },
-            required: ['ref', 'rule', 'why', 'how', 'scope', 'evidence'],
+            required: ['ref', 'kind', 'later', 'rule', 'why', 'how', 'scope', 'evidence'],
             additionalProperties: false,
           },
         },
@@ -54,6 +56,35 @@ export default function (pi: any) {
         },
       },
       required: ['lessons', 'retire', 'attention'],
+      additionalProperties: false,
+    },
+    async execute() {
+      return text('Recorded. Stop now.');
+    },
+  });
+
+  pi.registerTool({
+    name: 'submit_audit',
+    label: 'Submit audit',
+    description: 'Report your judgment of every listed lesson once, then stop.',
+    parameters: {
+      type: 'object',
+      properties: {
+        lessons: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              ref: {type: 'string', description: 'The A-ref'},
+              kind: {type: 'string', enum: ['how-to-work', 'what-to-build', 'one-off']},
+              reason: {type: 'string', description: 'Why, in a sentence'},
+            },
+            required: ['ref', 'kind', 'reason'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['lessons'],
       additionalProperties: false,
     },
     async execute() {

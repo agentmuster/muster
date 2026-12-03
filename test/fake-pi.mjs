@@ -270,6 +270,14 @@ function handle(command) {
   // 'slow': each prompt streams a little, then finishes after FAKE_PI_DELAY ms (compaction too).
   if (scenario === 'slow' && command.type === 'steer') {
     emit({id: command.id, type: 'response', command: 'steer', success: true});
+    // FAKE_PI_DELIVER: hand the message to the model at once, followed by a coach note, as the coach extension sends.
+    if (process.env.FAKE_PI_DELIVER) {
+      setTimeout(() => {
+        emit({type: 'message_start', message: {role: 'user', content: command.message}});
+        emit({type: 'message_end', message: {role: 'user', content: [{type: 'text', text: command.message}]}});
+        emit({type: 'message_end', message: {role: 'custom', customType: 'muster-coach', display: true, content: 'Coach: Try the servis CLI. Why: No sign-in. Your call: skip it if it doesn\'t help your goal.'}});
+      }, 30);
+    }
     return;
   }
   if (scenario === 'slow' && command.type === 'prompt') {
@@ -277,6 +285,10 @@ function handle(command) {
     const [start, update, end] = reply('slow reply to: ' + String(command.message).slice(0, 60));
     emit(start);
     emit(update);
+    // FAKE_PI_DELIVER: a message mentioning the coach gets a coach note a moment into the reply.
+    if (process.env.FAKE_PI_DELIVER && String(command.message).includes('coach')) {
+      setTimeout(() => emit({type: 'message_end', message: {role: 'custom', customType: 'muster-coach', display: true, content: 'Coach: Try the servis CLI. Why: No sign-in. Your call: skip it if it doesn\'t help your goal.'}}), 1500);
+    }
     setTimeout(() => {
       emit(end);
       emit({type: 'agent_end', messages: [], willRetry: false});

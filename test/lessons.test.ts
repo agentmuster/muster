@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.MUSTER_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'muster-lessons-'));
-const {ACKNOWLEDGEMENT, applyLessons, buildPrompt, lessons} = await import('../server/lessons.js');
+const {ACKNOWLEDGEMENT, BAR_VERSION, applyAudit, applyLessons, auditPrompt, buildPrompt, lessons, unaudited} = await import('../server/lessons.js');
 const {lessonsFor, lessonsSection} = await import('../server/pi-lessons-extension.js');
 
 const candidate = (n: number, text: string, cwd = '/w/fa-server') => ({
@@ -21,12 +21,14 @@ test('owner messages become lessons with their quotes; acknowledgements never re
   assert.match(buildPrompt([], batch), /\[c1\] pi · \/w\/fa-server · .*\nagent: I opened the ticket in the browser\.\nowner: use the servis cli/);
   const changed = applyLessons(s as any, {
     lessons: [{
-      ref: 'new', rule: 'Read Servis tickets with the servis CLI, not the browser.', why: 'Faster, no sign-in', how: 'servis ticket show <n>',
+      ref: 'new', kind: 'how-to-work', later: 'Looking up any ticket', rule: 'Read Servis tickets with the servis CLI, not the browser.', why: 'Faster, no sign-in', how: 'servis ticket show <n>',
       scope: 'global', evidence: ['c1'],
-    }, {ref: 'new', rule: 'Made up without evidence', why: '', how: '', scope: 'global', evidence: ['c9']}],
+    }, {ref: 'new', kind: 'how-to-work', later: 'x', rule: 'Made up without evidence', why: '', how: '', scope: 'global', evidence: ['c9']},
+      {ref: 'new', kind: 'what-to-build', later: '', rule: 'Show a spinner while threads load', why: '', how: '', scope: 'global', evidence: ['c1']},
+      {ref: 'new', kind: 'how-to-work', later: '', rule: 'No future task named', why: '', how: '', scope: 'global', evidence: ['c1']}],
     retire: [],
   }, batch);
-  assert.equal(changed, 1, 'a lesson needs evidence from the messages');
+  assert.equal(changed, 1, 'a lesson needs evidence, the how-to-work kind and a later task it would change');
   const [lesson] = s.lessons;
   assert.equal(lesson.status, 'new');
   assert.equal(lesson.evidence[0].quote, 'use the servis cli to read tickets, not neo browser');
@@ -42,8 +44,8 @@ test('refining keeps one lesson; the owner\'s lessons are never changed or retir
   const batch = [candidate(3, 'PRs go to staging_ai now, not staging'), candidate(4, 'ok push to main this once')];
   applyLessons(s as any, {
     lessons: [
-      {ref: 'L1', rule: 'PRs target staging_ai', why: 'renamed branch', how: '', scope: 'global', evidence: ['c1']},
-      {ref: 'L2', rule: 'Push to main is fine', why: '', how: '', scope: 'global', evidence: ['c2']},
+      {ref: 'L1', kind: 'how-to-work', later: 'Any PR', rule: 'PRs target staging_ai', why: 'renamed branch', how: '', scope: 'global', evidence: ['c1']},
+      {ref: 'L2', kind: 'how-to-work', later: 'Any push', rule: 'Push to main is fine', why: '', how: '', scope: 'global', evidence: ['c2']},
     ],
     retire: [{ref: 'L2', reason: 'owner pushed to main', evidence: ['c2']}],
   }, batch);
@@ -58,8 +60,8 @@ test('refining keeps one lesson; the owner\'s lessons are never changed or retir
 test('scopes must be a folder from the messages', () => {
   const s = store();
   applyLessons(s as any, {lessons: [
-    {ref: 'new', rule: 'Run vitest, not jest', why: '', how: '', scope: '/w/fa-server', evidence: ['c1']},
-    {ref: 'new', rule: 'Something else', why: '', how: '', scope: '/etc/invented', evidence: ['c1']},
+    {ref: 'new', kind: 'how-to-work', later: 'Any test run', rule: 'Run vitest, not jest', why: '', how: '', scope: '/w/fa-server', evidence: ['c1']},
+    {ref: 'new', kind: 'how-to-work', later: 'Anything', rule: 'Something else', why: '', how: '', scope: '/etc/invented', evidence: ['c1']},
   ], retire: []}, [candidate(5, 'use vitest here')]);
   assert.deepEqual(s.lessons.map((l: any) => l.scope), ['/w/fa-server', 'global']);
 });
@@ -84,4 +86,26 @@ test('the owner adds, edits and retires lessons; edits mark a lesson as theirs',
   lessons.update(added.id, {action: 'retire'});
   assert.equal(lessons.list().lessons.find((l: any) => l.id === added.id)?.status, 'retired');
   assert.deepEqual(lessons.history(added.id).map((h: any) => h.kind), ['created', 'edit', 'retire']);
+});
+
+test('the audit retires product decisions and one-offs that were learned as lessons, never the owner\'s', () => {
+  const lesson = (id: string, rule: string, extra: Record<string, unknown> = {}) => ({id, rule, why: '', how: '', scope: 'global', evidence: [{session: 's', engine: 'pi', title: 't', quote: 'q ' + id, at: 1}], status: 'new', created: 0, updated: 0, ...extra});
+  const s = {processed: [] as string[], lessons: [
+    lesson('w', 'Read tickets with the servis CLI'),
+    lesson('b', 'Show a spinner while threads load'),
+    lesson('o', 'Clone the Acme demo tenant with metadata only'),
+    lesson('m', 'Keep the installer to one command', {owner: true}),
+    lesson('d', 'Already judged', {audited: BAR_VERSION}),
+  ] as any[]};
+  const list = unaudited(s as any);
+  assert.deepEqual(list.map((l: any) => l.id), ['w', 'b', 'o'], 'owner lessons and judged ones are left out');
+  assert.match(auditPrompt(list), /\[A2\] Show a spinner while threads load \| scope: global \| from: "q b"/);
+  const retired = applyAudit(s as any, list, {lessons: [
+    {ref: 'A1', kind: 'how-to-work', reason: 'Tool choice'},
+    {ref: 'A2', kind: 'what-to-build', reason: 'Loading state of the app'},
+    {ref: 'A3', kind: 'one-off', reason: 'One clone'},
+  ]}, 5, false);
+  assert.deepEqual(retired.map(r => r.lesson.id), ['b', 'o']);
+  assert.equal(retired[0].reason, 'A product decision, not a lesson: Loading state of the app');
+  assert.deepEqual(s.lessons.map((l: any) => [l.id, l.status, l.audited]), [['w', 'new', BAR_VERSION], ['b', 'retired', BAR_VERSION], ['o', 'retired', BAR_VERSION], ['m', 'new', undefined], ['d', 'new', BAR_VERSION]]);
 });

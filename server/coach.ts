@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {writePrivate} from './account.js';
 import {ledger, logCheck, type CoachNote} from './coach-ledger.js';
-import {ACKNOWLEDGEMENT, ACTIVE_FILE, lessons} from './lessons.js';
+import {ACKNOWLEDGEMENT, ACTIVE_FILE, LESSON_BAR, lessons} from './lessons.js';
 import {PI_BIN, listCoreModels, listModels, piDefaults} from './pi-config.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
@@ -193,14 +193,12 @@ export function lessonPrompt(cwd: string, message: string, before: string) {
       before ? `# The agent's reply just before it\n${line(before, 1500)}` : '',
       `# The owner's message (folder: ${cwd})\n${line(message, 2500)}`,
       `# Current lessons\n${lessons.length ? lessons.map((l, i) => `[L${i + 1}] ${l.rule}${l.how ? ` | how: ${l.how}` : ''} | scope: ${l.scope}`).join('\n') : '(none)'}`,
-      'Does this message teach a lesson agents should keep following in later sessions: a correction of how the agent ' +
-        'worked, a rule, a preference, or a pointer to a better tool, command or source (for example a CLI or API instead ' +
-        'of the browser)? Most messages are ordinary task requests, answers or one-off details and teach nothing: ref ' +
-        'none. Give a lesson\'s L-ref only when the owner is asking for the same thing again, which means an agent ' +
-        'missed it. A message that makes an exception to a lesson for this task, or asks for the opposite this once, ' +
-        'teaches nothing: ref none. scope is folder only when it clearly applies to this project alone. In how, write ' +
-        'commands with their full path when the message or the skills list shows where the tool lives. Call ' +
-        'submit_lesson.',
+      `${LESSON_BAR} Does this message teach a lesson? Most messages are requests about the work, answers or ` +
+        'one-off details: kind what-to-build or one-off, ref none. Give a lesson\'s L-ref only when the owner is ' +
+        'asking for the same way of working again, which means an agent missed it. A message that makes an exception ' +
+        'to a lesson for this task teaches nothing. scope is folder only for a working convention of this project. In ' +
+        'how, write commands with their full path when the message or the skills list shows where the tool lives. ' +
+        'Call submit_lesson.',
     ]
       .filter(Boolean)
       .join('\n\n'),
@@ -486,8 +484,9 @@ class Coach {
     const started = Date.now();
     const args = await this.watcher.check(this.catalog().system, prompt, WATCH_MS);
     const ref = String(args?.ref ?? 'none');
-    logCheck({thread: thread.id, kind: 'lesson', ms: Date.now() - started, action: args ? ref : 'timeout'});
-    if (!args || ref === 'none') return undefined;
+    const kept = args?.kind === 'how-to-work' && String(args?.later ?? '').trim() !== '' && ref !== 'none';
+    logCheck({thread: thread.id, kind: 'lesson', ms: Date.now() - started, action: args ? (kept ? ref : `none (${args.kind ?? 'no kind'})`) : 'timeout'});
+    if (!args || !kept) return undefined;
     const existing = /^L\d+$/.test(ref) ? current[Number(ref.slice(1)) - 1] : undefined;
     const result = lessons.fromMessage({
       ref: existing?.id,

@@ -197,6 +197,7 @@ test("the owner's corrections become lessons at once; ordinary messages teach no
   const thread = {id: 't6', cwd: project, title: 'Look into ACME-12'};
   assert.equal(await coach.learn(thread, 'yes, go ahead', ''), undefined, 'acknowledgements never reach the model');
   assert.equal(await coach.learn(thread, 'Now add a test for the empty case please', 'Done.'), undefined);
+  assert.equal(await coach.learn(thread, 'also we can give special ui treatment for coach suggestions so is not confusing', ''), undefined, 'a feature request is not a lesson');
   const learned = await coach.learn(thread, "Don't open Jira in the browser for this repo, use the jira CLI", 'I opened ACME-12 in the browser.');
   assert.equal(learned?.created, true);
   assert.equal(learned?.lesson.status, 'new');
@@ -221,8 +222,8 @@ test('the learning run sees how lessons landed and can sharpen, retire or flag t
   const ref = (id: string) => `L${store.lessons.filter((l: any) => l.status !== 'retired').findIndex((l: any) => l.id === id) + 1}`;
   const changed = applyLessons(store as any, {
     lessons: [
-      {ref: ref('a'), rule: 'Read Servis ticket pages with the servis CLI', why: '', how: 'servis ticket show <n>', scope: 'global', keywords: ['ticket'], tools: [], evidence: ['o1']},
-      {ref: 'new', rule: 'Lessons need the owner\'s words', why: '', how: '', scope: 'global', keywords: [], tools: [], evidence: ['o2']},
+      {ref: ref('a'), kind: 'how-to-work', later: 'Any ticket', rule: 'Read Servis ticket pages with the servis CLI', why: '', how: 'servis ticket show <n>', scope: 'global', evidence: ['o1']},
+      {ref: 'new', kind: 'how-to-work', later: 'x', rule: 'Lessons need the owner\'s words', why: '', how: '', scope: 'global', evidence: ['o2']},
     ],
     retire: [],
     attention: [{ref: ref('c'), reason: 'Agents keep going ahead anyway'}],

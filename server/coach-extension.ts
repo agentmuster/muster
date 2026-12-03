@@ -45,13 +45,15 @@ export default function (pi: any) {
     parameters: {
       type: 'object',
       properties: {
+        kind: {type: 'string', enum: ['how-to-work', 'what-to-build', 'one-off'], description: 'Only how-to-work is a lesson'},
+        later: {type: 'string', description: 'For how-to-work: a different future task where this changes what the agent does. Empty otherwise.'},
         ref: {type: 'string', description: '"none", "new", or the L-ref of the lesson it restates or refines'},
         rule: {type: 'string', description: 'One imperative sentence an agent can act on, under 160 characters, naming the tool, command or system'},
         why: {type: 'string', description: "The owner's reason, in a few words"},
         how: {type: 'string', description: 'A concrete command or step, if the message shows one'},
         scope: {type: 'string', enum: ['global', 'folder'], description: 'folder when it only applies to this project'},
       },
-      required: ['ref', 'rule', 'why', 'how', 'scope'],
+      required: ['kind', 'later', 'ref', 'rule', 'why', 'how', 'scope'],
       additionalProperties: false,
     },
     async execute() {
