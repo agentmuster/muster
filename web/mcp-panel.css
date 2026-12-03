@@ -29,6 +29,12 @@
   overflow-wrap: anywhere;
 }
 
+.mcp-connected-tick {
+  margin-inline-start: 6px;
+  vertical-align: -3px;
+  color: var(--accent);
+}
+
 .mcp-connection p,
 .mcp-operation p {
   margin: 4px 0;

@@ -71,7 +71,14 @@ export function McpConnections({api, close}: {api: Api; close: () => void}) {
   };
   const renderServer = (server: McpServer) => (
     <section className="mcp-connection" key={server.name}>
-      <strong>{server.name}</strong>
+      <strong>
+        {server.name}
+        {isMcpConnected(server) && (
+          <svg className="mcp-connected-tick" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="m3 8 3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
+      </strong>
       <p className="muted">{server.host ?? (server.transport === 'local' ? 'Local server' : 'HTTP server')} · {authLabel[server.auth]}</p>
       <p>{serverStatus(server)}{server.lastCheck && ` · ${new Date(server.lastCheck.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`}</p>
       {server.lastCheck?.message && <small className="muted">{server.lastCheck.message}</small>}
