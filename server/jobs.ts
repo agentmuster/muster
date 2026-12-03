@@ -261,6 +261,9 @@ export function tidyTitle(title: string) {
   return split ? splitTitle(text) : text;
 }
 
+export type NoteKind = 'coach' | 'learned';
+const noteId = (kind?: NoteKind) => (kind ? `${kind}-` : '') + randomUUID();
+
 /** The text of the agent's last reply in a thread. */
 function lastReply(thread: Thread) {
   for (let index = thread.messages.length - 1; index >= 0; index--) {
@@ -1021,7 +1024,9 @@ export class Jobs {
           const text = typeof content === 'string'
             ? content
             : Array.isArray(content) ? content.filter((part: any) => part?.type === 'text').map((part: any) => part.text).join('\n') : '';
-          if (text.trim()) this.note(live, redact(text.trim()).slice(0, 4000) + (text.length > 4000 ? '\n\n[…]' : ''));
+          // Coach notes get their own look in the chat, so they are not taken for the agent's words.
+          const kind = message.customType === 'muster-coach' ? 'coach' : undefined;
+          if (text.trim()) this.note(live, redact(text.trim()).slice(0, 4000) + (text.length > 4000 ? '\n\n[…]' : ''), kind);
           return;
         }
         if (message?.role !== 'assistant') return;
@@ -1326,9 +1331,10 @@ export class Jobs {
   }
 
   /** A short assistant line in the chat, such as the result of a compaction. */
-  private note(live: Live, text: string) {
+  /** A message from Muster rather than the agent. kind marks its id (coach-…, learned-…) so the chat can show it apart. */
+  private note(live: Live, text: string, kind?: NoteKind) {
     this.closeText(live);
-    const messageId = randomUUID();
+    const messageId = noteId(kind);
     this.event(live, {type: 'TEXT_MESSAGE_START', messageId, role: 'assistant'});
     this.event(live, {type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text});
     this.event(live, {type: 'TEXT_MESSAGE_END', messageId});
@@ -2037,11 +2043,11 @@ export class Jobs {
   }
 
   /** Shows a short note from Muster in a thread: in the running reply, or after the last one when the run has ended. */
-  tell(id: string, text: string) {
+  tell(id: string, text: string, kind?: NoteKind) {
     const live = this.live.get(id);
     if (live) {
       if (live.options.task) return;
-      this.note(live, text);
+      this.note(live, text, kind);
       this.save(live.thread);
       return;
     }
@@ -2052,7 +2058,7 @@ export class Jobs {
       return;
     }
     // Only Muster's copy of the chat; Pi's own session never sees it.
-    thread.messages.push({id: randomUUID(), role: 'assistant', content: text});
+    thread.messages.push({id: noteId(kind), role: 'assistant', content: text});
     this.save(thread);
     this.threadBus(id).emit('event', {type: 'NOTE'});
   }

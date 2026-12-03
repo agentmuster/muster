@@ -12,8 +12,10 @@ export default function (pi: any) {
       type: 'object',
       properties: {
         action: {type: 'string', enum: ['none', 'note', 'block']},
-        note: {type: 'string', description: 'For note or block: one to three sentences to the agent, naming the skill path, command or rule'},
-        cites: {type: 'array', items: {type: 'string'}, description: 'Refs of the lessons, skills or rules the note relies on (L1, S2, R1)'},
+        suggestion: {type: 'string', description: 'For note or block: the better next step for the agent\'s goal, at most 25 words, naming the skill path, command or rule. Empty for none.'},
+        why: {type: 'string', description: 'What it rests on and what the agent gains, at most 20 words, so the agent can decide. Empty for none.'},
+        topic: {type: 'string', description: 'A 2 to 5 word label for what the suggestion is about, such as "servis ticket CLI". Empty for none.'},
+        cites: {type: 'array', items: {type: 'string'}, description: 'Refs of the lessons, skills or rules it relies on (L1, S2, R1)'},
         outcomes: {
           type: 'array',
           description: 'For earlier notes you can now judge: did the agent follow it or go against it? Leave out notes it is too early to tell.',
@@ -28,7 +30,7 @@ export default function (pi: any) {
           },
         },
       },
-      required: ['action', 'note', 'cites', 'outcomes'],
+      required: ['action', 'suggestion', 'why', 'topic', 'cites', 'outcomes'],
       additionalProperties: false,
     },
     async execute() {

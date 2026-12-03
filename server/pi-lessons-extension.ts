@@ -80,6 +80,11 @@ export function flagged(tool: string, input: any) {
   return false;
 }
 
+/** A coach note as the agent reads it: the suggestion, the reason, and whose decision it is. */
+export function coachText(suggestion: string, why: string | undefined, decide: string) {
+  return `Coach: ${suggestion}${why ? ` Why: ${why}` : ''} ${decide}`;
+}
+
 const short = (value: unknown, max: number) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? '');
   return text.length > max ? text.slice(0, max) + '…' : text;
@@ -137,7 +142,7 @@ export default function (pi: any) {
         given++;
         // Marks where the note reached the agent, so the coach can judge later whether it was followed.
         actions.set('coach-' + reply.id, {tool: 'coach', args: '', coach: String(reply.id ?? '')});
-        const message = {customType: 'muster-coach', content: `Coach (from Muster, based on the owner's lessons, skills and rules): ${reply.note}`, display: true};
+        const message = {customType: 'muster-coach', content: coachText(reply.note, reply.why, "Your call: skip it if it doesn't help your goal."), display: true};
         try {
           pi.sendMessage(message, {deliverAs: 'steer'});
         } catch {
@@ -224,7 +229,7 @@ export default function (pi: any) {
         given++;
         looked.set(key, String(reply.id ?? ''));
         action.coach = String(reply.id ?? '');
-        return {block: true, reason: `Coach (from Muster, based on the owner's lessons, skills and rules): ${reply.reason} If this really does not apply, repeat the call and it will go through.`};
+        return {block: true, reason: coachText(reply.reason, reply.why, "Paused once. If it doesn't fit, repeat the call and it runs.")};
       }
     } catch {
       // No answer in time: the call goes ahead.

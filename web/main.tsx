@@ -201,23 +201,72 @@ function splitToolImages(result: string | undefined) {
   return {text: (error ? 'Error: ' : '') + lines.join('\n'), images};
 }
 
+/** A coach note as the agent got it: "Coach: <suggestion> Why: <reason> <whose call>". Older notes had a longer prefix. */
+export function parseCoachNote(text: string) {
+  const body = text.replace(/^(?:Error:\s*)?Coach(?: \(from Muster[^)]*\))?:\s*/, '');
+  const decide = /\s*(Your call:[\s\S]*|Paused once\.[\s\S]*|If this really does not apply[\s\S]*)$/.exec(body);
+  const rest = (decide ? body.slice(0, decide.index) : body).trim();
+  const at = rest.search(/\s+Why:\s+/);
+  return {suggestion: at < 0 ? rest : rest.slice(0, at), why: at < 0 ? '' : rest.slice(at).replace(/^\s+Why:\s+/, '')};
+}
+
+const isCoachResult = (result?: string) => !!result && /^(?:Error:\s*)?Coach(?: \(from Muster[^)]*\))?:/.test(result);
+
+/** Which kind of Muster note a chat message is, if any: the coach's suggestion, or a lesson learned from the owner. */
+function noteKind(message: any): 'coach' | 'learned' | undefined {
+  const id = String(message.id ?? '');
+  const text = typeof message.content === 'string' ? message.content : '';
+  if (id.startsWith('coach-') || text.startsWith('Coach (from Muster')) return 'coach';
+  if (id.startsWith('learned-') || text.startsWith('Learned from your message:')) return 'learned';
+  return undefined;
+}
+
+/** The coach's words, set apart from the agent's: what it suggested, why, and that the agent decides. */
+function CoachCard({kind, text, paused}: {kind: 'coach' | 'learned'; text: string; paused?: boolean}) {
+  if (kind === 'learned') {
+    const rule = /“([\s\S]*?)”/.exec(text)?.[1] ?? text.replace(/^Learned from your message:\s*/, '');
+    return (
+      <div className="coach-card learned" role="note" aria-label="Lesson learned">
+        <div className="coach-head">
+          <span className="coach-badge">Learned</span>
+          <small>From your message · applies from now on · edit in ⋮ → Learnings</small>
+        </div>
+        <p>{rule}</p>
+      </div>
+    );
+  }
+  const note = parseCoachNote(text);
+  return (
+    <div className={'coach-card' + (paused ? ' paused' : '')} role="note" aria-label="Coach suggestion">
+      <div className="coach-head">
+        <span className="coach-badge">Coach</span>
+        <small>{paused ? 'Paused this call once · the agent decides' : 'Suggestion to the agent · the agent decides'}</small>
+      </div>
+      <p>{note.suggestion}</p>
+      {note.why && <p className="coach-card-why">Why: {note.why}</p>}
+    </div>
+  );
+}
+
 function ToolCall({call, result, running}: {call: any; result?: string; running: boolean}) {
   const name = String(call.function?.name ?? 'tool');
   const args = parseArgs(String(call.function?.arguments ?? '{}'));
   const {text, images} = splitToolImages(result);
+  const coached = isCoachResult(result);
   const failed = result?.startsWith('Error: ');
-  const state = result === undefined ? (running ? 'running' : 'no result') : failed ? 'failed' : 'done';
+  const state = result === undefined ? (running ? 'running' : 'no result') : coached ? 'paused by coach' : failed ? 'failed' : 'done';
   return (
     <div className="tool-call-wrap">
-      <details className={'tool-call ' + state.replace(' ', '-')}>
+      <details className={'tool-call ' + state.replace(/ /g, '-')}>
         <summary>
           <span className="tool-name">{name}</span>
           <span className="tool-brief">{toolBrief(name, args)}</span>
           <span className="tool-state">{state}</span>
         </summary>
         <pre className="tool-args">{typeof args === 'string' ? args : JSON.stringify(args, null, 2)}</pre>
-        {text !== undefined && <pre className="tool-output">{text}</pre>}
+        {text !== undefined && !coached && <pre className="tool-output">{text}</pre>}
       </details>
+      {coached && <CoachCard kind="coach" text={result!} paused />}
       {/* What the agent saw, visible without opening the call. Tap for full screen. */}
       {images.length > 0 && (
         <div className="tool-images">
@@ -381,6 +430,8 @@ function ChatMessage(props: any) {
     );
   }
   if (message.role !== 'assistant') return null;
+  const note = noteKind(message);
+  if (note) return <CoachCard key={index} kind={note} text={String(message.content ?? '')} />;
 
   const calls: any[] = message.toolCalls ?? [];
   const results = new Map<string, string>();
@@ -418,6 +469,11 @@ function ChatMessage(props: any) {
           ))}
         </div>
       )}
+      {/* With tool calls hidden, a call the coach paused still shows, so the owner sees what steered the agent. */}
+      {!prefs.tools &&
+        calls
+          .filter(call => isCoachResult(results.get(call.id)))
+          .map(call => <CoachCard key={call.id} kind="coach" text={results.get(call.id)!} paused />)}
       {!prefs.tools && working && (
         <p className="tool-working">Running {pending.map(call => call.function?.name).join(', ')}…</p>
       )}

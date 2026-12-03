@@ -33,10 +33,12 @@ process.stdin.on('data', chunk => {
       }
       const outcomes = /\[N1\] \([^)]*not judged yet/.test(text) ? [{ref: 'N1', result: /servis ticket show/.test(text) ? 'followed' : 'ignored'}] : [];
       const args = text.includes('The call it is about to make') && text.includes('browseros')
-        ? {action: 'block', note: 'Read the ticket with servis_read_ticket instead of the browser.', cites: ['L1'], outcomes}
+        ? {action: 'block', suggestion: 'Read the ticket with servis_read_ticket instead of the browser.', why: 'Owner lesson L1: no sign-in needed.', topic: 'servis ticket CLI', cites: ['L1'], outcomes}
+        : /^Task: .*REWORD/m.test(text)
+          ? {action: 'note', suggestion: 'Try bin/servis ticket show, which prints the ticket and its notes.', why: 'Quicker than the web app.', topic: 'Servis tickets skill', cites: [ticketSkill], outcomes}
         : /^Task: .*servis/im.test(text) && !text.includes('The run has ended')
-          ? {action: 'note', note: 'Use the servis-tickets skill for tickets.', cites: [ticketSkill, 'L1'], outcomes}
-          : {action: 'none', note: '', cites: [], outcomes};
+          ? {action: 'note', suggestion: 'Use the servis-tickets skill for tickets.', why: `${ticketSkill} shows a ticket without the browser.`, topic: 'servis tickets skill', cites: [ticketSkill, 'L1'], outcomes}
+          : {action: 'none', suggestion: '', why: '', topic: '', cites: [], outcomes};
       setTimeout(() => emit({type: 'tool_execution_start', toolCallId: 'c', toolName: 'submit_coach', args}), delay);
     }
   }

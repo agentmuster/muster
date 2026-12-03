@@ -54,10 +54,10 @@ put(path.join(dir, 'data', 'lessons', 'lessons.json'), JSON.stringify({processed
 const {lessons, buildPrompt, applyLessons} = await import('../server/lessons.js');
 // Writes active.json from the store above, as the app does after any change.
 lessons.update('c', {action: 'keep'});
-const {coach, coachModel, coachPrompt, sameNote, systemPrompt} = await import('../server/coach.js');
+const {coach, coachModel, coachPrompt, namedRefs, sameNote, systemPrompt} = await import('../server/coach.js');
 const {ledger} = await import('../server/coach-ledger.js');
 const {skillCatalog, workingProjects} = await import('../server/skills-catalog.js');
-const {flagged, reviewDue} = await import('../server/pi-lessons-extension.js');
+const {coachText, flagged, reviewDue} = await import('../server/pi-lessons-extension.js');
 coach.roots = [work];
 coach.home = home;
 const catalog = () => skillCatalog([work], home);
@@ -238,4 +238,25 @@ test('a note said again in other words counts as a repeat', () => {
   const again = 'Use the installed playwright-cli skill (`/w/.pi/skills/playwright-cli/SKILL.md`) for the Learnings UI acceptance check, not the ad-hoc playwright-core script. Capture the persisted corrective lesson and its later relevant-run injection as the L13 evidence.';
   assert(sameNote(first, again));
   assert(!sameNote(first, 'Run the test suite before pushing; the AGENTS.md rule says PRs target staging_ai.'));
+});
+
+test('a note is a short suggestion with a reason the agent can weigh, in names it can look up', async () => {
+  const given = await coach.watch('t7', project, digest('Read ticket SAI-9 in servis'));
+  assert.equal(given?.note, 'Use the servis-tickets skill for tickets.');
+  assert.match(given!.why!, /^.*sai-skills\/skills\/servis-tickets\/SKILL\.md shows a ticket without the browser\.$/, 'S-refs become paths');
+  const context = {lessons: [{id: 'a', rule: 'Read Servis tickets with the servis CLI', scope: 'global', status: 'kept'}], skills: catalog(), rules: [{path: '/w/AGENTS.md'}]};
+  assert.equal(namedRefs('Per L1 and R1, see [N2].', context), 'Per the owner\'s lesson "Read Servis tickets with the servis CLI" and /w/AGENTS.md, see an earlier note.');
+  assert.equal(namedRefs('Use L9 here', context), 'Use L9 here', 'an unknown ref is left alone');
+  assert.equal(
+    coachText('Use the servis CLI.', 'No sign-in needed.', "Your call: skip it if it doesn't help your goal."),
+    "Coach: Use the servis CLI. Why: No sign-in needed. Your call: skip it if it doesn't help your goal.",
+  );
+});
+
+test('a topic comes up once per session: other words, the same skill or the same label are repeats', async () => {
+  await coach.watch('t8', project, digest('Read ticket SAI-10 in servis'));
+  assert.equal(ledger.forThread('t8').length, 1);
+  assert.equal(await coach.watch('t8', project, digest('REWORD the ticket lookup')), undefined, 'same skill and topic, new words');
+  assert.equal(ledger.forThread('t8').length, 1);
+  assert.equal((await coach.watch('t8b', project, digest('REWORD the ticket lookup')))?.note, 'Try bin/servis ticket show, which prints the ticket and its notes.', 'another session may hear it');
 });

@@ -131,7 +131,7 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
   );
 }
 
-type CoachNote = {id: string; at: number; kind: string; tool?: string; note: string; outcome: 'pending' | 'followed' | 'ignored' | 'overridden'; thread: string; title: string};
+type CoachNote = {id: string; at: number; kind: string; tool?: string; note: string; why?: string; outcome: 'pending' | 'followed' | 'ignored' | 'overridden'; thread: string; title: string};
 type CoachStats = {reviews: number; looks: number; timeouts: number; lookMs?: number; notes: number; stopped: number; followed: number; ignored: number; overridden: number; pending: number};
 type Coach = {enabled: boolean; model: string; active: string; models: string[]; stats?: CoachStats; recent?: CoachNote[]};
 
@@ -205,6 +205,7 @@ function CoachSettings(props: {api: Api}) {
                   <p>
                     {note.kind === 'before-call' ? <b>Stopped {note.tool ?? 'a call'}: </b> : null}
                     {note.note}
+                    {note.why && <span className="coach-why"> Why: {note.why}</span>}
                   </p>
                   <small>
                     {note.title || 'A thread'} · {ago(note.at)}

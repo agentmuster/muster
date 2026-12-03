@@ -21,7 +21,12 @@ export type CoachNote = {
   at: number;
   kind: 'review' | 'after-compaction' | 'before-call';
   tool?: string;
+  /** The suggestion. */
   note: string;
+  /** What it rests on, for the agent to weigh. */
+  why?: string;
+  /** A short label for what it is about; a topic is raised once per session. */
+  topic?: string;
   /** Ids of the lessons the note relied on. */
   lessons: string[];
   /** Paths of the skills it pointed to. */

@@ -775,7 +775,7 @@ lessons.busy = () => jobs.list().some(thread => ['running', 'preparing', 'paused
 lessons.start();
 // "remember: …" at the start of a message becomes one of the owner's lessons; the agent still gets the message.
 coach.roots = workspaceRoots;
-coach.tell = (thread, text) => jobs.tell(thread, text);
+coach.tell = (thread, text) => jobs.tell(thread, text, 'learned');
 jobs.onOwnerPrompt = (prompt, thread, before) => {
   // The coach's Pis start with the run, so its first look before a call is not spent starting up.
   coach.warm();
@@ -794,7 +794,7 @@ function coachReport() {
   const titles = new Map(jobs.list().map(thread => [thread.id, thread.title]));
   return {
     stats: ledger.stats(Date.now() - 30 * 86_400_000),
-    recent: ledger.recent(15).map(note => ({id: note.id, at: note.at, kind: note.kind, tool: note.tool, note: note.note, outcome: note.outcome, thread: note.thread, title: titles.get(note.thread) ?? ''})),
+    recent: ledger.recent(15).map(note => ({id: note.id, at: note.at, kind: note.kind, tool: note.tool, note: note.note, why: note.why, outcome: note.outcome, thread: note.thread, title: titles.get(note.thread) ?? ''})),
   };
 }
 
@@ -1194,7 +1194,7 @@ internal.post('/internal/coach/watch', async (req, res) => {
     return;
   }
   const given = await coach.watch(thread.id, thread.cwd, coachDigest(req.body?.digest)).catch(() => undefined);
-  res.json(given ? {note: given.note, id: given.id} : {});
+  res.json(given ? {note: given.note, why: given.why, id: given.id} : {});
 });
 
 // The end of a run: the request arrives as the run finishes, so a just-ended run's capability still counts.
@@ -1229,7 +1229,7 @@ internal.post('/internal/coach/gate', async (req, res) => {
   }
   const call = {tool: String(req.body?.call?.tool ?? '').slice(0, 60), args: String(req.body?.call?.args ?? '').slice(0, 1000)};
   const given = await coach.gate(thread.id, thread.cwd, coachDigest(req.body?.digest), call).catch(() => undefined);
-  res.json(given ? {reason: given.note, id: given.id} : {});
+  res.json(given ? {reason: given.note, why: given.why, id: given.id} : {});
 });
 
 internal.post('/internal/browser', async (req, res) => {

@@ -3612,3 +3612,71 @@ img.mark {
   color: #ead7bb;
   border-radius: 0 6px 6px 0;
 }
+
+.coach-why {
+  color: var(--muted);
+}
+
+/* Coach notes and lessons learned: Muster speaking, not the agent. */
+.coach-card {
+  margin: 6px 0;
+  padding: 8px 11px 9px;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid #2c3626;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: #12160f;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #dfe8d4;
+  overflow-wrap: anywhere;
+}
+.coach-card p {
+  margin: 4px 0 0;
+}
+.coach-card .coach-card-why {
+  color: #a4ae99;
+  font-size: 12.5px;
+}
+.coach-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.coach-head small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.coach-badge {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+.coach-card.paused {
+  border-left-color: #e0b070;
+  background: #17140e;
+  border-color: #3a3122;
+}
+.coach-card.paused .coach-badge {
+  border-color: #e0b070;
+  color: #e0b070;
+}
+.coach-card.learned {
+  border-left-color: #7aa6d6;
+  background: #10141a;
+  border-color: #243040;
+}
+.coach-card.learned .coach-badge {
+  border-color: #7aa6d6;
+  color: #9cc0e6;
+}
+.tool-call.paused-by-coach .tool-state {
+  color: #e0b070;
+}
