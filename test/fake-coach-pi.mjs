@@ -5,6 +5,9 @@ if (process.argv.includes('--list-models')) {
   process.exit(0);
 }
 const emit = record => process.stdout.write(JSON.stringify(record) + '\n');
+// The skill list is in the instructions; cite the servis-tickets skill by its ref there.
+const system = process.argv[process.argv.indexOf('--system-prompt') + 1] ?? '';
+const ticketSkill = /\[(S\d+)\] servis-tickets:/.exec(system)?.[1] ?? 'S1';
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
@@ -32,7 +35,7 @@ process.stdin.on('data', chunk => {
       const args = text.includes('The call it is about to make') && text.includes('browseros')
         ? {action: 'block', note: 'Read the ticket with servis_read_ticket instead of the browser.', cites: ['L1'], outcomes}
         : /^Task: .*servis/im.test(text) && !text.includes('The run has ended')
-          ? {action: 'note', note: 'Use the servis-tickets skill for tickets.', cites: ['S1', 'L1'], outcomes}
+          ? {action: 'note', note: 'Use the servis-tickets skill for tickets.', cites: [ticketSkill, 'L1'], outcomes}
           : {action: 'none', note: '', cites: [], outcomes};
       setTimeout(() => emit({type: 'tool_execution_start', toolCallId: 'c', toolName: 'submit_coach', args}), delay);
     }

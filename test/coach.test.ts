@@ -1,35 +1,66 @@
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'muster-coach-'));
 process.env.MUSTER_DATA_DIR = path.join(dir, 'data');
 process.env.PI_BIN = path.resolve(import.meta.dirname, 'fake-coach-pi.mjs');
-const project = path.join(dir, 'work', 'fa-web');
+const work = path.join(dir, 'work');
+const home = path.join(dir, 'home');
+const project = path.join(work, 'fa-web');
+const put = (file: string, text: string) => {
+  mkdirSync(path.dirname(file), {recursive: true});
+  writeFileSync(file, text);
+};
+const skill = (folder: string, name: string, description: string) => put(path.join(folder, name, 'SKILL.md'), `---\nname: ${name}\ndescription: >\n  ${description}\n---\n# ${name}`);
+const repo = (root: string, remote?: string, used = Date.now() / 1000) => {
+  put(path.join(root, '.git', 'config'), remote ? `[remote "origin"]\n\turl = ${remote}\n` : '');
+  put(path.join(root, '.git', 'index'), '');
+  utimesSync(path.join(root, '.git', 'index'), used, used);
+};
+// A skill library, and an old clone of it with a skill the library has since dropped.
+repo(path.join(work, 'sai-skills'), 'git@bitbucket.org:acme/sai-skills.git');
+skill(path.join(work, 'sai-skills', 'skills'), 'servis-tickets', 'CLI to read and update Servis.ai tickets on FreeAgent.');
+repo(path.join(work, 'research', 'sai-skills-old'), 'https://bitbucket.org/acme/sai-skills', Date.now() / 1000 - 86_400 * 90);
+skill(path.join(work, 'research', 'sai-skills-old', 'skills'), 'servis-tickets', 'Old copy.');
+skill(path.join(work, 'research', 'sai-skills-old', 'skills'), 'dropped-skill', 'Removed from the library since.');
+// A project with its own skills, and a worktree of it with one in progress.
+repo(project, 'git@bitbucket.org:acme/fa-web.git');
+put(path.join(project, 'package.json'), JSON.stringify({name: 'fa-web', description: 'The FreeAgent web app'}));
+put(path.join(project, 'AGENTS.md'), 'PRs always target staging_ai.');
+skill(path.join(project, '.pi', 'skills'), 'playwright-cli', 'Drive the FreeAgent web app in a signed-in browser for UI checks.');
+put(path.join(work, 'fa-web-wt', '.git'), `gitdir: ${path.join(project, '.git', 'worktrees', 'wt')}\n`);
+skill(path.join(work, 'fa-web-wt', '.pi', 'skills'), 'playwright-cli', 'Worktree copy.');
+skill(path.join(work, 'fa-web-wt', '.pi', 'skills'), 'wip-skill', 'Being written in a worktree.');
+// Muster itself: no skills of its own; a folder that is not a repository, with skills.
+repo(path.join(work, 'muster'), 'https://github.com/agentmuster/muster.git');
+put(path.join(work, 'muster', 'README.md'), '# Muster\n\nYour agents\' history and your work queue, in one place.');
+put(path.join(work, 'muster', 'AGENTS.md'), 'Write prose in the no-ai-slop style.');
+skill(path.join(work, 'reviewer', '.pi', 'skills'), 'account-review', 'Review an account.');
+skill(path.join(home, '.pi', 'agent', 'skills'), 'perplexity-search', 'Web search with sources.');
+
 const lesson = (id: string, rule: string, extra: Record<string, unknown> = {}) => ({
-  id, rule, why: '', how: '', scope: 'global', keywords: [], tools: [], evidence: [], status: 'kept', created: 1, updated: 1, ...extra,
+  id, rule, why: '', how: '', scope: 'global', evidence: [], status: 'kept', created: 1, updated: 1, ...extra,
 });
-mkdirSync(path.join(dir, 'data', 'lessons'), {recursive: true});
-writeFileSync(path.join(dir, 'data', 'lessons', 'lessons.json'), JSON.stringify({processed: [], lessons: [
-  lesson('a', 'Read Servis tickets with the servis CLI, not the browser', {how: 'servis ticket show <n>', keywords: ['ticket'], tools: [{tool: 'browseros', pattern: 'tickets?/\\d+'}]}),
+put(path.join(dir, 'data', 'lessons', 'lessons.json'), JSON.stringify({processed: [], lessons: [
+  lesson('a', 'Read Servis tickets with the servis CLI, not the browser', {how: 'servis ticket show <n>'}),
   lesson('b', 'Other project only', {scope: '/elsewhere'}),
   lesson('c', 'PRs target staging first', {owner: true}),
+  lesson('d', 'Muster screenshots use made-up data', {scope: path.join(work, 'muster')}),
 ]}));
-mkdirSync(path.join(dir, 'work', 'sai-skills', 'skills', 'servis-tickets'), {recursive: true});
-writeFileSync(path.join(dir, 'work', 'sai-skills', 'skills', 'servis-tickets', 'SKILL.md'), '---\nname: servis-tickets\ndescription: >\n  CLI to read and update Servis.ai tickets on FreeAgent.\n---\n# Servis');
-mkdirSync(project, {recursive: true});
-writeFileSync(path.join(project, 'AGENTS.md'), 'PRs always target staging_ai.');
 
 const {lessons, buildPrompt, applyLessons} = await import('../server/lessons.js');
 // Writes active.json from the store above, as the app does after any change.
 lessons.update('c', {action: 'keep'});
-const {coach, coachModel, coachPrompt, sameNote} = await import('../server/coach.js');
+const {coach, coachModel, coachPrompt, sameNote, systemPrompt} = await import('../server/coach.js');
 const {ledger} = await import('../server/coach-ledger.js');
-const {skillCatalog} = await import('../server/skills-catalog.js');
+const {skillCatalog, workingProjects} = await import('../server/skills-catalog.js');
 const {flagged, reviewDue} = await import('../server/pi-lessons-extension.js');
-coach.roots = [path.join(dir, 'work')];
+coach.roots = [work];
+coach.home = home;
+const catalog = () => skillCatalog([work], home);
 const told: string[] = [];
 coach.tell = (_thread, text) => told.push(text);
 after(() => {
@@ -37,36 +68,58 @@ after(() => {
   rmSync(dir, {recursive: true, force: true});
 });
 
+test('the skill list: each project once, from the checkout in use and its worktrees; global skills apart', () => {
+  const listed = catalog().map(s => `${s.project}/${s.name}`);
+  assert.deepEqual(listed, ['global/perplexity-search', 'fa-web/playwright-cli', 'fa-web/wip-skill', 'reviewer/account-review', 'sai-skills/servis-tickets']);
+  const tickets = catalog().find(s => s.name === 'servis-tickets')!;
+  assert.equal(tickets.path, path.join(work, 'sai-skills', 'skills', 'servis-tickets', 'SKILL.md'), 'not the old clone');
+  assert.equal(catalog().find(s => s.name === 'playwright-cli')!.path, path.join(project, '.pi', 'skills', 'playwright-cli', 'SKILL.md'), 'the main checkout over the worktree');
+  const system = systemPrompt(catalog());
+  assert.match(system, /## Global skills: available in every project\n\[S1\] perplexity-search: Web search with sources\./);
+  assert.match(system, /## Skills of the project fa-web \(.*\/fa-web\): The FreeAgent web app\n\[S2\] playwright-cli: Drive the FreeAgent web app/);
+  assert.match(system, /Judge fit by meaning, never by shared words/);
+});
+
+test('the projects an agent works in come from its folder and the files its steps touch', () => {
+  const projects = workingProjects(work, [`{"path":"${work}/muster/web/lessons.tsx"}`, `{"command":"cd ${work}/muster && npm test"}`, '{"command":"ls /nowhere/at/all"}'], home);
+  assert.deepEqual(projects.map(p => p.name), ['muster']);
+  assert.equal(projects[0].about, "Your agents' history and your work queue, in one place.");
+  assert.deepEqual(workingProjects(path.join(work, 'fa-web-wt'), [], home).map(p => p.name), ['fa-web'], 'a worktree is its project');
+});
+
 const digest = (task: string, actions: any[] = [{tool: 'bash', args: '{"command":"ls"}', ok: true, result: 'src'}]) => ({task, actions, text: 'Looking at it.'});
 
-test('the coach sees the lessons for the folder, skills from other projects, the folder rules and its earlier notes', () => {
+test('the coach sees where the agent works, that project\'s lessons and rules, and its earlier notes', () => {
   const notes = [
     {id: 'n0', thread: 't', cwd: project, at: 1, kind: 'review' as const, note: 'Earlier note', lessons: [], skills: [], outcome: 'followed' as const},
     {id: 'n1', thread: 't', cwd: project, at: 2, kind: 'before-call' as const, tool: 'browseros', note: 'Use the CLI', lessons: ['a'], skills: [], outcome: 'pending' as const},
   ];
   const actions = [{tool: 'browseros', args: '{"action":"open"}', ok: false, coach: 'n1'}, {tool: 'bash', args: 'servis ticket show 1', ok: true}];
-  const prompt = coachPrompt({mode: 'watch', cwd: project, digest: digest('What does ticket SAI-1482 say?', actions), notes, skills: skillCatalog([path.join(dir, 'work')])});
+  const prompt = coachPrompt({mode: 'watch', cwd: project, digest: digest('What does ticket SAI-1482 say?', actions), notes, skills: catalog(), home});
+  assert.match(prompt, /Projects it is working in, most active first:\n- fa-web \(.*\/fa-web\): The FreeAgent web app Its own skills: S2, S3\./);
   assert.match(prompt, /\[L1\] Read Servis tickets with the servis CLI, not the browser \| how: servis ticket show <n>/);
-  assert(!prompt.includes('Other project only'), 'lessons for other folders are left out');
-  assert.match(prompt, /\[S1\] servis-tickets: CLI to read and update Servis\.ai tickets on FreeAgent\. \(.*sai-skills\/skills\/servis-tickets\/SKILL\.md\)/);
+  assert(!prompt.includes('Other project only') && !prompt.includes('made-up data'), 'lessons for other folders are left out');
   assert.match(prompt, /\[R1\] .*fa-web\/AGENTS\.md\nPRs always target staging_ai\./);
   assert.match(prompt, /- \(note, followed\) Earlier note\n- \[N1\] \(stopped browseros, not judged yet\) Use the CLI/);
   assert.match(prompt, /- browseros \{"action":"open"\} \(stopped by coach note \[N1\]\)\n- bash servis ticket show 1/);
-  assert.match(prompt, /judge from what the agent did after it/);
-  const gate = coachPrompt({mode: 'gate', cwd: project, digest: digest('x'), call: {tool: 'browseros', args: '{"action":"open"}'}, notes: [], skills: []});
+  // Started in the workspace folder, working in Muster: Muster's lessons and rules apply.
+  const muster = coachPrompt({mode: 'watch', cwd: work, digest: digest('Fix the panel', [{tool: 'edit', args: `{"path":"${work}/muster/web/lessons.tsx"}`}]), notes: [], skills: catalog(), home});
+  assert.match(muster, /- muster \(.*\/muster\): Your agents' history and your work queue, in one place\. It has no skills of its own\./);
+  assert.match(muster, /Muster screenshots use made-up data \| for .*\/muster/);
+  assert.match(muster, /muster\/AGENTS\.md\nWrite prose in the no-ai-slop style\./);
+  const gate = coachPrompt({mode: 'gate', cwd: project, digest: digest('x'), call: {tool: 'browseros', args: '{"action":"open"}'}, notes: [], skills: catalog(), home});
   assert.match(gate, /The call it is about to make\nbrowseros/);
   assert(!gate.includes('Rules files'), 'a look before a call stays short');
-  const settle = coachPrompt({mode: 'settle', cwd: project, digest: digest('x'), notes, skills: []});
+  const settle = coachPrompt({mode: 'settle', cwd: project, digest: digest('x'), notes, skills: catalog(), home});
   assert(!settle.includes('Lessons from the owner') && settle.includes('The run has ended'));
 });
 
-test('flagged calls: opening pages, risky commands, and anything a lesson points at', () => {
-  const list = [{id: 'a', rule: '', scope: 'global', keywords: [], tools: [{tool: 'bash', pattern: 'curl.*freeagent'}], status: 'kept', weight: 1}];
-  assert(flagged(list as any, '/w', 'browseros', {action: 'open', url: 'https://x'}));
-  assert(!flagged(list as any, '/w', 'browseros', {action: 'click', selector: 'a'}), 'clicks are not slowed down');
-  assert(flagged(list as any, '/w', 'bash', {command: 'git push origin main'}));
-  assert(flagged(list as any, '/w', 'bash', {command: 'curl https://freeagent.network/api'}));
-  assert(!flagged(list as any, '/w', 'bash', {command: 'npm test'}));
+test('the coach looks before calls that are slow to undo or leave the computer, whatever the lessons say', () => {
+  assert(flagged('browseros', {action: 'open', url: 'https://x'}));
+  assert(!flagged('browseros', {action: 'click', selector: 'a'}), 'clicks are not slowed down');
+  assert(flagged('bash', {command: 'git push origin main'}));
+  assert(!flagged('bash', {command: 'curl https://freeagent.network/api'}), 'no lesson text decides when to look');
+  assert(!flagged('bash', {command: 'npm test'}));
 });
 
 test('reviews come after a few steps and some time, or after a minute of any activity; never while idle', () => {
@@ -77,8 +130,8 @@ test('reviews come after a few steps and some time, or after a minute of any act
   assert(!reviewDue(0, 600_000), 'nothing new, nothing to review');
 });
 
-test('the model: gpt-6.1-terra when Pi has it, else gpt-5.6-terra', async () => {
-  assert.equal(await coachModel([{id: 'openai-codex/gpt-5.6-terra', model: 'gpt-5.6-terra'}, {id: 'openai-codex/gpt-6.1-terra', model: 'gpt-6.1-terra'}]), 'openai-codex/gpt-6.1-terra');
+test('the model: gpt-6.2-astra when Pi has it, else gpt-5.6-terra', async () => {
+  assert.equal(await coachModel([{id: 'openai-codex/gpt-5.6-terra', model: 'gpt-5.6-terra'}, {id: 'openai-codex/gpt-6.2-astra', model: 'gpt-6.2-astra'}]), 'openai-codex/gpt-6.2-astra');
   assert.equal(await coachModel([{id: 'openai-codex/gpt-5.6-terra', model: 'gpt-5.6-terra'}]), 'openai-codex/gpt-5.6-terra');
 });
 

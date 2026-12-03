@@ -32,8 +32,9 @@ export type Lesson = {
   how: string;
   /** "global", or the project folder it applies to. */
   scope: string;
-  keywords: string[];
-  tools: LessonTrigger[];
+  /** Left over from lessons learned before the coach: no longer used. */
+  keywords?: string[];
+  tools?: LessonTrigger[];
   evidence: Evidence[];
   /** new: not reviewed yet (or changed since); kept: reviewed; retired: no longer applied. */
   status: 'new' | 'kept' | 'retired';
@@ -58,22 +59,16 @@ const SYSTEM =
   'would do anyway. A message that briefs a subagent is not the owner speaking. ' +
   'A rule is one imperative sentence an agent can act on, naming the tool, command, branch or system. why is the ' +
   "owner's reason in a few words. how is a concrete command or step when the messages show one. scope is \"global\", " +
-  "or the message's project folder when the lesson only applies there. keywords are up to 8 lowercase words or ticket " +
-  'prefixes that show a task is relevant. tools is for lessons about avoiding a tool for something: the tool the ' +
-  'agent would wrongly reach for (for example browseros or bash) and a short case-insensitive regex that matches ' +
-  'that call\'s arguments as JSON (for example a ticket URL), written as a JavaScript regex without inline flags. ' +
-  'Leave tools empty otherwise. The agents\' tools are ' +
-  'bash, read, edit, write, grep, find and ls, browseros (the BrowserOS browser, which the owner also calls neo or ' +
-  '"the browser"; its arguments include action and url), plus MCP and module tools by name. Whenever the owner tells ' +
-  'an agent not to use a tool for something, give a trigger for that tool, for example ' +
-  '{"tool": "browseros", "pattern": "tickets?/\\\\d+|SAI-\\\\d+"}. ' +
+  "or the message's project folder when the lesson only applies there. Write commands in how with their full path " +
+  'when the messages show it. Agents get every lesson in scope and a coach decides when one matters, so a lesson ' +
+  'needs no keywords or triggers. The browser the owner calls neo or "the browser" is the browseros tool. ' +
   'Refine an existing lesson (give its L-ref) instead of adding a duplicate, and retire one the owner has since ' +
   'contradicted. Lessons marked [owner] were written by the owner: never change or retire them; you may only cite ' +
   'new evidence for them. ' +
   'You also see how the coach\'s notes based on each lesson landed in recent sessions, and the notes that did not ' +
   'land (o-refs). Overridden means the coach stopped a call and the agent went ahead anyway; ignored means the agent ' +
   'got the note and did otherwise. A lesson that keeps being overridden without the owner objecting probably fires ' +
-  'where it does not apply: narrow its scope or keywords, or sharpen the rule. A lesson agents ignore and the owner ' +
+  'where it does not apply: narrow its scope, or sharpen the rule so it says when it applies. A lesson agents ignore and the owner ' +
   'then corrects again is right but not landing: make its how more concrete or add a tool trigger. Retire one the ' +
   'misses show no longer holds. Cite the o-refs as evidence for these changes. For [owner] lessons whose notes keep ' +
   'missing, put them in attention with a short reason, for the owner to look at. A lesson that is followed is ' +
@@ -101,7 +96,7 @@ function save(store: Store) {
   writePrivate(FILE, JSON.stringify(store));
   const active = store.lessons
     .filter(lesson => lesson.status !== 'retired')
-    .map(({id, rule, how, scope, keywords, tools, owner, status, evidence, fired}) => ({id, rule, how, scope, keywords, tools, owner, status, weight: evidence.length + (fired ?? 0)}));
+    .map(({id, rule, how, scope, owner, status, evidence, fired}) => ({id, rule, how, scope, owner, status, weight: evidence.length + (fired ?? 0)}));
   writePrivate(ACTIVE_FILE, JSON.stringify({lessons: active}));
 }
 
@@ -111,22 +106,6 @@ function log(entry: Record<string, unknown>) {
 }
 
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
-
-/** A trigger the extension can safely run: a known tool name and a short regex that compiles. */
-export function checkedTrigger(raw: any): LessonTrigger | undefined {
-  const tool = clean(raw?.tool, 40);
-  // Matching is always case-insensitive; models often add Python's inline (?i), which JavaScript rejects.
-  const pattern = typeof raw?.pattern === 'string' ? raw.pattern.trim().replace(/^\(\?[imsux]+\)/, '').slice(0, 200) : '';
-  if (!/^[a-z0-9_.-]+$/i.test(tool) || !pattern) return undefined;
-  try {
-    new RegExp(pattern, 'i');
-  } catch {
-    return undefined;
-  }
-  // Something that matches almost anything would block every call to the tool.
-  if (new RegExp(pattern, 'i').test('{}') || new RegExp(pattern, 'i').test('{"command":"ls"}')) return undefined;
-  return {tool, pattern};
-}
 
 /** How the coach's notes landed: per-lesson tallies, and the notes that missed since the last run. */
 export type Feedback = {tallies: Map<string, Tally>; misses: CoachNote[]};
@@ -179,8 +158,6 @@ export function applyLessons(store: Store, result: any, batch: Candidate[], now 
       why: clean(raw?.why, 200),
       how: clean(raw?.how, 300),
       scope,
-      keywords: (Array.isArray(raw?.keywords) ? raw.keywords : []).map((k: unknown) => clean(k, 40).toLowerCase()).filter(Boolean).slice(0, 8),
-      tools: (Array.isArray(raw?.tools) ? raw.tools : []).map(checkedTrigger).filter(Boolean).slice(0, 4) as LessonTrigger[],
     };
     if (existing) {
       const seen = new Set(existing.evidence.map(e => e.session + e.quote));
@@ -312,7 +289,7 @@ class Lessons {
   }
 
   /** A lesson the owner writes, in the Learnings panel or as "remember: …" in a message. */
-  add(fields: {rule: string; why?: string; how?: string; scope?: string; keywords?: string[]}, where = '') {
+  add(fields: {rule: string; why?: string; how?: string; scope?: string}, where = '') {
     const rule = clean(fields.rule, 300);
     if (!rule) throw Object.assign(new Error('Write the lesson first.'), {status: 400});
     const store = read();
@@ -323,8 +300,6 @@ class Lessons {
       why: clean(fields.why, 200),
       how: clean(fields.how, 300),
       scope: fields.scope && path.isAbsolute(fields.scope) ? fields.scope : 'global',
-      keywords: (fields.keywords ?? keywordsOf(rule)).map(k => clean(k, 40).toLowerCase()).filter(Boolean).slice(0, 8),
-      tools: [],
       evidence: where ? [{session: '', engine: 'muster', title: where, quote: rule, at: now / 1000}] : [],
       status: 'kept',
       owner: true,
@@ -363,8 +338,6 @@ class Lessons {
       why: clean(input.why, 200),
       how,
       scope: path.isAbsolute(input.scope) ? input.scope : 'global',
-      keywords: keywordsOf(rule + ' ' + how),
-      tools: [],
       evidence: [evidence],
       status: 'new',
       created: now,
@@ -377,7 +350,7 @@ class Lessons {
   }
 
   /** The owner keeps, edits, retires, restores or deletes a lesson. */
-  update(id: string, change: {action?: string; rule?: string; why?: string; how?: string; scope?: string; keywords?: unknown; tools?: unknown}) {
+  update(id: string, change: {action?: string; rule?: string; why?: string; how?: string; scope?: string}) {
     const store = read();
     const lesson = store.lessons.find(entry => entry.id === id);
     if (!lesson) throw Object.assign(new Error('No such lesson.'), {status: 404});
@@ -398,8 +371,6 @@ class Lessons {
       if (typeof change.why === 'string') lesson.why = clean(change.why, 200);
       if (typeof change.how === 'string') lesson.how = clean(change.how, 300);
       if (typeof change.scope === 'string') lesson.scope = path.isAbsolute(change.scope) ? change.scope : 'global';
-      if (Array.isArray(change.keywords)) lesson.keywords = change.keywords.map(k => clean(k, 40).toLowerCase()).filter(Boolean).slice(0, 8);
-      if (Array.isArray(change.tools)) lesson.tools = change.tools.map(checkedTrigger).filter(Boolean).slice(0, 4) as LessonTrigger[];
       lesson.owner = true;
       lesson.status = 'kept';
     }
@@ -434,13 +405,6 @@ class Lessons {
       .filter(entry => entry?.lesson === id)
       .slice(-50);
   }
-}
-
-/** A few words from a lesson the owner typed, for matching tasks to it. */
-export function keywordsOf(text: string) {
-  const stop = new Set('a an and are as at be but by do for from how i if in into is it not of on or our so than that the then there they this to use using via was we when where which while with you your always never dont don\'t instead please should must'.split(' '));
-  const words = text.toLowerCase().match(/[a-z0-9][a-z0-9_.-]{2,}/g) ?? [];
-  return [...new Set(words.filter(word => !stop.has(word)))].slice(0, 8);
 }
 
 export const lessons = new Lessons();

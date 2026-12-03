@@ -12,8 +12,6 @@ export type Lesson = {
   why: string;
   how: string;
   scope: string;
-  keywords: string[];
-  tools: {tool: string; pattern: string}[];
   evidence: Evidence[];
   status: 'new' | 'kept' | 'retired';
   owner?: boolean;
@@ -175,8 +173,8 @@ function CoachSettings(props: {api: Api}) {
         <strong>Coach</strong>
         <small>
           A second model watches each session as it works and after compaction, and looks before opening pages, pushing or deploying.
-          It reminds the agent of these lessons, the skills on this computer and the folder's rules when they matter, and learns
-          new lessons from your corrections as you send them.
+          It knows which projects the agent is working in, and judges which of these lessons, the skills on this computer and the
+          projects' rules fit the work. It also learns new lessons from your corrections as you send them.
           {coach.enabled && coach.active ? ` Using ${coach.active}.` : ''}
         </small>
       </div>
@@ -225,15 +223,13 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
   const {lesson} = props;
   const [editing, setEditing] = useState(false);
   const [quotes, setQuotes] = useState(false);
-  const [form, setForm] = useState({rule: '', how: '', why: '', keywords: '', scope: '', triggers: ''});
+  const [form, setForm] = useState({rule: '', how: '', why: '', scope: ''});
   const startEdit = () => {
     setForm({
       rule: lesson.rule,
       how: lesson.how,
       why: lesson.why,
-      keywords: lesson.keywords.join(', '),
       scope: lesson.scope === 'global' ? '' : lesson.scope,
-      triggers: lesson.tools.map(t => `${t.tool}: ${t.pattern}`).join('\n'),
     });
     setEditing(true);
   };
@@ -244,12 +240,6 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
       how: form.how,
       why: form.why,
       scope: form.scope.trim() || 'global',
-      keywords: form.keywords.split(',').map(k => k.trim()).filter(Boolean),
-      tools: form.triggers
-        .split('\n')
-        .map(line => /^\s*([\w.-]+)\s*:\s*(.+)$/.exec(line))
-        .filter(Boolean)
-        .map(match => ({tool: match![1], pattern: match![2].trim()})),
     });
     setEditing(false);
   };
@@ -272,8 +262,6 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
           {field('how', 'How', false, 'A command or step, e.g. servis ticket show <n>')}
           {field('why', 'Why')}
           {field('scope', 'Applies in folder', false, 'Leave empty for everywhere')}
-          {field('keywords', 'Relevant when a task mentions', false, 'ticket, servis')}
-          {field('triggers', 'Stop these tool calls (tool: pattern, one per line)', true, 'browseros: freeagent\\.network.*ticket')}
           <div className="lesson-actions">
             <button onClick={() => setEditing(false)}>Cancel</button>
             <button className="primary" onClick={() => void save()} disabled={!form.rule.trim()}>
@@ -287,7 +275,6 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
             {lesson.status === 'new' && <span className="lesson-tag new">New</span>}
             {lesson.owner && <span className="lesson-tag">Yours</span>}
             <span className="lesson-tag">{folderName(lesson.scope)}</span>
-            {lesson.tools.length > 0 && <span className="lesson-tag" title={lesson.tools.map(t => `${t.tool}: ${t.pattern}`).join('\n')}>Stops {lesson.tools.map(t => t.tool).join(', ')}</span>}
             {lesson.coached ? (
               <span className="lesson-tag" title="How the coach's notes based on this lesson landed, last 30 days">
                 Coached {lesson.coached.coached}×

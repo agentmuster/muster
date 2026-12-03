@@ -1232,16 +1232,6 @@ internal.post('/internal/coach/gate', async (req, res) => {
   res.json(given ? {reason: given.note, id: given.id} : {});
 });
 
-internal.post('/internal/lesson-fired', (req, res) => {
-  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
-  if (!token || !jobs.hasToken(token)) {
-    res.status(401).json({error: 'Invalid agent capability'});
-    return;
-  }
-  if (typeof req.body?.id === 'string') lessons.fired(req.body.id);
-  res.json({ok: true});
-});
-
 internal.post('/internal/browser', async (req, res) => {
   const token = (req.headers.authorization || '').replace(/^Bearer /, '');
   if (!token || !jobs.hasToken(token)) {

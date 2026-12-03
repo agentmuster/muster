@@ -1,9 +1,9 @@
 // Loaded into every Muster-run Pi. Puts what Muster knows about how the owner works in front of the agent:
-// - at the start of each run, the lessons for this folder, the ones that match the task first;
+// - at the start of each run, the lessons for this folder;
 // - a background review by Muster's coach after 3 new steps (tool calls or replies) and 20 seconds, or after a minute
 //   if anything happened at all, and right after compaction, a second model that knows the
 //   owner's lessons, the skills on this computer and the folder's rules; its note reaches the agent between steps;
-// - before a flagged call (opening a page, pushing, deploying, or anything a lesson points at), a short look by the
+// - before a consequential call (opening a page, pushing, deploying, deleting), a short look by the
 //   coach, which can stop the call with a better way. A slow or failed look never stops anything. Repeating a stopped
 //   call lets it through, and tells the coach its note was overridden;
 // - at the end of each run, a last background check of how the coach's notes landed.
@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
 
-type Lesson = {id: string; rule: string; how?: string; scope: string; keywords: string[]; tools: {tool: string; pattern: string}[]; owner?: boolean; status: string; weight: number};
+type Lesson = {id: string; rule: string; how?: string; scope: string; owner?: boolean; status: string; weight: number};
 type Action = {tool: string; args: string; ok?: boolean; result?: string; coach?: string};
 
 const MAX_LISTED = 25;
@@ -40,45 +40,27 @@ function load(): Lesson[] {
 
 const inScope = (lesson: Lesson, cwd: string) => lesson.scope === 'global' || cwd === lesson.scope || cwd.startsWith(lesson.scope + path.sep);
 
-/** Lessons that match the task come first, then the owner's, then the best supported. */
-export function lessonsFor(all: Lesson[], cwd: string, prompt: string) {
-  const text = prompt.toLowerCase();
-  const scoped = all.filter(lesson => inScope(lesson, cwd));
-  const relevant = (lesson: Lesson) => lesson.keywords.some(keyword => keyword && text.includes(keyword));
-  return scoped
-    .map(lesson => ({lesson, relevant: relevant(lesson)}))
-    .sort((a, b) => Number(b.relevant) - Number(a.relevant) || Number(!!b.lesson.owner) - Number(!!a.lesson.owner) || b.lesson.weight - a.lesson.weight)
+/** The lessons for this folder: the owner's first, then the best supported. Which ones matter now is the coach's call. */
+export function lessonsFor(all: Lesson[], cwd: string) {
+  return all
+    .filter(lesson => inScope(lesson, cwd))
+    .sort((a, b) => Number(!!b.owner) - Number(!!a.owner) || b.weight - a.weight)
     .slice(0, MAX_LISTED);
 }
 
-export function lessonsSection(list: {lesson: Lesson; relevant: boolean}[]) {
+export function lessonsSection(list: Lesson[]) {
   if (!list.length) return '';
   return [
-    'Lessons learned from how the owner works. Follow them unless the owner says otherwise in this conversation.',
-    ...list.map(({lesson, relevant}) => `- ${relevant ? '(relevant to this task) ' : ''}${lesson.rule}${lesson.how ? ` How: ${lesson.how}` : ''}`),
+    'Lessons learned from how the owner works. Follow them where they fit the work, unless the owner says otherwise in this conversation.',
+    ...list.map(lesson => `- ${lesson.rule}${lesson.how ? ` How: ${lesson.how}` : ''}`),
   ].join('\n');
 }
 
-/** The first lesson whose tool trigger matches this call. */
-export function triggeredBy(all: Lesson[], cwd: string, tool: string, input: unknown) {
-  const args = JSON.stringify(input ?? {});
-  for (const lesson of all) {
-    if (!inScope(lesson, cwd)) continue;
-    for (const trigger of lesson.tools ?? []) {
-      if (trigger.tool !== tool) continue;
-      try {
-        if (new RegExp(trigger.pattern, 'i').test(args)) return lesson;
-      } catch {
-        // A pattern that does not compile never matches.
-      }
-    }
-  }
-  return undefined;
-}
-
-/** Whether a call gets the coach's look before it runs. */
-export function flagged(lessons: Lesson[], cwd: string, tool: string, input: any) {
-  if (triggeredBy(lessons, cwd, tool, input)) return true;
+/**
+ * Whether a call gets the coach's look before it runs: the kinds of action that are slow to undo or leave this
+ * computer. Which advice fits is the coach's judgment; this only decides when a few seconds are worth spending.
+ */
+export function flagged(tool: string, input: any) {
   if (tool === 'browseros') return ['open', 'navigate'].includes(String(input?.action));
   if (tool === 'bash') return RISKY_BASH.test(String(input?.command ?? ''));
   return false;
@@ -157,7 +139,7 @@ export default function (pi: any) {
   pi.on('before_agent_start', (event: any) => {
     lessons = load();
     prompts.push(String(event.prompt ?? ''));
-    const section = lessonsSection(lessonsFor(lessons, cwd, String(event.prompt ?? '')));
+    const section = lessonsSection(lessonsFor(lessons, cwd));
     if (section && event.systemPromptOptions?.sections) event.systemPromptOptions.sections.owner_lessons = section;
   });
 
@@ -212,7 +194,7 @@ export default function (pi: any) {
     actions.set(String(event.toolCallId ?? actions.size), action);
     fresh++;
     if (actions.size > 40) actions.delete(actions.keys().next().value!);
-    if (!coaching || !flagged(lessons, cwd, tool, event.input)) return undefined;
+    if (!coaching || !flagged(tool, event.input)) return undefined;
     // The same call again means the agent weighed the coach's reason and decided to go ahead.
     const key = tool + ' ' + JSON.stringify(event.input ?? {});
     if (looked.has(key)) {
