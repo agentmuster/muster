@@ -52,9 +52,11 @@ const DiffView = lazy(() => import('./diff-view'));
 const TerminalPanel = lazy(() => import('./terminal').then(module => ({default: module.TerminalPanel})));
 type Attention = {kind: 'help' | 'question' | 'queue' | 'reply' | 'stopped'; label: string; at: number};
 type Notice = {id: string; thread: string; title: string; attention: Attention};
-type QueuedMessage = {id: string; text: string; parts: any[]; model?: string; created: number; steering?: boolean};
+type QueuedMessage = {id: string; text: string; parts: any[]; model?: string; created: number; steering?: boolean; from?: string};
 type Run = {id: string; status: string; activity: string; error?: string; truncated?: boolean; task?: 'compact' | 'stats'};
 type Thread = {
+  /** The Inbox request the thread works on. */
+  request?: {id: string; title: string; people: string[]; source: string};
   background?: ThreadBackground;
   question?: PendingQuestion;
   id: string;
@@ -860,6 +862,31 @@ function ChatInput(props: {
   );
 }
 
+/** The Inbox request a thread works on, with Done to close it. */
+function RequestBanner(props: {request: NonNullable<Thread['request']>; status?: 'open' | 'done'; mark: (status: 'open' | 'done') => void}) {
+  const {request} = props;
+  return (
+    <div className={'request-banner' + (props.status === 'done' ? ' done' : '')}>
+      <span>
+        <small>
+          From {request.source}
+          {request.people.length ? ' · ' + request.people.slice(0, 2).join(', ') : ''}
+        </small>
+        <strong>{request.title}</strong>
+      </span>
+      {props.status === 'done' ? (
+        <button className="quiet" onClick={() => props.mark('open')} title="Open the request again">
+          ✓ Done
+        </button>
+      ) : (
+        <button className="quiet" onClick={() => props.mark('done')} title="Mark the request done in the Inbox">
+          Mark done
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Messages waiting for the thread, at the top of the chat. Survives reloads: the queue lives on the server. */
 function QueuePanel(props: {
   thread: Thread;
@@ -884,7 +911,9 @@ function QueuePanel(props: {
       <button className="queue-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         <span className="queue-count">{queue.length}</span>
         <span>
-          {props.thread.queueHeld
+          {props.thread.queueHeld && queue[0]?.from
+            ? `New message from ${queue[0].from} · send it to the agent with ⚡, or remove it`
+            : props.thread.queueHeld
             ? 'Queued messages are on hold after an interrupted or failed run'
             : props.running
               ? `queued · sent in order after the current reply`
@@ -899,6 +928,7 @@ function QueuePanel(props: {
             return (
               <li key={item.id}>
                 <span className="queue-text" title={item.text}>
+                  {item.from && <small className="queue-from">From {item.from} · </small>}
                   {item.text.replace(/\s+/g, ' ') || 'Image only'}
                   {images > 0 && <small> · {images} image{images > 1 ? 's' : ''}</small>}
                 </span>
@@ -3011,6 +3041,13 @@ function App() {
                   </div>
                 ))}
               </div>
+            )}
+            {thread.request && (
+              <RequestBanner
+                request={thread.request}
+                status={inbox?.requests.find(entry => entry.id === thread.request!.id)?.status}
+                mark={status => markRequest(thread.request!.id, {status})}
+              />
             )}
             {status?.takeover && (
               <div className="takeover-banner">

@@ -3232,3 +3232,64 @@ img.mark {
     white-space: nowrap;
   }
 }
+
+/* The Inbox request a thread works on */
+.request-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px auto 0;
+  width: min(100% - 24px, 760px);
+  padding: 8px 12px;
+  border: 1px solid #343b44;
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: #171b20;
+}
+.request-banner span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.request-banner small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.request-banner strong {
+  font-size: 13px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.request-banner.done {
+  border-left-color: #4d5c40;
+  opacity: 0.75;
+}
+.request-banner button {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.queue-from {
+  color: var(--accent);
+}
+.request-thread-state {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #343b44;
+  color: #c9d2db;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.request-thread-state.running {
+  border-color: #4d5c40;
+  color: var(--accent);
+}
+.request-thread-state.waiting {
+  border-color: #7a6331;
+  color: #efd197;
+}

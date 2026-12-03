@@ -751,7 +751,30 @@ app.get('/api/modules/runs/:run', (req, res) => {
 });
 
 // Inbox: items from module feeds, such as Teams messages directed at the owner.
-const inboxView = () => ({...modules.inbox(), ...triage.view()});
+/** The Inbox, with each request's thread state: working, waiting on the owner, or idle. */
+const inboxView = () => {
+  const view = triage.view();
+  const threads = new Map(jobs.list().map(thread => [thread.id, thread]));
+  const requests = view.requests.map(request => {
+    const thread = request.thread ? threads.get(request.thread) : undefined;
+    if (!thread) return request;
+    const running = ['running', 'preparing', 'paused'].includes(thread.run?.status ?? '');
+    const threadState = running ? {state: 'running', label: thread.run?.activity || 'Working'} : thread.attention ? {state: 'waiting', label: thread.attention.label} : {state: 'idle'};
+    return {...request, threadState};
+  });
+  return {...modules.inbox(), ...view, requests};
+};
+
+// A new message on a request that already has a thread goes into that thread's queue, on hold until the owner sends it.
+triage.onFollowUp = (request, items) => {
+  if (!request.thread || !jobs.threads.has(request.thread) || !items.length) return;
+  const first = items[0];
+  const from = `${first.source} · ${first.author || first.title}`;
+  const text = items
+    .map(item => `New message from ${item.author || item.title} on ${item.source} (${item.time.slice(0, 16).replace('T', ' ')}):\n\n` + item.text.split('\n').map(line => '> ' + line).join('\n'))
+    .join('\n\n');
+  jobs.enqueue(request.thread, {text, parts: []}, {}, {}, {from, hold: true});
+};
 
 app.get('/api/inbox', (_req, res) => {
   res.json(inboxView());
@@ -775,7 +798,12 @@ app.post('/api/inbox/mark', (req, res) => {
 
 app.post('/api/inbox/requests/:id', (req, res, next) => {
   try {
-    triage.mark(String(req.params.id), req.body ?? {});
+    const request = triage.mark(String(req.params.id), req.body ?? {});
+    const thread = typeof req.body?.thread === 'string' ? req.body.thread : '';
+    if (thread && jobs.threads.has(thread)) {
+      const first = modules.allItems().find(item => request.items.includes(item.key));
+      jobs.linkRequest(thread, {id: request.id, title: request.title, people: request.people, source: first?.source || 'Inbox'});
+    }
     res.json(inboxView());
   } catch (error) {
     next(error);

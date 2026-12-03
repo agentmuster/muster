@@ -102,7 +102,9 @@ export function buildPrompt(open: InboxRequest[], fresh: InboxItem[], items: Map
 }
 
 /** Turns the model's answer into request changes. Refs it did not mention are set aside as non-requests. */
+/** Applies the model's grouping; returns new messages that joined a request already being worked on in a thread. */
 export function applyResult(store: Store, result: any, open: InboxRequest[], fresh: InboxItem[], now = Date.now()) {
+  const followUps: {request: InboxRequest; keys: string[]}[] = [];
   const refs = new Map(fresh.map((item, index) => [`m${index + 1}`, item]));
   const used = new Set<string>();
   const take = (list: unknown) =>
@@ -124,7 +126,9 @@ export function applyResult(store: Store, result: any, open: InboxRequest[], fre
     } as const;
     if (existing) {
       if (!keys.length) continue;
-      existing.items = [...existing.items, ...keys.filter(key => !existing.items.includes(key))];
+      const added = keys.filter(key => !existing.items.includes(key));
+      existing.items = [...existing.items, ...added];
+      if (existing.thread && added.length) followUps.push({request: existing, keys: added});
       if (fields.title) existing.title = fields.title;
       if (fields.summary) existing.summary = fields.summary;
       if (fields.people.length) existing.people = [...new Set([...existing.people, ...fields.people])];
@@ -150,6 +154,7 @@ export function applyResult(store: Store, result: any, open: InboxRequest[], fre
   // Anything the model left out is set aside with the other non-requests, where the owner can still see it.
   for (const [ref, item] of refs) if (!used.has(ref)) store.ignored.push(item.key);
   store.triaged.push(...fresh.map(item => item.key));
+  return followUps;
 }
 
 /** Runs the model once with the submit_requests tool and returns what it submitted. */
@@ -211,6 +216,8 @@ async function ask(prompt: string): Promise<any> {
 
 class Triage {
   running = false;
+  /** Called with new messages on a request that already has a thread. */
+  onFollowUp?: (request: InboxRequest, items: InboxItem[]) => void;
   private again = false;
   private timer?: NodeJS.Timeout;
 
@@ -238,12 +245,13 @@ class Triage {
         .slice(-MAX_NEW);
       if (!fresh.length) return;
       const open = store.requests.filter(request => request.status === 'open').sort((a, b) => b.updated - a.updated).slice(0, MAX_OPEN);
+      let followUps: {request: InboxRequest; keys: string[]}[] = [];
       try {
         const result = await ask(buildPrompt(open, fresh, items));
         // Re-read: the owner may have marked requests done while the model was working.
         store = read();
         const current = open.map(request => store.requests.find(entry => entry.id === request.id) ?? request);
-        applyResult(store, result, current, fresh);
+        followUps = applyResult(store, result, current, fresh);
         store.ok = true;
         store.error = undefined;
       } catch (error: any) {
@@ -253,6 +261,13 @@ class Triage {
       }
       store.lastAt = Date.now();
       save(store);
+      for (const {request, keys} of followUps) {
+        try {
+          this.onFollowUp?.(request, keys.map(key => items.get(key)!).filter(Boolean));
+        } catch {
+          // A thread that is gone or full keeps the message in the Inbox only.
+        }
+      }
     } finally {
       this.running = false;
       if (this.again) {
@@ -284,7 +299,7 @@ class Triage {
   }
 
   /** Marks a request done (its messages read) or open again, and records a session started from it. */
-  mark(id: string, change: {status?: unknown; thread?: unknown}) {
+  mark(id: string, change: {status?: unknown; thread?: unknown}): InboxRequest {
     const store = read();
     const request = store.requests.find(entry => entry.id === id);
     if (!request) throw Object.assign(new Error('No such request.'), {status: 404});
@@ -293,6 +308,7 @@ class Triage {
     request.updated = Date.now();
     save(store);
     if (change.status === 'done' || typeof change.thread === 'string') modules.markInbox({keys: request.items, read: true});
+    return request;
   }
 }
 

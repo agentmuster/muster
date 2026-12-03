@@ -662,3 +662,16 @@ test('the activity line says what the agent is doing, without secrets', () => {
   const secret = toolActivity('bash', {command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456" https://x'}, '/w');
   assert(!secret.includes('sk-abcdefghijklmnopqrstuvwxyz123456'), secret);
 });
+
+test('a follow-up from the Inbox waits on hold, named after its sender', async () => {
+  const manager = new Jobs(noContext);
+  const thread = manager.create(dir, [], false);
+  manager.linkRequest(thread.id, {id: 'r1', title: 'Fix the export', people: ['Dana Reyes'], source: 'Teams'});
+  manager.enqueue(thread.id, {text: 'New message from Dana', parts: []}, {}, {}, {from: 'Teams · Dana Reyes', hold: true});
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(manager.working(thread.id), undefined, 'nothing runs until the owner sends it');
+  const listed = manager.list().find(entry => entry.id === thread.id)!;
+  assert.equal(listed.attention?.label, 'New message from Teams · Dana Reyes');
+  assert.equal(listed.request?.title, 'Fix the export');
+  assert.equal(listed.queue?.[0].from, 'Teams · Dana Reyes');
+});

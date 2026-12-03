@@ -28,6 +28,8 @@ export type InboxRequest = {
   kind: string;
   status: 'open' | 'done';
   thread?: string;
+  /** What the request's thread is doing: running, waiting on the owner, or idle. */
+  threadState?: {state: 'running' | 'waiting' | 'idle'; label?: string};
   latest: number;
   unread: boolean;
 };
@@ -212,9 +214,16 @@ export function InboxList(props: {
             )}
             <div className="inbox-actions">
               {request.thread ? (
-                <button className="quiet" onClick={() => props.openThread(request.thread!)}>
-                  Open session
-                </button>
+                <>
+                  <button className="quiet" onClick={() => props.openThread(request.thread!)}>
+                    Open session
+                  </button>
+                  {request.threadState && request.threadState.state !== 'idle' && (
+                    <span className={'request-thread-state ' + request.threadState.state} title={request.threadState.label}>
+                      {request.threadState.state === 'running' ? 'Agent working' : request.threadState.label}
+                    </span>
+                  )}
+                </>
               ) : (
                 <button
                   className="primary"

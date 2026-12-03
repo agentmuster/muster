@@ -223,6 +223,8 @@ export type Thread = {
   queue?: QueueItem[];
   /** Set when a run failed, was stopped or was interrupted with messages queued; they wait for the owner. */
   queueHeld?: boolean;
+  /** The Inbox request this thread works on. */
+  request?: {id: string; title: string; people: string[]; source: string};
   /** Pi session file handling: resume an original file, or fork it on the first run. */
   piSession?: {mode: 'continue'; path: string} | {mode: 'fork'; from: string; id: string; path?: string};
 };
@@ -232,6 +234,8 @@ export type SessionAction = 'continue' | 'split' | 'new';
 export type QueueItem = {
   id: string;
   text: string;
+  /** Where a message came from when it was not typed here, such as "Teams · Dana Reyes". */
+  from?: string;
   parts: any[];
   model?: string;
   thinking?: string;
@@ -601,7 +605,10 @@ export class Jobs {
     }
     const run = thread.run;
     if (run && ACTIVE.includes(run.status)) return undefined;
-    if (thread.queueHeld && thread.queue?.length) return {kind: 'queue', label: 'Queued messages are on hold', at: run?.ended ?? thread.updated};
+    if (thread.queueHeld && thread.queue?.length) {
+      const from = thread.queue[0].from;
+      return {kind: 'queue', label: from ? 'New message from ' + from : 'Queued messages are on hold', at: thread.queue[0].created};
+    }
     // Only runs that finished since the owner last looked; compaction and size checks do not count.
     if (!run?.ended || run.task || run.ended <= (thread.seenAt ?? 0)) return undefined;
     if (run.status === 'completed') return {kind: 'reply', label: 'Reply ready', at: run.ended};
@@ -1690,7 +1697,13 @@ export class Jobs {
     this.threadBus(thread.id).emit('event', {type: 'QUEUE', queue: thread.queue ?? [], held: !!thread.queueHeld, ...extra});
   }
 
-  enqueue(id: string, content: {text: string; parts: any[]}, options: {model?: string; thinking?: string} = {}, extra = {}) {
+  enqueue(
+    id: string,
+    content: {text: string; parts: any[]},
+    options: {model?: string; thinking?: string} = {},
+    extra = {},
+    source: {from?: string; hold?: boolean} = {},
+  ) {
     const thread = this.get(id);
     const queue = (thread.queue ??= []);
     if (queue.length >= MAX_QUEUE) throw new Error(`At most ${MAX_QUEUE} messages can wait in the queue.`);
@@ -1698,6 +1711,9 @@ export class Jobs {
     const item: QueueItem = {id: randomUUID(), text: content.text.slice(0, 30_000), parts: content.parts, created: Date.now()};
     if (options.model) item.model = options.model;
     if (options.thinking) item.thinking = options.thinking;
+    if (source.from) item.from = source.from.slice(0, 120);
+    // A held message waits for the owner to send it; nothing runs on its own.
+    if (source.hold) thread.queueHeld = true;
     queue.push(item);
     this.save(thread);
     this.queueChanged(thread, extra);
@@ -1736,6 +1752,13 @@ export class Jobs {
     if (!thread.queue.length) thread.queueHeld = false;
     this.save(thread);
     this.queueChanged(thread);
+  }
+
+  /** Records the Inbox request a thread works on, so each shows the other. */
+  linkRequest(id: string, request: NonNullable<Thread['request']>) {
+    const thread = this.get(id);
+    thread.request = request;
+    this.save(thread);
   }
 
   /** Lets a held queue run again, after a failure or restart. */

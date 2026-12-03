@@ -43,3 +43,21 @@ test('model answers become requests: follow-ups join open ones, non-requests and
   assert.deepEqual(store.ignored.sort(), ['teams:inbox:3', 'teams:inbox:5'], 'thanks and the skipped message are set aside');
   assert.equal(store.triaged.length, 4);
 });
+
+test('new messages on a request that has a thread are reported as follow-ups for that thread', () => {
+  const thread = '11111111-2222-3333-4444-555555555555';
+  const open = [
+    {id: 'r1', title: 'Fix the export', summary: '', people: ['Dana'], items: ['teams:inbox:1'], priority: 'high', kind: 'task', status: 'open', created: 0, updated: 0, thread},
+    {id: 'r2', title: 'Approve PR 12', summary: '', people: ['Sam'], items: ['teams:inbox:2'], priority: 'normal', kind: 'review', status: 'open', created: 0, updated: 0},
+  ];
+  const store = {requests: [...open], triaged: [] as string[], ignored: [] as string[]};
+  const fresh = [item(3, 'finance moved the deadline to noon'), item(4, 'also PR 13 please', 'Sam')];
+  const followUps = applyResult(store as any, {
+    requests: [
+      {request: 'R1', title: 'Fix the export by noon', summary: '', people: ['Dana'], priority: 'high', kind: 'task', items: ['m1']},
+      {request: 'R2', title: 'Approve PRs 12 and 13', summary: '', people: ['Sam'], priority: 'normal', kind: 'review', items: ['m2']},
+    ],
+    ignore: [],
+  }, open as any, fresh as any, 2000);
+  assert.deepEqual(followUps.map(f => [f.request.id, f.keys]), [['r1', ['teams:inbox:3']]], 'only the request with a thread');
+});
