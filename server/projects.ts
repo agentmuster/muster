@@ -1,3 +1,4 @@
+import {statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {checkoutOf, pathsIn, projectKey, projectProfile} from './skills-catalog.js';
@@ -23,6 +24,14 @@ function toolCheckout(root: string, home: string) {
   return /^\/(usr|opt|Library|System|Applications)\//.test(root + '/');
 }
 
+const isFolder = (entry: string) => {
+  try {
+    return statSync(entry).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 type Found = (ProjectRef & {root: string}) | undefined;
 const known = new Map<string, Found>();
 /** Checkouts found so far, longest first: a path inside one is matched without touching the disk. */
@@ -31,12 +40,12 @@ let checkouts: {root: string; project: ProjectRef & {root: string}}[] = [];
 /** The project a folder or file is in, if any. Answers are remembered; a folder rarely changes repository. */
 export function projectOf(folder: string, home = os.homedir()): Found {
   if (!folder || !path.isAbsolute(folder)) return undefined;
-  // A file is in its folder's project; looking up folders keeps disk checks to one per folder.
-  if (/\.[A-Za-z0-9]{1,8}$/.test(path.basename(folder)) && !folder.endsWith('.git')) folder = path.dirname(folder);
   const id = home + '\n' + folder;
   if (known.has(id)) return known.get(id);
   const inside = checkouts.find(entry => folder === entry.root || folder.startsWith(entry.root + path.sep));
-  const found = inside ? inside.project : findProject(folder, home);
+  // A file is in its folder's project. A name like zyden.dev can be a folder, so only an existing folder keeps it.
+  const looksLikeFile = /\.[A-Za-z0-9]{1,8}$/.test(path.basename(folder)) && !isFolder(folder);
+  const found = inside ? inside.project : findProject(looksLikeFile ? path.dirname(folder) : folder, home);
   if (known.size > 50_000) known.clear();
   known.set(id, found);
   return found;

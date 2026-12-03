@@ -33,6 +33,10 @@ test('a project is a repository: clones and worktrees are one project; home and 
   assert.equal(projectOf(worktree, home)?.key, a?.key, 'a worktree');
   assert.equal(projectOf(home, home), undefined);
   assert.equal(projectOf(path.join(home, 'notes'), home), undefined);
+  const dotted = path.join(home, 'dev', 'zyden.dev');
+  repo(dotted, 'git@example.com:acme/zyden-dev.git');
+  assert.equal(projectOf(dotted, home)?.name, 'zyden-dev', 'a folder whose name looks like a file');
+  assert.equal(projectOf(path.join(dotted, 'README.md'), home)?.name, 'zyden-dev');
   repo(path.join(home, '.nvm'), 'https://github.com/nvm-sh/nvm.git');
   assert.equal(projectOf(path.join(home, '.nvm', 'versions'), home), undefined, 'tools cloned into hidden folders are not projects');
 });
