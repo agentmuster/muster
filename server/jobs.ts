@@ -226,6 +226,8 @@ export type Thread = {
   queueHeld?: boolean;
   /** The Inbox request this thread works on. */
   request?: {id: string; title: string; people: string[]; source: string};
+  /** The automation that started this thread. */
+  automation?: {id: string; name: string};
   /** Pi session file handling: resume an original file, or fork it on the first run. */
   piSession?: {mode: 'continue'; path: string} | {mode: 'fork'; from: string; id: string; path?: string};
 };
@@ -527,6 +529,8 @@ export class Jobs {
   internalUrl = '';
   /** Called with each message the owner sends, before the run starts. */
   onOwnerPrompt?: (prompt: string, thread: Thread) => void;
+  /** Called when a reply finishes without an error; automations check their goal here. */
+  onRunEnded?: (thread: Thread) => void;
 
   constructor(private readonly retriever: Retriever = pythonRetriever) {
     for (const file of readdirSync(DIR).filter(name => name.endsWith('.json'))) {
@@ -1456,6 +1460,13 @@ export class Jobs {
     this.live.delete(thread.id);
     if (live.sessionKey) this.locks.delete(live.sessionKey);
     setImmediate(() => this.processQueues());
+    if (!error && !live.options.task) {
+      try {
+        this.onRunEnded?.(thread);
+      } catch {
+        // A goal check never changes how the run ended.
+      }
+    }
     const proc = live.proc;
     if (proc) {
       proc.current = undefined;

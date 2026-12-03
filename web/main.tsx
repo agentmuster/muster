@@ -12,6 +12,7 @@ import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {fencePasted, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
 import {LearningsPanel} from './lessons';
+import {AutomationsPanel} from './automations';
 import {ActivityStrip, BackgroundButton, BackgroundPanel, BackgroundStrip, backgroundLabel, type ThreadBackground} from './background';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
 
@@ -56,6 +57,8 @@ type Notice = {id: string; thread: string; title: string; attention: Attention};
 type QueuedMessage = {id: string; text: string; parts: any[]; model?: string; created: number; steering?: boolean; from?: string};
 type Run = {id: string; status: string; activity: string; error?: string; truncated?: boolean; task?: 'compact' | 'stats'};
 type Thread = {
+  /** The automation that started the thread. */
+  automation?: {id: string; name: string};
   /** The Inbox request the thread works on. */
   request?: {id: string; title: string; people: string[]; source: string};
   background?: ThreadBackground;
@@ -2010,7 +2013,7 @@ function App() {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
-  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'terminal' | 'learnings'>('');
+  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'terminal' | 'learnings' | 'automations'>('');
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -2679,6 +2682,16 @@ function App() {
                     Learnings{inbox?.lessonsFresh ? ` · ${inbox.lessonsFresh} new` : ''}
                     <small>What agents learned from how you work; review and edit</small>
                   </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setAppMenu(false);
+                      setPanel('automations');
+                    }}
+                  >
+                    Automations
+                    <small>Work that starts on a schedule, or when a request or ticket arrives</small>
+                  </button>
                   <button className="menu-item" onClick={() => void toggleNotify()}>
                     {notify ? 'Turn off notifications' : 'Turn on notifications'}
                     <small>When a thread finishes or needs you while this tab is in the background</small>
@@ -3054,6 +3067,14 @@ function App() {
                 ))}
               </div>
             )}
+            {thread.automation && !thread.request && (
+              <div className="request-banner automation">
+                <span>
+                  <small>Started by an automation</small>
+                  <strong>{thread.automation.name}</strong>
+                </span>
+              </div>
+            )}
             {thread.request && (
               <RequestBanner
                 request={thread.request}
@@ -3155,6 +3176,16 @@ function App() {
       )}
       {browser && <BrowserPanel hide={() => setBrowser(false)} release={() => void release()} request={helpRequest(threads)} />}
       {lightbox && <Lightbox src={lightbox} close={() => setLightbox('')} />}
+      {panel === 'automations' && (
+        <AutomationsPanel
+          api={api}
+          close={() => setPanel('')}
+          openThread={id => {
+            setPanel('');
+            void openById(id);
+          }}
+        />
+      )}
       {panel === 'learnings' && (
         <LearningsPanel api={api} close={() => setPanel('')} changed={data => setInbox(current => (current ? {...current, lessonsFresh: data.fresh} : current))} />
       )}

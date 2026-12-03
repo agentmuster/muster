@@ -614,7 +614,7 @@ export class Modules {
 
   private polling = new Set<string>();
   /** Called after a check adds new items, such as the request grouping. */
-  itemListeners = new Set<() => void>();
+  itemListeners = new Set<(added: InboxItem[]) => void>();
 
   /** Every Inbox item of the feeds that are on, newest first. */
   allItems() {
@@ -650,6 +650,7 @@ export class Modules {
       const store = this.inboxStore();
       const known = new Map(store.items.map(item => [item.key, item]));
       let added = 0;
+      const fresh: InboxItem[] = [];
       for (const raw of Array.isArray(result?.items) ? result.items : []) {
         const item = cleanItem(raw);
         if (!item) continue;
@@ -663,6 +664,7 @@ export class Modules {
         const entry: InboxItem = {...item, key: itemKey, module: manifest.id, feed: feed.id, source: feed.title, read: item.read === true, added: Date.now()};
         store.items.push(entry);
         known.set(itemKey, entry);
+        fresh.push(entry);
         added++;
       }
       const readBefore = result?.readBefore && typeof result.readBefore === 'object' ? result.readBefore : {};
@@ -675,7 +677,7 @@ export class Modules {
       if (result && 'state' in result) store.state[key] = result.state ?? null;
       store.status[key] = {lastAt: Date.now(), ok: true, running: false, added};
       this.saveInbox(store);
-      if (added) for (const listener of this.itemListeners) listener();
+      if (added) for (const listener of this.itemListeners) listener(fresh);
     } catch (error: any) {
       status({lastAt: Date.now(), ok: false, error: redact(String(error.message)).slice(0, 500), running: false});
     } finally {

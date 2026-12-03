@@ -24,10 +24,11 @@ import {
 } from './security.js';
 import {canonicalCwd, jobs, LocalPiAgent, python, workspaceRoots} from './jobs.js';
 import {ACTIVE_CONTENT} from './files.js';
-import {MODULES_HOME, modules} from './modules.js';
+import {MODULES_HOME, modules, type InboxItem} from './modules.js';
 import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
 import {triage} from './triage.js';
 import {lessons} from './lessons.js';
+import {automations} from './automations.js';
 import {pullRequests, REVIEWED_PR} from './pull-requests.js';
 import {listCommands} from './commands.js';
 import {backgroundDetail} from './background.js';
@@ -807,16 +808,87 @@ app.post('/api/lessons/:id', (req, res, next) => {
   }
 });
 
-// A new message on a request that already has a thread goes into that thread's queue, on hold until the owner sends it.
+// Automations start threads on schedules and events. Threads are ordinary threads with the automation recorded.
+automations.host = {
+  createThread: (cwd, title, automation) => {
+    const thread = jobs.create(cwd, [], false);
+    thread.title = title;
+    thread.automation = automation;
+    jobs.save(thread);
+    return thread.id;
+  },
+  hasThread: id => jobs.threads.has(id),
+  send: (thread, text, options) => {
+    jobs.enqueue(thread, {text, parts: []}, {model: options.model, thinking: options.thinking}, {}, {from: options.from});
+  },
+  canonicalCwd: cwd => canonicalCwd(cwd || workspaceRoots[0]),
+  modules: () => modules.inbox().feeds.map(feed => feed.key.split(':')[0]),
+  lastReply: id => {
+    const thread = jobs.threads.get(id);
+    const reply = thread?.messages.filter(message => message.role === 'assistant').at(-1)?.content;
+    return typeof reply === 'string' ? reply : JSON.stringify(reply ?? '');
+  },
+  busy: id => !!jobs.working(id) || !!jobs.threads.get(id)?.queue?.length,
+};
+automations.start();
+jobs.onRunEnded = thread => void automations.afterRun(thread.id);
+modules.itemListeners.add(added => automations.onItems(added));
+
+/** A request as the agent should see it: the ask, then the messages behind it. */
+function requestText(request: {title: string; summary: string; people: string[]}, items: InboxItem[]) {
+  const messages = items
+    .map(item => `${item.author || item.title} (${item.source}${item.place ? ', ' + item.place : ''}, ${item.time.slice(0, 16).replace('T', ' ')}):\n` + item.text.split('\n').map(line => '> ' + line).join('\n'))
+    .join('\n\n');
+  return `Request from ${request.people.join(', ') || 'the Inbox'}: ${request.title}\n\n${request.summary}\n\nMessages:\n\n${messages}`;
+}
+
+// A new Inbox request starts the automations that watch requests; the first one's thread becomes the request's thread.
+triage.onNewRequest = (request, items) => {
+  const [thread] = automations.onRequest(request, requestText(request, items));
+  if (!thread || !jobs.threads.has(thread)) return;
+  triage.mark(request.id, {thread});
+  jobs.linkRequest(thread, {id: request.id, title: request.title, people: request.people, source: items[0]?.source || 'Inbox'});
+};
+
+// A new message on a request that already has a thread goes into that thread's queue. In the owner's own threads it
+// waits until they send it; in an automation's thread it runs, since the owner set that automation to act.
 triage.onFollowUp = (request, items) => {
   if (!request.thread || !jobs.threads.has(request.thread) || !items.length) return;
+  const automated = !!jobs.threads.get(request.thread)?.automation;
   const first = items[0];
   const from = `${first.source} · ${first.author || first.title}`;
   const text = items
     .map(item => `New message from ${item.author || item.title} on ${item.source} (${item.time.slice(0, 16).replace('T', ' ')}):\n\n` + item.text.split('\n').map(line => '> ' + line).join('\n'))
     .join('\n\n');
-  jobs.enqueue(request.thread, {text, parts: []}, {}, {}, {from, hold: true});
+  jobs.enqueue(request.thread, {text, parts: []}, {}, {}, {from, hold: !automated});
 };
+
+app.get('/api/automations', (_req, res) => {
+  res.json({automations: automations.list(), feeds: modules.inbox().feeds.map(feed => ({module: feed.key.split(':')[0], feed: feed.key.split(':')[1], title: feed.title})), defaultCwd: workspaceRoots[0]});
+});
+
+app.post('/api/automations', (req, res, next) => {
+  try {
+    automations.save(req.body ?? {});
+    res.json({automations: automations.list()});
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/automations/:id/run', (req, res, next) => {
+  try {
+    const thread = automations.fire(String(req.params.id));
+    res.json({thread, automations: automations.list()});
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/automations/:id/delete', (req, res) => {
+  automations.remove(String(req.params.id));
+  res.json({automations: automations.list()});
+});
 
 app.get('/api/inbox', (_req, res) => {
   res.json(inboxView());

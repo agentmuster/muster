@@ -163,6 +163,8 @@ class Triage {
   running = false;
   /** Called with new messages on a request that already has a thread. */
   onFollowUp?: (request: InboxRequest, items: InboxItem[]) => void;
+  /** Called with each request the grouping created. */
+  onNewRequest?: (request: InboxRequest, items: InboxItem[]) => void;
   private again = false;
   private timer?: NodeJS.Timeout;
 
@@ -191,12 +193,15 @@ class Triage {
       if (!fresh.length) return;
       const open = store.requests.filter(request => request.status === 'open').sort((a, b) => b.updated - a.updated).slice(0, MAX_OPEN);
       let followUps: {request: InboxRequest; keys: string[]}[] = [];
+      let created: InboxRequest[] = [];
       try {
         const result = await ask(buildPrompt(open, fresh, items));
         // Re-read: the owner may have marked requests done while the model was working.
         store = read();
         const current = open.map(request => store.requests.find(entry => entry.id === request.id) ?? request);
+        const known = new Set(store.requests.map(request => request.id));
         followUps = applyResult(store, result, current, fresh);
+        created = store.requests.filter(request => !known.has(request.id));
         store.ok = true;
         store.error = undefined;
       } catch (error: any) {
@@ -206,6 +211,13 @@ class Triage {
       }
       store.lastAt = Date.now();
       save(store);
+      for (const request of created) {
+        try {
+          this.onNewRequest?.(request, request.items.map(key => items.get(key)!).filter(Boolean));
+        } catch {
+          // An automation that could not start leaves the request in the Inbox.
+        }
+      }
       for (const {request, keys} of followUps) {
         try {
           this.onFollowUp?.(request, keys.map(key => items.get(key)!).filter(Boolean));
