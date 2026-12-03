@@ -25,8 +25,22 @@ export function reviewDue(steps: number, sinceMs: number) {
   return (steps >= WATCH_STEPS && sinceMs >= WATCH_MIN_MS) || (steps > 0 && sinceMs >= WATCH_MAX_MS);
 }
 const GATE_WAIT_MS = 6500;
-/** Calls worth a look before they run, besides those a lesson points at. */
-const RISKY_BASH = /\bgit\s+push\b|\bdeploy|\bkubectl\s+(apply|delete|rollout)|\bterraform\s+(apply|destroy)|\bnpm\s+publish\b|\brm\s+-[a-z]*r[a-z]*f|\bdrop\s+(table|database)\b|\bmigrate\b.*\b(prod|production)\b/i;
+/** Commands worth a look before they run: publishing, deploying, destroying. Matched on whole command words. */
+const RISKY_BASH = /\bgit\s+push\b|\bdeploy\b|\bkubectl\s+(apply|delete|rollout)\b|\bterraform\s+(apply|destroy)\b|\bnpm\s+publish\b|\brm\s+-[a-z]*r[a-z]*f|\bdrop\s+(table|database)\b|\bmigrate\b.*\b(prod|production)\b/i;
+
+/**
+ * The part of a shell command that runs: heredoc bodies, commit messages and echoed text are data. A script that
+ * edits docs mentioning "deploying", or a commit message saying "fix deploy", is not a deploy.
+ */
+export function commandPart(command: string) {
+  let text = command;
+  // Heredoc bodies: everything from the line after <<WORD to a line holding only WORD.
+  text = text.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, '<<heredoc');
+  // Messages and printed text.
+  text = text.replace(/(\s(?:-m|-qm|--message|-F)\s+|\b(?:echo|printf)\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*')/g, '$1""');
+  return text;
+}
+
 
 function load(): Lesson[] {
   const file = process.env.MUSTER_LESSONS_FILE;
@@ -62,7 +76,7 @@ export function lessonsSection(list: Lesson[]) {
  */
 export function flagged(tool: string, input: any) {
   if (tool === 'browseros') return ['open', 'navigate'].includes(String(input?.action));
-  if (tool === 'bash') return RISKY_BASH.test(String(input?.command ?? ''));
+  if (tool === 'bash') return RISKY_BASH.test(commandPart(String(input?.command ?? '')));
   return false;
 }
 

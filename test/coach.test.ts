@@ -120,6 +120,26 @@ test('the coach looks before calls that are slow to undo or leave the computer, 
   assert(flagged('bash', {command: 'git push origin main'}));
   assert(!flagged('bash', {command: 'curl https://freeagent.network/api'}), 'no lesson text decides when to look');
   assert(!flagged('bash', {command: 'npm test'}));
+  assert(flagged('bash', {command: 'npm run deploy'}));
+  assert(flagged('bash', {command: './deploy.sh staging'}));
+  assert(flagged('bash', {command: 'git commit -qm "Fix deploy" && git push -q origin main'}), 'the push still counts');
+});
+
+test('words inside a heredoc, a commit message or echoed text are not commands (the false "deploying" block)', () => {
+  // The command the old coach stopped: a script editing the guide, whose text says "pushing, deploying or deleting".
+  const docsEdit = [
+    "cd ~/meta-agent && python3 - <<'EOF'",
+    "p='docs/guide.md'; s=open(p).read()",
+    's=s.replace("Before opening a page, pushing, deploying, deleting", "Before opening a page, pushing, deploying or deleting")',
+    "open(p,'w').write(s)",
+    'EOF',
+    'npx tsc --noEmit && npm run build',
+  ].join('\n');
+  assert(!flagged('bash', {command: docsEdit}));
+  assert(!flagged('bash', {command: 'git commit -m "Explain deploy steps and rm -rf caveats"'}));
+  assert(!flagged('bash', {command: "echo 'run terraform apply later'"}));
+  assert(!flagged('bash', {command: 'grep -rn deploying docs/'}), 'deploying is not deploy');
+  assert(flagged('bash', {command: ['cat <<EOF > notes.txt', 'hello', 'EOF', 'git push origin main'].join('\n')}), 'a push after a heredoc still counts');
 });
 
 test('reviews come after a few steps and some time, or after a minute of any activity; never while idle', () => {
