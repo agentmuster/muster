@@ -109,6 +109,8 @@ after(async () => {
 
 test('authentication, CSRF, Host and bounded parser gates', async () => {
   assert.equal((await fetch(base + '/api/status')).status, 401);
+  assert.equal((await fetch(base + '/api/mcp')).status, 401);
+  assert.equal((await post('/api/mcp/operation', {name: 'fixture', action: 'signin'})).status, 401);
   assert.equal((await fetch(base + '/viewer')).status, 401);
   assert.equal((await fetch(base + '/viewer.html')).status, 401);
   assert.equal((await raw('GET', '/api/health', {host: 'attacker.example'})).status, 403);
@@ -120,6 +122,11 @@ test('authentication, CSRF, Host and bounded parser gates', async () => {
   assert.equal(login.status, 200);
   cookie = login.headers.get('set-cookie')!.split(';')[0];
   assert.match(login.headers.get('set-cookie')!, /HttpOnly; SameSite=Strict/);
+  assert.equal((await post('/api/mcp/operation', {name: 'fixture', action: 'signin'}, {origin: 'https://attacker.example'})).status, 403);
+  const panel = await fetch(base + '/api/mcp', {headers: {cookie}});
+  assert.equal(panel.status, 200);
+  assert.equal(panel.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await panel.json(), {available: false, servers: [], busy: false});
 
   assert.equal((await post('/api/threads', {cwd: '/tmp'})).status, 400);
   const status = await fetch(base + '/api/status', {headers: {cookie}});

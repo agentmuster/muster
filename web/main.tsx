@@ -7,6 +7,7 @@ import '@copilotkit/react-ui/styles.css';
 import './style.css';
 import {appendDictation, Dictation, recognitionConstructor, type DictationState} from './dictation';
 import {ActionsPanel, ModulesSettings, type ModuleInfo} from './modules';
+import {McpConnections} from './mcp-panel';
 import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
 import {matchPrLink, sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {fencePasted, pastedTagsToFences} from '../shared/pasted';
@@ -2081,7 +2082,7 @@ function App() {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
-  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'terminal' | 'learnings' | 'automations'>('');
+  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'learnings' | 'automations'>('');
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -2784,6 +2785,13 @@ function App() {
                     Modules
                     <small>Integrations and their settings, such as Bitbucket deploys</small>
                   </button>
+                  <button className="menu-item" onClick={() => {
+                    setAppMenu(false);
+                    setPanel('mcp');
+                  }}>
+                    MCP connections
+                    <small>Check servers, sign in, or add a connection</small>
+                  </button>
                   <button
                     className="menu-item"
                     onClick={() => {
@@ -3330,6 +3338,7 @@ function App() {
       {panel === 'learnings' && (
         <LearningsPanel api={api} close={() => setPanel('')} changed={data => setInbox(current => (current ? {...current, lessonsFresh: data.fresh} : current))} />
       )}
+      {panel === 'mcp' && <McpConnections api={api} close={() => setPanel('')} />}
       {panel === 'modules' && (
         <ModulesSettings api={api} close={() => setPanel('')} changed={setModuleList} initial={moduleFocus} />
       )}

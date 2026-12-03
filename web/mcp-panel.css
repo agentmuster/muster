@@ -1,0 +1,57 @@
+.mcp-connections-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.mcp-connection,
+.mcp-operation,
+.mcp-add {
+  border: 1px solid #343b44;
+  border-radius: 9px;
+  padding: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-connection p,
+.mcp-operation p {
+  margin: 4px 0;
+}
+
+.mcp-operation a {
+  color: var(--accent);
+}
+
+.mcp-operation details {
+  margin: 8px 0;
+}
+
+.mcp-buttons,
+.mcp-callback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mcp-add {
+  display: grid;
+  gap: 8px;
+}
+
+.mcp-add label {
+  display: grid;
+  gap: 4px;
+}
+
+.mcp-add input,
+.mcp-add select,
+.mcp-callback input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-callback input {
+  flex: 1 1 12rem;
+}

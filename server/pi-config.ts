@@ -10,7 +10,7 @@ import {DATA} from './security.js';
 // browser work goes through the app's takeover-aware tool, and the model can be chosen per run.
 
 export const PI_BIN = process.env.PI_BIN || 'pi';
-const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi/agent');
+export const AGENT_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi/agent'));
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export type ModelInfo = {id: string; provider: string; model: string; thinking: boolean};
@@ -171,16 +171,17 @@ export function acceptsMcpConfig(cwd: string): Promise<boolean> {
  * (~/.pi/agent/mcp.json), so the file starts from that layer and adds `disabled: true` for every
  * BrowserOS server. The adapter merges per field, so the rest of each server's settings still apply.
  */
-export function mcpOverrideFile() {
+export function mcpOverrideFile(disabled: string[] = [], file = path.join(DATA, 'pi-mcp.json')) {
   const piLayer = readJson(path.join(AGENT_DIR, 'mcp.json')) ?? {};
-  const config = {...piLayer, mcpServers: {...(piLayer.mcpServers ?? {})}};
+  const config = {...piLayer, mcpServers: {...(piLayer.mcpServers ?? piLayer['mcp-servers'] ?? {})}};
+  for (const name of disabled) config.mcpServers[name] = {...(config.mcpServers[name] ?? {}), disabled: true};
   for (const source of MCP_SOURCES) {
     if (!existsSync(source)) continue;
-    for (const name of Object.keys(readJson(source)?.mcpServers ?? {})) {
+    const layer = readJson(source);
+    for (const name of Object.keys(layer?.mcpServers ?? layer?.['mcp-servers'] ?? {})) {
       if (/browseros/i.test(name)) config.mcpServers[name] = {...(config.mcpServers[name] ?? {}), disabled: true};
     }
   }
-  const file = path.join(DATA, 'pi-mcp.json');
   writePrivate(file, JSON.stringify(config, null, 2));
   return file;
 }

@@ -33,6 +33,7 @@ import {coach, coachModel, coachSettings, saveCoachSettings} from './coach.js';
 import {ledger} from './coach-ledger.js';
 import {pullRequests, REVIEWED_PR} from './pull-requests.js';
 import {listCommands} from './commands.js';
+import {mcpPanel} from './mcp-panel.js';
 import {backgroundDetail} from './background.js';
 import {terminals} from './terminal.js';
 import {PersistedRunner} from './runner.js';
@@ -140,6 +141,20 @@ app.use('/api', (req, res, next) => {
   (req as Request & {signIn?: string}).signIn = session.access;
   next();
 });
+
+app.get('/api/mcp', async (req, res) => res.json(await mcpPanel.view(ownerOf(req))));
+app.post('/api/mcp/servers', async (req, res) => {
+  await mcpPanel.add(req.body?.name, req.body?.url, req.body?.auth);
+  res.json(await mcpPanel.view(ownerOf(req)));
+});
+app.post('/api/mcp/enabled', async (req, res) => {
+  await mcpPanel.toggle(req.body?.name, req.body?.enabled);
+  res.json(await mcpPanel.view(ownerOf(req)));
+});
+app.get('/api/mcp/operation', (req, res) => res.json(mcpPanel.status(ownerOf(req))));
+app.post('/api/mcp/operation', async (req, res) => res.json(await mcpPanel.start(ownerOf(req), req.body?.name, req.body?.action)));
+app.post('/api/mcp/callback', (req, res) => res.json(mcpPanel.callback(ownerOf(req), req.body?.id, req.body?.url)));
+app.post('/api/mcp/cancel', (req, res) => res.json(mcpPanel.cancel(ownerOf(req), req.body?.id)));
 
 app.post('/api/logout', (req, res) => {
   auth.revoke(ownerOf(req));
@@ -1318,6 +1333,7 @@ internalServer.listen(0, '127.0.0.1', () => {
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
+    mcpPanel.shutdown();
     jobs.shutdown();
     for (const ws of sockets.clients) ws.close();
     internalServer.close();
