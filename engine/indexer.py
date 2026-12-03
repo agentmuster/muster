@@ -6,6 +6,7 @@ the private data directory.
 """
 import argparse
 import contextlib
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -787,31 +788,69 @@ def meta(session_ids, data=DATA):
 GUIDANCE_MIN, GUIDANCE_MAX = 6, 700
 
 
+def _line_times(path):
+    """Each line's timestamp in a session file, in seconds, or None where a line has none."""
+    times = []
+    try:
+        with open(path, encoding='utf-8', errors='replace') as handle:
+            for raw in handle:
+                stamp = None
+                if '"timestamp"' in raw:
+                    try:
+                        value = json.loads(raw).get('timestamp')
+                        if isinstance(value, str):
+                            stamp = datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+                        elif isinstance(value, (int, float)):
+                            stamp = value / 1000 if value > 1e12 else float(value)
+                    except (ValueError, AttributeError):
+                        stamp = None
+                times.append(stamp)
+    except OSError:
+        pass
+    return times
+
+
+def _time_near(times, line, fallback):
+    """The timestamp on a message's line, or on the nearest line that has one (Claude Code puts snapshots between)."""
+    for offset in (0, -1, 1, -2, 2, -3, 3):
+        index = line + offset
+        if 0 <= index < len(times) and times[index]:
+            return times[index]
+    return fallback
+
+
 def guidance(since=0.0, limit=200, data=DATA):
-    """The owner's short messages that came after an agent reply, newest sessions first: corrections, rules and
-    preferences are usually these. Each comes with the end of the reply before it. Agent sessions copied from
-    other tools (sidechains) are skipped: their "user" turns were written by an agent."""
+    """The owner's short messages that came after an agent reply, sent after `since`, oldest first, each with the
+    time it was sent and the end of the reply before it. Corrections, rules and preferences are usually these. A
+    long-running session counts only its messages from the window. Agent sessions copied from other tools
+    (sidechains) are skipped: their "user" turns were written by an agent."""
     db = connect(data)
     try:
         sessions = db.execute(
-            'SELECT id, engine, title, cwd, modified FROM sessions WHERE modified > ? AND sidechain = 0 '
-            'ORDER BY modified DESC', (since,)).fetchall()
+            'SELECT id, engine, title, cwd, modified, path FROM sessions WHERE modified > ? AND sidechain = 0', (since,)).fetchall()
         out = []
         for session in sessions:
-            rows = db.execute('SELECT id, role, text FROM chunks WHERE session_id = ? ORDER BY id', (session['id'],)).fetchall()
+            rows = db.execute('SELECT id, line, role, text FROM chunks WHERE session_id = ? ORDER BY id', (session['id'],)).fetchall()
             previous = ''
+            found = []
             for row in rows:
                 text = (row['text'] or '').strip()
                 if row['role'] == 'user':
                     short = GUIDANCE_MIN <= len(text) <= GUIDANCE_MAX
                     if short and previous and not text.startswith(('<', '```')) and not PASTED_TAG.search(text):
-                        out.append({'id': row['id'], 'session': session['id'], 'engine': session['engine'],
-                                    'title': session['title'], 'cwd': session['cwd'], 'at': session['modified'],
-                                    'text': text, 'before': previous[-300:]})
+                        found.append((row, text, previous[-300:]))
                 elif row['role'] == 'assistant' and text:
                     previous = text
-            if len(out) >= limit:
-                break
+            if not found:
+                continue
+            times = _line_times(session['path'])
+            for row, text, before in found:
+                at = _time_near(times, row['line'] or 0, session['modified'])
+                if at <= since:
+                    continue
+                out.append({'id': row['id'], 'session': session['id'], 'engine': session['engine'], 'title': session['title'],
+                            'cwd': session['cwd'], 'at': at, 'text': text, 'before': before})
+        out.sort(key=lambda item: (item['at'], item['id']))
         return out[:limit]
     finally:
         db.close()
@@ -831,7 +870,7 @@ def main():
     elif args.command in ('recent', 'brief', 'meta', 'guidance'):
         request = json.loads(sys.stdin.read() or '{}')
         if args.command == 'guidance':
-            result = guidance(float(request.get('since') or 0), min(int(request.get('limit') or 200), 600))
+            result = guidance(float(request.get('since') or 0), min(int(request.get('limit') or 200), 20000))
         elif args.command == 'recent':
             result = recent(limit=min(int(request.get('limit') or 25), 60), engine=request.get('engine') or None,
                             contains=str(request.get('contains') or ''))

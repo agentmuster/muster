@@ -18,7 +18,7 @@ test('owner messages become lessons with their quotes; acknowledgements never re
   for (const real of ['use the servis CLI for tickets, not the browser', 'yes but target staging_ai']) assert(!ACKNOWLEDGEMENT.test(real), real);
   const s = store();
   const batch = [candidate(1, 'use the servis cli to read tickets, not neo browser'), candidate(2, 'yes')];
-  assert.match(buildPrompt([], batch), /\[c1\] pi · \/w\/fa-server · .*\nagent: I opened the ticket in the browser\.\nowner: use the servis cli/);
+  assert.match(buildPrompt([], batch), /\[c1\] \d{4}-\d\d-\d\d \d\d:\d\d · pi · \/w\/fa-server\nagent: I opened the ticket in the browser\.\nowner: use the servis cli/);
   const changed = applyLessons(s as any, {
     lessons: [{
       ref: 'new', kind: 'how-to-work', later: 'Looking up any ticket', rule: 'Read Servis tickets with the servis CLI, not the browser.', why: 'Faster, no sign-in', how: 'servis ticket show <n>',
@@ -108,4 +108,26 @@ test('the audit retires product decisions and one-offs that were learned as less
   assert.deepEqual(retired.map(r => r.lesson.id), ['b', 'o']);
   assert.equal(retired[0].reason, 'A product decision, not a lesson: Loading state of the app');
   assert.deepEqual(s.lessons.map((l: any) => [l.id, l.status, l.audited]), [['w', 'new', BAR_VERSION], ['b', 'retired', BAR_VERSION], ['o', 'retired', BAR_VERSION], ['m', 'new', undefined], ['d', 'new', BAR_VERSION]]);
+});
+
+test('later guidance wins: older messages never change or retire a lesson said more recently', () => {
+  const day = 86_400;
+  const at = (n: number) => 1_796_000_000 + n * day;
+  const s = {processed: [] as string[], lessons: [
+    {id: 'p', rule: 'PRs target staging_ai', why: '', how: '', scope: 'global', status: 'kept', created: 0, updated: 0,
+      evidence: [{session: 's1', engine: 'pi', title: 't', quote: 'PRs go to staging_ai now', at: at(10)}]},
+  ] as any[]};
+  const msg = (n: number, text: string, when: number) => ({id: n, session: 's' + n, engine: 'claude', title: 't', cwd: '/w', at: when, text, before: 'Opened the PR.'});
+  // An older message saying the opposite: the lesson stays, and nothing is logged as changed.
+  applyLessons(s as any, {lessons: [{ref: 'L1', kind: 'how-to-work', later: 'Any PR', rule: 'PRs target staging', why: '', how: '', scope: 'global', evidence: ['c1']}], retire: [{ref: 'L1', reason: 'old', evidence: ['c1']}], attention: []}, [msg(1, 'PRs go to staging', at(3))]);
+  assert.equal(s.lessons[0].rule, 'PRs target staging_ai');
+  assert.equal(s.lessons[0].status, 'kept');
+  // An older message restating it adds evidence, kept in time order.
+  applyLessons(s as any, {lessons: [{ref: 'L1', kind: 'how-to-work', later: 'Any PR', rule: 'PRs target staging_ai', why: '', how: '', scope: 'global', evidence: ['c1']}], retire: [], attention: []}, [msg(2, 'staging_ai for PRs', at(5))]);
+  assert.deepEqual(s.lessons[0].evidence.map((e: any) => e.at), [at(5), at(10)]);
+  // A newer message changes it.
+  applyLessons(s as any, {lessons: [{ref: 'L1', kind: 'how-to-work', later: 'Any PR', rule: 'PRs target release-next', why: '', how: '', scope: 'global', evidence: ['c1']}], retire: [], attention: []}, [msg(3, 'PRs go to release-next from now on', at(12))]);
+  assert.equal(s.lessons[0].rule, 'PRs target release-next');
+  assert.equal(s.lessons[0].status, 'new', 'a changed lesson goes back for review');
+  assert.match(buildPrompt(s.lessons as any, [msg(4, 'x', at(13))]), /last said \d{4}-\d\d-\d\d \d\d:\d\d[\s\S]*New owner messages, oldest first:\n\n\[c1\] \d{4}-\d\d-\d\d \d\d:\d\d · claude/);
 });

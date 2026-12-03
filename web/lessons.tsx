@@ -21,7 +21,16 @@ export type Lesson = {
   coached?: {coached: number; followed: number; ignored: number; overridden: number};
   attention?: {reason: string; at: number};
 };
-export type LessonsData = {lessons: Lesson[]; fresh: number; running: boolean; lastRun?: number; ok?: boolean; error?: string; learned?: number};
+export type LessonsData = {
+  lessons: Lesson[];
+  fresh: number;
+  running: boolean;
+  progress?: {done: number; total: number; messages: number; left: number};
+  lastRun?: number;
+  ok?: boolean;
+  error?: string;
+  learned?: number;
+};
 
 const ago = (ms: number) => {
   const minutes = Math.round((Date.now() - ms) / 60_000);
@@ -37,6 +46,7 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
   const [data, setData] = useState<LessonsData | null>(null);
   const [tab, setTab] = useState<'review' | 'all' | 'retired'>('review');
   const [draft, setDraft] = useState('');
+  const [days, setDays] = useState(14);
   const [error, setError] = useState('');
   const show = (next: LessonsData) => {
     setData(next);
@@ -93,12 +103,19 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
       <div className="lesson-status">
         <span className="muted">
           {data?.running
-            ? 'Learning from your recent sessions…'
+            ? data.progress?.total
+              ? `Learning from ${data.progress.messages} of your messages, oldest first: part ${Math.min(data.progress.done + 1, data.progress.total)} of ${data.progress.total}…`
+              : 'Learning from your recent sessions…'
             : data?.lastRun
               ? `Last learned ${ago(data.lastRun)}${data.ok === false ? ' · failed' : data.learned ? ` · ${data.learned} new or changed` : ''}`
               : 'Not learned yet. It runs once a day while agents are idle.'}
         </span>
-        <button className="quiet" disabled={!!data?.running} onClick={() => void props.api('/lessons/run', {}).then(show).catch(e => setError(e.message))}>
+        <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="How far back to learn" disabled={!!data?.running}>
+          <option value={14}>Last 14 days</option>
+          <option value={30}>Last 30 days</option>
+          <option value={90}>Last 90 days</option>
+        </select>
+        <button className="quiet" disabled={!!data?.running} onClick={() => void props.api('/lessons/run', {days}).then(show).catch(e => setError(e.message))}>
           Learn now
         </button>
       </div>

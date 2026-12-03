@@ -216,9 +216,9 @@ test('the learning run sees how lessons landed and can sharpen, retire or flag t
   assert.equal(misses.length, 2);
   const store = {lessons: lessons.list().lessons.map(({coached, ...l}: any) => l), processed: []};
   const prompt = buildPrompt(store.lessons as any, [], {tallies: ledger.byLesson(), misses});
-  assert.match(prompt, /Read Servis tickets with the servis CLI, not the browser \| how: servis ticket show <n> \| scope: global \| coached 3: followed 1, ignored 1, overridden 1/);
+  assert.match(prompt, /Read Servis tickets with the servis CLI, not the browser \| how: servis ticket show <n> \| scope: global(?: \| last said [\d: -]+)? \| coached 3: followed 1, ignored 1, overridden 1/);
   assert.match(prompt, /\[o1\] about L\d · overridden · .* · stopped browseros: Read the ticket with servis_read_ticket/);
-  assert.match(prompt, /New owner messages:\n\n\(none\)/);
+  assert.match(prompt, /New owner messages, oldest first:\n\n\(none\)/);
   const ref = (id: string) => `L${store.lessons.filter((l: any) => l.status !== 'retired').findIndex((l: any) => l.id === id) + 1}`;
   const changed = applyLessons(store as any, {
     lessons: [

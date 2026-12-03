@@ -19,8 +19,10 @@ const HISTORY = path.join(DIR, 'history.jsonl');
 /** What the Pi extension reads: active lessons only, with just the fields it needs. */
 export const ACTIVE_FILE = path.join(DIR, 'active.json');
 const BATCH = 150;
-const MAX_BATCHES = 4;
-const FIRST_DAYS = 14;
+/** Enough for a backfill of a busy month; a normal day is one or two batches. */
+const MAX_BATCHES = 40;
+/** Every run reads the owner's messages from this many days back; messages already read are skipped. */
+export const WINDOW_DAYS = 14;
 const EVERY_MS = 24 * 60 * 60_000;
 
 export type LessonTrigger = {tool: string; pattern: string};
@@ -85,6 +87,12 @@ const SYSTEM =
   'Refine an existing lesson (give its L-ref) instead of adding a duplicate, and retire one the owner has since ' +
   'contradicted. Lessons marked [owner] were written by the owner: never change or retire them; you may only cite ' +
   'new evidence for them. ' +
+  'Messages come in time order, oldest first, with the time each was sent, and each lesson shows when the owner last ' +
+  'said it. When the owner\'s guidance changes, the later lasting instruction wins: refine the lesson to the newer ' +
+  'way, or retire it if the newer messages drop it. A message sent before a lesson was last said never changes or ' +
+  'retires it; it is older guidance the owner has moved past. An exception for one task ("this time", "here only") ' +
+  'changes nothing. Two instructions that each hold in a different project are not a contradiction: keep both, each ' +
+  'scoped to its project. When messages contradict an [owner] lesson, leave it and put it in attention. ' +
   'You also see how the coach\'s notes based on each lesson landed in recent sessions, and the notes that did not ' +
   'land (o-refs). Overridden means the coach stopped a call and the agent went ahead anyway; ignored means the agent ' +
   'got the note and did otherwise. A lesson that keeps being overridden without the owner objecting probably fires ' +
@@ -127,6 +135,10 @@ function log(entry: Record<string, unknown>) {
 
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
+/** When a lesson was last said by the owner, in seconds: its newest evidence. */
+export const lastSaid = (lesson: Pick<Lesson, 'evidence'>) => lesson.evidence.reduce((latest, e) => Math.max(latest, e.at || 0), 0);
+const stamp = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 16).replace('T', ' ');
+
 /** How the coach's notes landed: per-lesson tallies, and the notes that missed since the last run. */
 export type Feedback = {tallies: Map<string, Tally>; misses: CoachNote[]};
 
@@ -137,10 +149,13 @@ export function buildPrompt(lessons: Lesson[], batch: Candidate[], feedback: Fee
     return t ? ` | coached ${t.coached}: followed ${t.followed}, ignored ${t.ignored}, overridden ${t.overridden}` : '';
   };
   const current = active
-    .map((lesson, index) => `[L${index + 1}]${lesson.owner ? ' [owner]' : ''} ${lesson.rule}${lesson.how ? ' | how: ' + lesson.how : ''} | scope: ${lesson.scope}${tally(lesson)}`)
+    .map((lesson, index) => {
+      const said = lastSaid(lesson);
+      return `[L${index + 1}]${lesson.owner ? ' [owner]' : ''} ${lesson.rule}${lesson.how ? ' | how: ' + lesson.how : ''} | scope: ${lesson.scope}${said ? ` | last said ${stamp(said)}` : ''}${tally(lesson)}`;
+    })
     .join('\n');
   const messages = batch
-    .map((c, index) => `[c${index + 1}] ${c.engine} · ${c.cwd || 'no folder'} · ${new Date(c.at * 1000).toISOString().slice(0, 10)}\nagent: ${c.before.replace(/\s+/g, ' ').slice(-240)}\nowner: ${c.text}`)
+    .map((c, index) => `[c${index + 1}] ${stamp(c.at)} · ${c.engine} · ${c.cwd || 'no folder'}\nagent: ${c.before.replace(/\s+/g, ' ').slice(-240)}\nowner: ${c.text}`)
     .join('\n\n');
   const misses = feedback.misses
     .map((note, index) => {
@@ -149,7 +164,7 @@ export function buildPrompt(lessons: Lesson[], batch: Candidate[], feedback: Fee
       return `[o${index + 1}] about ${about.join(', ') || 'a lesson'} · ${note.outcome} · ${note.cwd} · ${kind}: ${note.note}`;
     })
     .join('\n');
-  return `Current lessons:\n${current || '(none yet)'}${misses ? `\n\nCoach notes that did not land:\n${misses}` : ''}\n\nNew owner messages:\n\n${messages || '(none)'}`;
+  return `Current lessons:\n${current || '(none yet)'}${misses ? `\n\nCoach notes that did not land:\n${misses}` : ''}\n\nNew owner messages, oldest first:\n\n${messages || '(none)'}`;
 }
 
 /** Applies the model's answer. Returns how many lessons were added or changed. */
@@ -182,10 +197,18 @@ export function applyLessons(store: Store, result: any, batch: Candidate[], now 
       scope,
     };
     if (existing) {
+      // Older guidance never overrides newer: a change needs a message sent after the lesson was last said, or the
+      // coach's record of how it landed. An older message that says the same thing still counts as evidence.
+      const newer = notes.length > 0 || evidence.some(e => e.at > lastSaid(existing));
+      const restates = rule.toLowerCase() === existing.rule.toLowerCase();
+      if (!newer && !restates) {
+        log({lesson: existing.id, kind: 'kept', by: 'learning', reason: 'Older messages did not change a lesson said more recently', proposed: rule});
+        continue;
+      }
       const seen = new Set(existing.evidence.map(e => e.session + e.quote));
       const added = evidence.filter(e => !seen.has(e.session + e.quote));
-      existing.evidence = [...existing.evidence, ...added].slice(-12);
-      if (!existing.owner) {
+      existing.evidence = [...existing.evidence, ...added].sort((a, b) => a.at - b.at).slice(-12);
+      if (!existing.owner && newer) {
         const before = {rule: existing.rule, how: existing.how, scope: existing.scope};
         Object.assign(existing, fields);
         if (before.rule !== existing.rule || before.how !== existing.how || before.scope !== existing.scope) {
@@ -205,7 +228,10 @@ export function applyLessons(store: Store, result: any, batch: Candidate[], now 
   }
   for (const raw of Array.isArray(result?.retire) ? result.retire : []) {
     const lesson = /^L\d+$/.test(String(raw?.ref)) ? active[Number(String(raw.ref).slice(1)) - 1] : undefined;
-    if (!lesson || lesson.owner || (!evidenceFor(raw?.evidence).length && !notesFor(raw?.evidence).length)) continue;
+    if (!lesson || lesson.owner) continue;
+    const support = evidenceFor(raw?.evidence);
+    // Retiring needs a message sent after the lesson was last said, or the coach's record of it missing.
+    if (!notesFor(raw?.evidence).length && !support.some(e => e.at > lastSaid(lesson))) continue;
     lesson.status = 'retired';
     lesson.updated = now;
     log({lesson: lesson.id, kind: 'retired', by: 'learning', reason: clean(raw?.reason, 300)});
@@ -266,6 +292,8 @@ type GuidanceSource = (since: number, limit: number) => Promise<Candidate[]>;
 
 class Lessons {
   running = false;
+  /** Batches done of the running learning run, and messages left for the next one. */
+  progress?: {done: number; total: number; messages: number; left: number};
   private timer?: NodeJS.Timeout;
   /** Reads the owner's short messages from the session index; set by the app. */
   source?: GuidanceSource;
@@ -283,6 +311,7 @@ class Lessons {
         .map(lesson => ({...lesson, coached: tallies.get(lesson.id)})),
       fresh: store.lessons.filter(lesson => lesson.status === 'new').length,
       running: this.running,
+      progress: this.progress,
       lastRun: store.lastRun,
       ok: store.ok,
       error: store.error,
@@ -300,15 +329,19 @@ class Lessons {
     this.timer.unref();
   }
 
-  async run() {
+  /**
+   * Reads the owner's messages from the last `days` days that no run has read yet, oldest first, so later guidance is
+   * learned after earlier guidance. A first run or a longer window works through the backlog in one go.
+   */
+  async run(days = WINDOW_DAYS) {
     if (this.running || !this.source) return this.list();
     this.running = true;
     try {
       await this.audit().catch(() => undefined);
       let store = read();
-      const since = store.lastRun ? store.lastRun / 1000 - 86_400 : Date.now() / 1000 - FIRST_DAYS * 86_400;
+      const since = Date.now() / 1000 - days * 86_400;
       const seen = new Set(store.processed);
-      const candidates = (await this.source(since, BATCH * MAX_BATCHES * 2)).filter(c => !seen.has(key(c)));
+      const candidates = (await this.source(since, 20_000)).filter(c => !seen.has(key(c))).sort((a, b) => a.at - b.at || a.id - b.id);
       const useful = candidates.filter(c => !ACKNOWLEDGEMENT.test(c.text.trim()));
       // Coach notes that missed since the last run go in with the first batch, or on their own when nothing is new.
       const misses = ledger.misses(store.lastRun ?? 0);
@@ -316,6 +349,7 @@ class Lessons {
       for (let i = 0; i < Math.min(useful.length, BATCH * MAX_BATCHES); i += BATCH) batches.push(useful.slice(i, i + BATCH));
       if (!batches.length && misses.length) batches.push([]);
       let learned = 0;
+      this.progress = {done: 0, total: batches.length, messages: Math.min(useful.length, BATCH * MAX_BATCHES), left: Math.max(0, useful.length - BATCH * MAX_BATCHES)};
       try {
         for (const [index, batch] of batches.entries()) {
           const feedback = {tallies: ledger.byLesson(Date.now() - 30 * 86_400_000), misses: index === 0 ? misses : []};
@@ -330,6 +364,7 @@ class Lessons {
           store = read();
           learned += applyLessons(store, result, batch, Date.now(), feedback.misses);
           save(store);
+          this.progress = {...this.progress!, done: index + 1};
         }
         store = read();
         // Acknowledgements are done with too.
@@ -346,6 +381,7 @@ class Lessons {
       save(store);
     } finally {
       this.running = false;
+      this.progress = undefined;
     }
     return this.list();
   }

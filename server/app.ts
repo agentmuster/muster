@@ -825,8 +825,9 @@ app.post('/api/lessons', (req, res, next) => {
   }
 });
 
-app.post('/api/lessons/run', (_req, res) => {
-  void lessons.run();
+app.post('/api/lessons/run', (req, res) => {
+  const days = Number(req.body?.days);
+  void lessons.run(Number.isFinite(days) && days >= 1 ? Math.min(Math.round(days), 365) : undefined);
   res.json({...lessons.list(), running: true});
 });
 

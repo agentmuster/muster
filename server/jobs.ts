@@ -61,7 +61,8 @@ export function python(command: string, value = '', stdin?: unknown): Promise<an
     let err = '';
     child.stdout.on('data', data => {
       out += data;
-      if (out.length > 2_000_000) {
+      // The owner's messages for a long learning window can run to several megabytes.
+      if (out.length > (command === 'guidance' ? 40_000_000 : 2_000_000)) {
         child.kill();
         reject(new Error('Index response exceeds limit'));
       }

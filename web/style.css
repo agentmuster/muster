@@ -3680,3 +3680,15 @@ img.mark {
 .tool-call.paused-by-coach .tool-state {
   color: #e0b070;
 }
+.lesson-status > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.lesson-status select {
+  font-size: 12px;
+  color: #eef0f4;
+  background: #1b1f25;
+  border: 1px solid #353b45;
+  border-radius: 8px;
+  padding: 4px 6px;
+}
