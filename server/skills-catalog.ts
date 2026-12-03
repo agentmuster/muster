@@ -40,14 +40,28 @@ function frontmatter(file: string): Omit<Skill, 'project'> | undefined {
   }
 }
 
-function skillsIn(folder: string, into: Omit<Skill, 'project'>[]) {
-  if (!existsSync(folder)) return;
-  for (const entry of readdirSync(folder, {withFileTypes: true})) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    const file = path.join(folder, entry.name, 'SKILL.md');
+/**
+ * The skills in a skills folder: each subfolder with a SKILL.md, and in a project or skill library, groups of them a
+ * couple of levels down, such as skills/servis/pi-dev/SKILL.md. A folder with a SKILL.md is one skill; its own
+ * subfolders are its files. Global folders are read one level deep, as Pi and Claude Code read them.
+ */
+function skillsIn(folder: string, into: Omit<Skill, 'project'>[], levels = 3, depth = 0) {
+  if (depth >= levels || !existsSync(folder)) return;
+  let entries;
+  try {
+    entries = readdirSync(folder, {withFileTypes: true});
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
+    const dir = path.join(folder, entry.name);
+    const file = path.join(dir, 'SKILL.md');
     if (existsSync(file)) {
       const skill = frontmatter(file);
       if (skill) into.push(skill);
+    } else {
+      skillsIn(dir, into, levels, depth + 1);
     }
   }
 }
@@ -152,16 +166,17 @@ export function skillCatalog(roots: string[], home = os.homedir(), options: {sta
   const found: Found[] = [];
   for (const folder of [path.join(home, '.pi/agent/skills'), path.join(home, '.agents/skills'), path.join(home, '.claude/skills')]) {
     const list: Omit<Skill, 'project'>[] = [];
-    skillsIn(folder, list);
+    skillsIn(folder, list, 1);
     found.push(...list.map(skill => ({...skill, project: 'global', worktree: false})));
   }
   for (const root of roots) {
     for (const folder of projectSkillFolders(root)) {
       const checkout = checkoutOf(folder, home);
-      const list: Omit<Skill, 'project'>[] = [];
-      skillsIn(folder, list);
       // The folder the skills belong to: X for X/.pi/skills, X/.claude/skills and X/skills.
       const owner = path.basename(path.dirname(folder)).startsWith('.') ? path.dirname(path.dirname(folder)) : path.dirname(folder);
+      const global = !(checkout && checkout.main !== home) && owner === home;
+      const list: Omit<Skill, 'project'>[] = [];
+      skillsIn(folder, list, global ? 1 : 3);
       for (const skill of list) {
         if (checkout && checkout.main !== home) found.push({...skill, project: '', key: projectKey(checkout.main), worktree: checkout.worktree, checkout: checkout.main, at: checkout.root});
         // Skills kept in the home folder itself are everyone's; a folder that is not a repository is its own project.
@@ -184,7 +199,10 @@ export function skillCatalog(roots: string[], home = os.homedir(), options: {sta
   const rank = (skill: Found) => [!skill.key || skill.at === chosen.get(skill.key) ? 1 : 0, skill.modified ?? 0];
   for (const skill of found) {
     if (skill.key && skill.checkout !== chosen.get(skill.key)) continue;
-    const id = skill.name + '\n' + (skill.key ?? 'global');
+    // Global skills copied into several global folders are one skill. In a project, a skill is its place in the
+    // repository, so two skills that share a name in different folders are both listed, and a worktree's copy of
+    // a skill is the same skill.
+    const id = skill.key ? skill.key + '\n' + path.relative(skill.at!, skill.path) : 'global\n' + skill.name;
     const current = best.get(id);
     if (!current) {
       best.set(id, skill);

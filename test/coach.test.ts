@@ -39,7 +39,13 @@ repo(path.join(work, 'muster'), 'https://github.com/agentmuster/muster.git');
 put(path.join(work, 'muster', 'README.md'), '# Muster\n\nYour agents\' history and your work queue, in one place.');
 put(path.join(work, 'muster', 'AGENTS.md'), 'Write prose in the no-ai-slop style.');
 skill(path.join(work, 'reviewer', '.pi', 'skills'), 'account-review', 'Review an account.');
+// Two skills sharing a name in different folders of the library, and a group one level deeper.
+skill(path.join(work, 'sai-skills', 'cica', 'skills'), 'integration-testing', 'Integration tests for Cica.');
+skill(path.join(work, 'sai-skills', 'sia', 'skills'), 'integration-testing', 'Integration tests for Sia.');
+skill(path.join(work, 'sai-skills', 'hermes', 'skills', 'servis'), 'pi-dev', 'Pi development for Hermes.');
 skill(path.join(home, '.pi', 'agent', 'skills'), 'perplexity-search', 'Web search with sources.');
+// Skills synced from the Claude app sit a level deeper in a global folder; no agent here loads them.
+skill(path.join(home, '.claude', 'skills', 'synced', 'abc'), 'computer-use', 'Claude app only.');
 
 const lesson = (id: string, rule: string, extra: Record<string, unknown> = {}) => ({
   id, rule, why: '', how: '', scope: 'global', evidence: [], status: 'kept', created: 1, updated: 1, ...extra,
@@ -60,7 +66,7 @@ const {skillCatalog, workingProjects} = await import('../server/skills-catalog.j
 const {coachText, flagged, reviewDue} = await import('../server/pi-lessons-extension.js');
 coach.roots = [work];
 coach.home = home;
-const catalog = () => skillCatalog([work], home);
+const catalog = () => skillCatalog([work, home], home);
 const told: string[] = [];
 coach.tell = (_thread, text) => told.push(text);
 after(() => {
@@ -70,7 +76,8 @@ after(() => {
 
 test('the skill list: each project once, from the checkout in use and its worktrees; global skills apart', () => {
   const listed = catalog().map(s => `${s.project}/${s.name}`);
-  assert.deepEqual(listed, ['global/perplexity-search', 'fa-web/playwright-cli', 'fa-web/wip-skill', 'reviewer/account-review', 'sai-skills/servis-tickets']);
+  assert.deepEqual(listed, ['global/perplexity-search', 'fa-web/playwright-cli', 'fa-web/wip-skill', 'reviewer/account-review', 'sai-skills/integration-testing', 'sai-skills/integration-testing', 'sai-skills/pi-dev', 'sai-skills/servis-tickets']);
+  assert.deepEqual(catalog().filter(s => s.name === 'integration-testing').map(s => s.description).sort(), ['Integration tests for Cica.', 'Integration tests for Sia.']);
   const tickets = catalog().find(s => s.name === 'servis-tickets')!;
   assert.equal(tickets.path, path.join(work, 'sai-skills', 'skills', 'servis-tickets', 'SKILL.md'), 'not the old clone');
   assert.equal(catalog().find(s => s.name === 'playwright-cli')!.path, path.join(project, '.pi', 'skills', 'playwright-cli', 'SKILL.md'), 'the main checkout over the worktree');
