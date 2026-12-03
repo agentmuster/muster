@@ -825,8 +825,16 @@ app.post('/api/lessons', (req, res, next) => {
   }
 });
 
+// The first-run question, and the daily-learning switch in Learnings.
+app.post('/api/lessons/learning', (req, res) => {
+  const days = Number(req.body?.days);
+  res.json(lessons.setLearning(req.body?.on === true, Number.isFinite(days) && days >= 1 ? Math.min(Math.round(days), 365) : undefined));
+});
+
 app.post('/api/lessons/run', (req, res) => {
   const days = Number(req.body?.days);
+  // Pressing Learn now before answering the first-run question is a yes.
+  if (lessons.list().learning === 'ask') return res.json(lessons.setLearning(true, Number.isFinite(days) && days >= 1 ? Math.min(Math.round(days), 365) : undefined));
   void lessons.run(Number.isFinite(days) && days >= 1 ? Math.min(Math.round(days), 365) : undefined);
   res.json({...lessons.list(), running: true});
 });

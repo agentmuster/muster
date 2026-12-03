@@ -4,6 +4,7 @@ import path from 'node:path';
 import {writePrivate} from './account.js';
 import {ledger, type CoachNote, type Tally} from './coach-ledger.js';
 import {askWithTool} from './oneshot.js';
+import {piDefaults} from './pi-config.js';
 import {projectOf, scopeName} from './projects.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
@@ -24,6 +25,8 @@ const BATCH = 150;
 const MAX_BATCHES = 40;
 /** Every run reads the owner's messages from this many days back; messages already read are skipped. */
 export const WINDOW_DAYS = 14;
+/** How far back the first run reads, once the owner agrees to it. */
+export const FIRST_RUN_DAYS = 30;
 const EVERY_MS = 24 * 60 * 60_000;
 
 export type LessonTrigger = {tool: string; pattern: string};
@@ -52,7 +55,14 @@ export type Lesson = {
   /** For an owner's lesson whose coach notes keep missing: the learning run's reason, for the owner to look at. */
   attention?: {reason: string; at: number};
 };
-type Store = {lessons: Lesson[]; processed: string[]; lastRun?: number; ok?: boolean; error?: string; learned?: number};
+/**
+ * learning: whether the owner agreed to learning from their sessions. A new install asks first, because each run
+ * sends their messages to their model's provider. An install that learned before this was asked counts as agreed.
+ */
+type Store = {lessons: Lesson[]; processed: string[]; lastRun?: number; ok?: boolean; error?: string; learned?: number; learning?: 'on' | 'off'};
+
+/** 'ask' until the owner answers. */
+export const learningState = (store: Pick<Store, 'learning' | 'lastRun'>): 'on' | 'off' | 'ask' => store.learning ?? (store.lastRun ? 'on' : 'ask');
 export type Candidate = {id: number; session: string; engine: string; title: string; cwd: string; at: number; text: string; before: string};
 
 /**
@@ -113,7 +123,7 @@ const key = (candidate: Pick<Candidate, 'session' | 'text'>) => createHash('sha2
 function read(): Store {
   try {
     const raw = JSON.parse(readFileSync(FILE, 'utf8'));
-    return {lessons: raw.lessons ?? [], processed: raw.processed ?? [], lastRun: raw.lastRun, ok: raw.ok, error: raw.error, learned: raw.learned};
+    return {lessons: raw.lessons ?? [], processed: raw.processed ?? [], lastRun: raw.lastRun, ok: raw.ok, error: raw.error, learned: raw.learned, learning: raw.learning};
   } catch {
     return {lessons: [], processed: []};
   }
@@ -314,17 +324,21 @@ class Lessons {
       running: this.running,
       progress: this.progress,
       lastRun: store.lastRun,
+      learning: learningState(store),
+      /** The model learning runs on, to name when asking. */
+      model: piDefaults().model,
       ok: store.ok,
       error: store.error,
       learned: store.learned,
     };
   }
 
-  /** Checks twice an hour whether a daily learning run is due, and runs it when agents are idle. */
+  /** Checks twice an hour whether a daily learning run is due, and runs it when agents are idle and the owner agreed. */
   start() {
     if (this.timer) return;
     this.timer = setInterval(() => {
       const store = read();
+      if (learningState(store) !== 'on') return;
       if (!this.running && !this.busy() && Date.now() - (store.lastRun ?? 0) > EVERY_MS) void this.run();
     }, 30 * 60_000);
     this.timer.unref();
@@ -334,6 +348,15 @@ class Lessons {
    * Reads the owner's messages from the last `days` days that no run has read yet, oldest first, so later guidance is
    * learned after earlier guidance. A first run or a longer window works through the backlog in one go.
    */
+  /** The owner's answer: learning on, with a first run reading `days` back, or off. */
+  setLearning(on: boolean, days = FIRST_RUN_DAYS) {
+    const store = read();
+    store.learning = on ? 'on' : 'off';
+    save(store);
+    if (on) void this.run(days);
+    return {...this.list(), running: on || this.running};
+  }
+
   async run(days = WINDOW_DAYS) {
     if (this.running || !this.source) return this.list();
     this.running = true;

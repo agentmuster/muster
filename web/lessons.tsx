@@ -32,7 +32,87 @@ export type LessonsData = {
   ok?: boolean;
   error?: string;
   learned?: number;
+  /** Whether the owner agreed to learning from their sessions; 'ask' until they answer. */
+  learning?: 'on' | 'off' | 'ask';
+  /** The model learning runs on. */
+  model?: string;
 };
+
+/**
+ * The first-run question on the home screen, once the first index is done: learning sends the owner's messages to
+ * their model's provider, so it waits for a yes.
+ */
+export function LearnOffer(props: {api: Api; sessions: number; openLearnings: () => void}) {
+  const [data, setData] = useState<LessonsData | null>(null);
+  const [error, setError] = useState('');
+  const [hidden, setHidden] = useState(false);
+  const load = () => props.api('/lessons').then(setData).catch(e => setError(e.message));
+  useEffect(() => {
+    void load();
+  }, []);
+  useEffect(() => {
+    if (!data?.running) return;
+    const timer = window.setTimeout(() => void load(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [data]);
+  const [asked, setAsked] = useState(false);
+  if (hidden || !data || (data.learning !== 'ask' && !asked)) return null;
+  const answer = (on: boolean) => {
+    setAsked(on);
+    if (!on) setHidden(true);
+    void props.api('/lessons/learning', {on, days: 30}).then(setData).catch(e => setError(e.message));
+  };
+  const active = data.lessons.filter(lesson => lesson.status !== 'retired').length;
+  return (
+    <section className="learn-offer" aria-live="polite">
+      {!asked ? (
+        <>
+          <strong>Learn from your sessions?</strong>
+          <p>
+            Muster indexed {props.sessions} sessions. It can read the messages you sent agents in the last 30 days, turn your corrections
+            into lessons that every Muster agent follows, then check new messages once a day. The messages are sent to{' '}
+            {data.model ? <code>{data.model}</code> : 'your default Pi model'}. Edit or retire lessons, or turn this off, in Learnings.
+          </p>
+          <div className="learn-offer-buttons">
+            <button className="primary" onClick={() => answer(true)}>
+              Learn from the last 30 days
+            </button>
+            <button className="quiet" onClick={() => answer(false)}>
+              Not now
+            </button>
+          </div>
+        </>
+      ) : data.running ? (
+        <p>
+          <i className="dot busy" />{' '}
+          {data.progress?.total
+            ? `Reading ${data.progress.messages} of your messages: part ${Math.min(data.progress.done + 1, data.progress.total)} of ${data.progress.total}…`
+            : 'Reading your messages…'}
+        </p>
+      ) : data.ok === false ? (
+        <p className="run-error">Learning failed: {data.error || 'no reason given'}. Check that Pi has a working default model, then press Learn now in Learnings.</p>
+      ) : (
+        <>
+          <p>
+            {active ? `Learned ${active} ${active === 1 ? 'lesson' : 'lessons'} from your sessions.` : 'Nothing to learn from the last 30 days yet.'} New
+            messages are read once a day.
+          </p>
+          <div className="learn-offer-buttons">
+            {active > 0 && (
+              <button className="primary" onClick={() => props.openLearnings()}>
+                Review lessons
+              </button>
+            )}
+            <button className="quiet" onClick={() => setHidden(true)}>
+              Close
+            </button>
+          </div>
+        </>
+      )}
+      {error && <p className="run-error">{error}</p>}
+    </section>
+  );
+}
 
 const ago = (ms: number) => {
   const minutes = Math.round((Date.now() - ms) / 60_000);
@@ -110,8 +190,21 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
               : 'Learning from your recent sessions…'
             : data?.lastRun
               ? `Last learned ${ago(data.lastRun)}${data.ok === false ? ' · failed' : data.learned ? ` · ${data.learned} new or changed` : ''}`
-              : 'Not learned yet. It runs once a day while agents are idle.'}
+              : data?.learning === 'on'
+                ? 'Not learned yet. It runs once a day while agents are idle.'
+                : 'Not learned yet. Learn now reads your messages from the days you pick and turns on daily learning.'}
         </span>
+        {data && data.learning !== 'ask' && (
+          <label className="learn-daily" title="Read new messages once a day while agents are idle">
+            <input
+              type="checkbox"
+              checked={data.learning === 'on'}
+              disabled={data.running}
+              onChange={e => void props.api('/lessons/learning', {on: e.target.checked, days}).then(show).catch(err => setError(err.message))}
+            />{' '}
+            Daily
+          </label>
+        )}
         <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="How far back to learn" disabled={!!data?.running}>
           <option value={14}>Last 14 days</option>
           <option value={30}>Last 30 days</option>

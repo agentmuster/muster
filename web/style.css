@@ -3721,3 +3721,34 @@ img.mark {
   color: #c9f28d;
   white-space: nowrap;
 }
+
+.learn-offer {
+  border: 1px solid #3a4a2c;
+  background: #161b14;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 0 0 22px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.learn-offer p {
+  margin: 6px 0 0;
+}
+.learn-offer code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.learn-offer-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.learn-daily {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}

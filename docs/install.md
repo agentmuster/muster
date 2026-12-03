@@ -28,6 +28,8 @@ cat ~/.local/share/muster/initial-password.txt
 
 Enter that password in the app's sign-in form. Do not put it in a URL, chat message, tunnel command, or source control. The file is kept so you can sign in from another device; the account itself stores only a scrypt hash. Once you have saved the password somewhere safer, you can delete the file.
 
+When the first index finishes, the home screen asks whether Muster may learn from your sessions. A yes reads the messages you sent agents in the last 30 days and turns your corrections into lessons, then reads new messages once a day. Those messages go to your default Pi model's provider, which the question names. Until you answer, nothing is sent. You can turn daily learning on or off later in **⋮ → Learnings**. The coach is on from the start; it reviews agents you run in Muster with a model of its own, and you can turn it off in the same place.
+
 To replace the password, run `npm run rotate-password`, then restart the app. The script writes a new hash and a new `initial-password.txt` (mode 600). Sign-ins live in server memory, so the restart signs out every device.
 
 `MUSTER_WORKSPACE_ROOTS` limits which working directories a new thread can select. Its default is the owner's home directory. Narrow it to your project directories before enabling remote access. This controls directory selection, not the agent's filesystem permissions.

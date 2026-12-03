@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.MUSTER_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'muster-lessons-'));
-const {ACKNOWLEDGEMENT, BAR_VERSION, applyAudit, applyLessons, auditPrompt, buildPrompt, lessons, unaudited} = await import('../server/lessons.js');
+const {ACKNOWLEDGEMENT, BAR_VERSION, applyAudit, applyLessons, auditPrompt, buildPrompt, learningState, lessons, unaudited} = await import('../server/lessons.js');
 const {lessonsFor, lessonsSection} = await import('../server/pi-lessons-extension.js');
 
 const candidate = (n: number, text: string, cwd = '/w/fa-server') => ({
@@ -136,4 +136,23 @@ test('later guidance wins: older messages never change or retire a lesson said m
   assert.equal(s.lessons[0].rule, 'PRs target release-next');
   assert.equal(s.lessons[0].status, 'new', 'a changed lesson goes back for review');
   assert.match(buildPrompt(s.lessons as any, [msg(4, 'x', at(13))]), /last said \d{4}-\d\d-\d\d \d\d:\d\d[\s\S]*New owner messages, oldest first:\n\n\[c1\] \d{4}-\d\d-\d\d \d\d:\d\d · claude/);
+});
+
+test('a new install asks before learning; an answer sticks; installs that learned before keep learning', async () => {
+  assert.equal(learningState({}), 'ask');
+  assert.equal(learningState({lastRun: 1}), 'on', 'learned before the question existed');
+  assert.equal(learningState({learning: 'off', lastRun: 1}), 'off');
+  const read: number[] = [];
+  lessons.source = async since => {
+    read.push(since);
+    return [];
+  };
+  const days = (since: number) => Math.round((Date.now() / 1000 - since) / 86_400);
+  assert.equal(lessons.setLearning(false).learning, 'off');
+  assert.equal(read.length, 0, 'no means no run');
+  lessons.setLearning(true);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(lessons.list().learning, 'on');
+  assert.deepEqual(read.map(days), [30], 'the first run reads 30 days back');
+  lessons.source = undefined;
 });

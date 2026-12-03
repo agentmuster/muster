@@ -11,7 +11,7 @@ import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type 
 import {matchPrLink, sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {fencePasted, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
-import {LearningsPanel} from './lessons';
+import {LearnOffer, LearningsPanel} from './lessons';
 import {AutomationsPanel} from './automations';
 import {ActivityStrip, BackgroundButton, BackgroundPanel, BackgroundStrip, backgroundLabel, type ThreadBackground} from './background';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
@@ -1564,6 +1564,8 @@ function FinderPanel(props: {
   threads: Thread[];
   /** Opened with the + button: start empty and ready to type. */
   fresh?: boolean;
+  /** Shown above the search, such as the first-run question about learning. */
+  notice?: React.ReactNode;
 }) {
   const [query, setQuery] = useState(() => sessionStorage.getItem('muster.finderQuery') || '');
   const [finder, setFinder] = useState<FinderState | null>(null);
@@ -1655,6 +1657,7 @@ function FinderPanel(props: {
   const running = finder?.status === 'running';
   return (
     <div className="finder">
+      {props.notice}
       <h1>What are you working on?</h1>
       <p className="muted">
         Describe the task, project or ticket. Pi reads your Pi, Claude Code and Codex history, picks the sessions that
@@ -3006,6 +3009,12 @@ function App() {
             report={report}
             open={openThread}
             threads={threads}
+            notice={
+              // Asked once the first index is done, so the count is real and learning sees every session.
+              status?.index?.phase === 'ready' && status.index.sessions > 0 ? (
+                <LearnOffer api={api} sessions={status.index.sessions} openLearnings={() => setPanel('learnings')} />
+              ) : undefined
+            }
           />
         ) : (
           <>
