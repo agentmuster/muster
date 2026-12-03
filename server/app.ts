@@ -27,6 +27,7 @@ import {ACTIVE_CONTENT} from './files.js';
 import {MODULES_HOME, modules} from './modules.js';
 import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
 import {triage} from './triage.js';
+import {lessons} from './lessons.js';
 import {pullRequests, REVIEWED_PR} from './pull-requests.js';
 import {listCommands} from './commands.js';
 import {backgroundDetail} from './background.js';
@@ -762,8 +763,49 @@ const inboxView = () => {
     const threadState = running ? {state: 'running', label: thread.run?.activity || 'Working'} : thread.attention ? {state: 'waiting', label: thread.attention.label} : {state: 'idle'};
     return {...request, threadState};
   });
-  return {...modules.inbox(), ...view, requests};
+  return {...modules.inbox(), ...view, requests, lessonsFresh: lessons.list().fresh};
 };
+
+// Lessons: the learning run reads the owner's short messages from the session index, and waits for idle agents.
+lessons.source = (since, limit) => python('guidance', '', {since, limit});
+lessons.busy = () => jobs.list().some(thread => ['running', 'preparing', 'paused'].includes(thread.run?.status ?? ''));
+lessons.start();
+// "remember: …" at the start of a message becomes one of the owner's lessons; the agent still gets the message.
+jobs.onOwnerPrompt = (prompt, thread) => {
+  const match = /^\s*remember\s*[:,-]\s*([\s\S]{3,500})$/i.exec(prompt);
+  if (match) lessons.add({rule: match[1]}, thread.title);
+};
+
+app.get('/api/lessons', (_req, res) => {
+  res.json(lessons.list());
+});
+
+app.post('/api/lessons', (req, res, next) => {
+  try {
+    lessons.add(req.body ?? {});
+    res.json(lessons.list());
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/lessons/run', (_req, res) => {
+  void lessons.run();
+  res.json({...lessons.list(), running: true});
+});
+
+app.get('/api/lessons/:id/history', (req, res) => {
+  res.json(lessons.history(String(req.params.id)));
+});
+
+app.post('/api/lessons/:id', (req, res, next) => {
+  try {
+    lessons.update(String(req.params.id), req.body ?? {});
+    res.json(lessons.list());
+  } catch (error) {
+    next(error);
+  }
+});
 
 // A new message on a request that already has a thread goes into that thread's queue, on hold until the owner sends it.
 triage.onFollowUp = (request, items) => {
@@ -1019,6 +1061,16 @@ internal.post('/internal/module-tool', async (req, res) => {
   } catch (error: any) {
     res.status(400).json({error: error.message || 'The tool failed'});
   }
+});
+
+internal.post('/internal/lesson-fired', (req, res) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  if (!token || !jobs.hasToken(token)) {
+    res.status(401).json({error: 'Invalid agent capability'});
+    return;
+  }
+  if (typeof req.body?.id === 'string') lessons.fired(req.body.id);
+  res.json({ok: true});
 });
 
 internal.post('/internal/browser', async (req, res) => {

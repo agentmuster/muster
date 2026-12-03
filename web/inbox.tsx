@@ -44,6 +44,8 @@ export type InboxData = {
   triage: {running: boolean; lastAt?: number; ok?: boolean; error?: string};
   /** The server does not group messages yet (it has not restarted since the update). */
   legacy?: boolean;
+  /** Lessons learned from the owner's messages that they haven't looked at yet. */
+  lessonsFresh?: number;
 };
 
 /** Fills in fields an older server leaves out, so the page works across a server update. */
@@ -113,6 +115,7 @@ export function InboxList(props: {
   markRequest: (id: string, change: {status?: 'open' | 'done'}) => void;
   start: (request: InboxRequest, messages: InboxItem[]) => Promise<void>;
   openThread: (id: string) => void;
+  openLearnings?: () => void;
 }) {
   const {data} = props;
   const [open, setOpen] = useState('');
@@ -151,6 +154,14 @@ export function InboxList(props: {
           {feed.title}: {feed.error}
         </p>
       ))}
+      {!!data.lessonsFresh && props.openLearnings && (
+        <button className="lessons-digest" onClick={props.openLearnings}>
+          <strong>
+            {data.lessonsFresh} new {data.lessonsFresh === 1 ? 'lesson' : 'lessons'} learned from your messages
+          </strong>
+          <span>Review</span>
+        </button>
+      )}
       {data.triage.ok === false && data.pending > 0 && !data.triage.running && (
         <p className="inbox-error">
           Grouping failed: {data.triage.error}{' '}

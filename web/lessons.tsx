@@ -1,0 +1,245 @@
+import {useEffect, useState} from 'react';
+import {Modal} from './modules';
+
+// Learnings: lessons Muster learned from how the owner steers agents. They apply as soon as they're learned; here the
+// owner reviews them, edits the wording or the trigger, retires what's wrong, and adds their own.
+
+type Api = (url: string, body?: unknown) => Promise<any>;
+type Evidence = {session: string; engine: string; title: string; quote: string; at: number};
+export type Lesson = {
+  id: string;
+  rule: string;
+  why: string;
+  how: string;
+  scope: string;
+  keywords: string[];
+  tools: {tool: string; pattern: string}[];
+  evidence: Evidence[];
+  status: 'new' | 'kept' | 'retired';
+  owner?: boolean;
+  updated: number;
+  fired?: number;
+};
+export type LessonsData = {lessons: Lesson[]; fresh: number; running: boolean; lastRun?: number; ok?: boolean; error?: string; learned?: number};
+
+const ago = (ms: number) => {
+  const minutes = Math.round((Date.now() - ms) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return `${Math.round(minutes / 1440)} days ago`;
+};
+const ENGINE: Record<string, string> = {pi: 'Pi', claude: 'Claude Code', codex: 'Codex', muster: 'Muster'};
+const folderName = (scope: string) => (scope === 'global' ? 'Everywhere' : scope.split('/').filter(Boolean).slice(-2).join('/'));
+
+export function LearningsPanel(props: {api: Api; close: () => void; changed?: (data: LessonsData) => void}) {
+  const [data, setData] = useState<LessonsData | null>(null);
+  const [tab, setTab] = useState<'review' | 'all' | 'retired'>('review');
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  const show = (next: LessonsData) => {
+    setData(next);
+    props.changed?.(next);
+  };
+  const load = () => props.api('/lessons').then(show).catch(e => setError(e.message));
+  useEffect(() => {
+    void load();
+  }, []);
+  // While a learning run is going, look again every few seconds.
+  useEffect(() => {
+    if (!data?.running) return;
+    const timer = window.setTimeout(() => void load(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [data]);
+  useEffect(() => {
+    if (data && tab === 'review' && !data.fresh) setTab('all');
+  }, [data?.fresh]);
+
+  const act = (id: string, change: Record<string, unknown>) =>
+    props.api('/lessons/' + id, change).then(show).catch(e => setError(e.message));
+  const add = async () => {
+    if (!draft.trim()) return;
+    try {
+      show(await props.api('/lessons', {rule: draft}));
+      setDraft('');
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  const lessons = (data?.lessons ?? []).filter(lesson =>
+    tab === 'review' ? lesson.status === 'new' : tab === 'retired' ? lesson.status === 'retired' : lesson.status !== 'retired',
+  );
+
+  return (
+    <Modal title="Learnings" close={props.close} wide>
+      <p className="muted">
+        Lessons learned from how you steer agents, in every Pi, Claude Code and Codex session. They apply as soon as they're
+        learned. Edit anything that's off; your edits are never changed by the learning.
+      </p>
+      <div className="lesson-add">
+        <input
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && void add()}
+          placeholder="Add a lesson, e.g. Read Servis tickets with the servis CLI"
+          aria-label="Add a lesson"
+        />
+        <button className="primary" onClick={() => void add()} disabled={!draft.trim()}>
+          Add
+        </button>
+      </div>
+      <div className="lesson-status">
+        <span className="muted">
+          {data?.running
+            ? 'Learning from your recent sessions…'
+            : data?.lastRun
+              ? `Last learned ${ago(data.lastRun)}${data.ok === false ? ' · failed' : data.learned ? ` · ${data.learned} new or changed` : ''}`
+              : 'Not learned yet. It runs once a day while agents are idle.'}
+        </span>
+        <button className="quiet" disabled={!!data?.running} onClick={() => void props.api('/lessons/run', {}).then(show).catch(e => setError(e.message))}>
+          Learn now
+        </button>
+      </div>
+      {(error || data?.error) && <p className="run-error">{error || data?.error}</p>}
+      <div className="files-tabs" role="tablist">
+        {(
+          [
+            ['review', `To review ${data?.fresh ?? 0}`],
+            ['all', 'Active'],
+            ['retired', 'Retired'],
+          ] as const
+        ).map(([key, label]) => (
+          <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {!data ? (
+        <p className="muted">Loading…</p>
+      ) : !lessons.length ? (
+        <p className="muted">{tab === 'review' ? 'Nothing new to review.' : tab === 'retired' ? 'No retired lessons.' : 'No lessons yet.'}</p>
+      ) : (
+        <ul className="lesson-list">
+          {lessons.map(lesson => (
+            <LessonCard key={lesson.id} lesson={lesson} act={change => act(lesson.id, change)} />
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}
+
+function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown>) => Promise<void>}) {
+  const {lesson} = props;
+  const [editing, setEditing] = useState(false);
+  const [quotes, setQuotes] = useState(false);
+  const [form, setForm] = useState({rule: '', how: '', why: '', keywords: '', scope: '', triggers: ''});
+  const startEdit = () => {
+    setForm({
+      rule: lesson.rule,
+      how: lesson.how,
+      why: lesson.why,
+      keywords: lesson.keywords.join(', '),
+      scope: lesson.scope === 'global' ? '' : lesson.scope,
+      triggers: lesson.tools.map(t => `${t.tool}: ${t.pattern}`).join('\n'),
+    });
+    setEditing(true);
+  };
+  const save = async () => {
+    await props.act({
+      action: 'edit',
+      rule: form.rule,
+      how: form.how,
+      why: form.why,
+      scope: form.scope.trim() || 'global',
+      keywords: form.keywords.split(',').map(k => k.trim()).filter(Boolean),
+      tools: form.triggers
+        .split('\n')
+        .map(line => /^\s*([\w.-]+)\s*:\s*(.+)$/.exec(line))
+        .filter(Boolean)
+        .map(match => ({tool: match![1], pattern: match![2].trim()})),
+    });
+    setEditing(false);
+  };
+  const field = (key: keyof typeof form, label: string, multiline = false, placeholder = '') => (
+    <label className="lesson-field">
+      <span>{label}</span>
+      {multiline ? (
+        <textarea value={form[key]} rows={key === 'rule' ? 2 : 3} placeholder={placeholder} onChange={e => setForm({...form, [key]: e.target.value})} />
+      ) : (
+        <input value={form[key]} placeholder={placeholder} onChange={e => setForm({...form, [key]: e.target.value})} />
+      )}
+    </label>
+  );
+
+  return (
+    <li className={'lesson-card ' + lesson.status}>
+      {editing ? (
+        <div className="lesson-edit">
+          {field('rule', 'Lesson', true)}
+          {field('how', 'How', false, 'A command or step, e.g. servis ticket show <n>')}
+          {field('why', 'Why')}
+          {field('scope', 'Applies in folder', false, 'Leave empty for everywhere')}
+          {field('keywords', 'Relevant when a task mentions', false, 'ticket, servis')}
+          {field('triggers', 'Stop these tool calls (tool: pattern, one per line)', true, 'browseros: freeagent\\.network.*ticket')}
+          <div className="lesson-actions">
+            <button onClick={() => setEditing(false)}>Cancel</button>
+            <button className="primary" onClick={() => void save()} disabled={!form.rule.trim()}>
+              Save
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="lesson-tags">
+            {lesson.status === 'new' && <span className="lesson-tag new">New</span>}
+            {lesson.owner && <span className="lesson-tag">Yours</span>}
+            <span className="lesson-tag">{folderName(lesson.scope)}</span>
+            {lesson.tools.length > 0 && <span className="lesson-tag" title={lesson.tools.map(t => `${t.tool}: ${t.pattern}`).join('\n')}>Stops {lesson.tools.map(t => t.tool).join(', ')}</span>}
+            {!!lesson.fired && <span className="lesson-tag">Used {lesson.fired}×</span>}
+          </div>
+          <strong className="lesson-rule">{lesson.rule}</strong>
+          {lesson.how && <code className="lesson-how">{lesson.how}</code>}
+          {lesson.why && <p className="lesson-why">{lesson.why}</p>}
+          {lesson.evidence.length > 0 && (
+            <button className="quiet lesson-quotes-toggle" aria-expanded={quotes} onClick={() => setQuotes(v => !v)}>
+              From {lesson.evidence.length} of your {lesson.evidence.length === 1 ? 'messages' : 'messages'} {quotes ? '▴' : '▾'}
+            </button>
+          )}
+          {quotes && (
+            <ul className="lesson-quotes">
+              {lesson.evidence.map((e, index) => (
+                <li key={index}>
+                  <q>{e.quote}</q>
+                  <small>
+                    {ENGINE[e.engine] ?? e.engine} · {e.title} · {new Date(e.at * 1000).toLocaleDateString()}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="lesson-actions">
+            {lesson.status === 'new' && (
+              <button className="primary" onClick={() => void props.act({action: 'keep'})}>
+                Keep
+              </button>
+            )}
+            {lesson.status !== 'retired' && <button onClick={startEdit}>Edit</button>}
+            {lesson.status === 'retired' ? (
+              <>
+                <button onClick={() => void props.act({action: 'restore'})}>Restore</button>
+                <button className="quiet" onClick={() => void props.act({action: 'delete'})}>
+                  Delete
+                </button>
+              </>
+            ) : (
+              <button className="quiet" onClick={() => void props.act({action: 'retire'})}>
+                Retire
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </li>
+  );
+}

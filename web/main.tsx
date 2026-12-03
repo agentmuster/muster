@@ -11,6 +11,7 @@ import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type 
 import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {fencePasted, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
+import {LearningsPanel} from './lessons';
 import {ActivityStrip, BackgroundButton, BackgroundPanel, BackgroundStrip, backgroundLabel, type ThreadBackground} from './background';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
 
@@ -2009,7 +2010,7 @@ function App() {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
-  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'terminal'>('');
+  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'terminal' | 'learnings'>('');
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -2668,6 +2669,16 @@ function App() {
                     Modules
                     <small>Integrations and their settings, such as Bitbucket deploys</small>
                   </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setAppMenu(false);
+                      setPanel('learnings');
+                    }}
+                  >
+                    Learnings{inbox?.lessonsFresh ? ` · ${inbox.lessonsFresh} new` : ''}
+                    <small>What agents learned from how you work; review and edit</small>
+                  </button>
                   <button className="menu-item" onClick={() => void toggleNotify()}>
                     {notify ? 'Turn off notifications' : 'Turn on notifications'}
                     <small>When a thread finishes or needs you while this tab is in the background</small>
@@ -2691,7 +2702,7 @@ function App() {
         </div>
       )}
       {/* Notices never cover the browser viewer or repeat what the open thread already shows. */}
-      {!browser && notices.some(notice => notice.thread !== thread?.id) && (
+      {!browser && !panel && notices.some(notice => notice.thread !== thread?.id) && (
         <div className="notices" role="status" aria-live="polite">
           {notices.filter(notice => notice.thread !== thread?.id).map(notice => (
             <div key={notice.id} className={'notice ' + notice.attention.kind}>
@@ -2772,6 +2783,7 @@ function App() {
               markRequest={markRequest}
               start={startFromInbox}
               openThread={id => void openById(id)}
+              openLearnings={() => setPanel('learnings')}
             />
           ) : tab === 'history' ? (
             <>
@@ -3143,6 +3155,9 @@ function App() {
       )}
       {browser && <BrowserPanel hide={() => setBrowser(false)} release={() => void release()} request={helpRequest(threads)} />}
       {lightbox && <Lightbox src={lightbox} close={() => setLightbox('')} />}
+      {panel === 'learnings' && (
+        <LearningsPanel api={api} close={() => setPanel('')} changed={data => setInbox(current => (current ? {...current, lessonsFresh: data.fresh} : current))} />
+      )}
       {panel === 'modules' && (
         <ModulesSettings api={api} close={() => setPanel('')} changed={setModuleList} initial={moduleFocus} />
       )}

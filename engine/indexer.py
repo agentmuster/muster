@@ -784,9 +784,42 @@ def meta(session_ids, data=DATA):
         db.close()
 
 
+GUIDANCE_MIN, GUIDANCE_MAX = 6, 700
+
+
+def guidance(since=0.0, limit=200, data=DATA):
+    """The owner's short messages that came after an agent reply, newest sessions first: corrections, rules and
+    preferences are usually these. Each comes with the end of the reply before it. Agent sessions copied from
+    other tools (sidechains) are skipped: their "user" turns were written by an agent."""
+    db = connect(data)
+    try:
+        sessions = db.execute(
+            'SELECT id, engine, title, cwd, modified FROM sessions WHERE modified > ? AND sidechain = 0 '
+            'ORDER BY modified DESC', (since,)).fetchall()
+        out = []
+        for session in sessions:
+            rows = db.execute('SELECT id, role, text FROM chunks WHERE session_id = ? ORDER BY id', (session['id'],)).fetchall()
+            previous = ''
+            for row in rows:
+                text = (row['text'] or '').strip()
+                if row['role'] == 'user':
+                    short = GUIDANCE_MIN <= len(text) <= GUIDANCE_MAX
+                    if short and previous and not text.startswith(('<', '```')) and not PASTED_TAG.search(text):
+                        out.append({'id': row['id'], 'session': session['id'], 'engine': session['engine'],
+                                    'title': session['title'], 'cwd': session['cwd'], 'at': session['modified'],
+                                    'text': text, 'before': previous[-300:]})
+                elif row['role'] == 'assistant' and text:
+                    previous = text
+            if len(out) >= limit:
+                break
+        return out[:limit]
+    finally:
+        db.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['index', 'search', 'preview', 'context', 'recent', 'brief', 'meta'])
+    parser.add_argument('command', choices=['index', 'search', 'preview', 'context', 'recent', 'brief', 'meta', 'guidance'])
     parser.add_argument('value', nargs='?', default='')
     args = parser.parse_args()
     if args.command == 'index':
@@ -795,9 +828,11 @@ def main():
         result = search(args.value)
     elif args.command == 'preview':
         result = preview(args.value)
-    elif args.command in ('recent', 'brief', 'meta'):
+    elif args.command in ('recent', 'brief', 'meta', 'guidance'):
         request = json.loads(sys.stdin.read() or '{}')
-        if args.command == 'recent':
+        if args.command == 'guidance':
+            result = guidance(float(request.get('since') or 0), min(int(request.get('limit') or 200), 600))
+        elif args.command == 'recent':
             result = recent(limit=min(int(request.get('limit') or 25), 60), engine=request.get('engine') or None,
                             contains=str(request.get('contains') or ''))
         elif args.command == 'brief':

@@ -1,10 +1,9 @@
-import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {mkdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {writePrivate} from './account.js';
 import {modules, type InboxItem} from './modules.js';
-import {PI_BIN, listCoreModels, piDefaults} from './pi-config.js';
+import {askWithTool} from './oneshot.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
 
@@ -12,7 +11,6 @@ import {DATA} from './security.js';
 // New messages go to the owner's default Pi model together with the open requests, so a follow-up joins the
 // request it continues. Messages that ask for nothing are kept aside, not dropped.
 
-const ROOT = path.resolve(import.meta.dirname, '..');
 const FILE = path.join(DATA, 'modules', 'requests.json');
 const TIMEOUT_MS = 180_000;
 const MAX_NEW = 80;
@@ -158,61 +156,8 @@ export function applyResult(store: Store, result: any, open: InboxRequest[], fre
 }
 
 /** Runs the model once with the submit_requests tool and returns what it submitted. */
-async function ask(prompt: string): Promise<any> {
-  const {model} = piDefaults();
-  let needsExtensions = false;
-  if (model) needsExtensions = !(await listCoreModels().catch(() => [])).some(entry => entry.id === model);
-  const args = [
-    '--mode', 'json', '--no-session',
-    ...(needsExtensions ? [] : ['--no-extensions']),
-    '--no-skills', '--no-prompt-templates', '--no-context-files',
-    '-e', path.join(ROOT, 'server/triage-extension.ts'),
-    '--tools', 'submit_requests',
-    '--system-prompt', PROMPT,
-    '--thinking', 'low',
-    ...(model ? ['--model', model] : []),
-    '--', prompt,
-  ];
-  return new Promise((resolve, reject) => {
-    const child = spawn(PI_BIN, args, {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe']});
-    let buffer = '';
-    let stderr = '';
-    let submitted: any;
-    let modelError = '';
-    const timer = setTimeout(() => child.kill('SIGTERM'), TIMEOUT_MS);
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      buffer += chunk;
-      let newline;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, newline);
-        buffer = buffer.slice(newline + 1);
-        let event: any;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (event.type === 'tool_execution_start' && event.toolName === 'submit_requests' && !submitted) {
-          submitted = event.args;
-          child.kill('SIGTERM');
-        }
-        if (event.type === 'message_end' && ['error', 'aborted'].includes(event.message?.stopReason)) {
-          modelError = String(event.message?.errorMessage ?? '').slice(0, 200);
-        }
-      }
-      if (buffer.length > 4_000_000) buffer = '';
-    });
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-1000)));
-    child.on('error', error => reject(new Error('Pi could not start: ' + error.message)));
-    child.on('close', () => {
-      clearTimeout(timer);
-      if (submitted) resolve(submitted);
-      else reject(new Error('The model did not group the messages. ' + (modelError || stderr.trim().split('\n').at(-1) || '')));
-    });
-  });
-}
+const ask = (prompt: string) =>
+  askWithTool({prompt, system: PROMPT, extension: 'server/triage-extension.ts', tool: 'submit_requests', timeoutMs: TIMEOUT_MS});
 
 class Triage {
   running = false;

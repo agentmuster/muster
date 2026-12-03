@@ -46,7 +46,7 @@ export type ModuleRun = {
 type Api = (url: string, body?: unknown) => Promise<any>;
 type Preview = {summary: string; details?: string[]; danger?: boolean; confirmLabel?: string; link?: string; token: string};
 
-function Modal(props: {title: string; close: () => void; children: React.ReactNode; wide?: boolean}) {
+export function Modal(props: {title: string; close: () => void; children: React.ReactNode; wide?: boolean}) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') props.close();

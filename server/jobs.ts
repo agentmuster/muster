@@ -12,6 +12,7 @@ import {DATA} from './security.js';
 import {takeover} from './browser.js';
 import {redact} from './redact.js';
 import {pastedTitle, splitTitle} from '../shared/pasted.js';
+import {ACTIVE_FILE as LESSONS_FILE} from './lessons.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
 import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
@@ -505,9 +506,14 @@ export async function piSetup(cwd: string) {
       '-e', path.join(ROOT, 'server/pi-files-extension.ts'),
       // Tools from enabled modules, such as Teams search; each call goes back through the app.
       ...(moduleTools.length ? ['-e', path.join(ROOT, 'server/pi-modules-extension.ts')] : []),
+      // Lessons learned from the owner, at the start of each run and when a tool call matches one.
+      ...(existsSync(LESSONS_FILE) ? ['-e', path.join(ROOT, 'server/pi-lessons-extension.ts')] : []),
       '--append-system-prompt', SYSTEM_PROMPT,
     ],
-    env: moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : ({} as Record<string, string>),
+    env: {
+      ...(moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : {}),
+      ...(existsSync(LESSONS_FILE) ? {MUSTER_LESSONS_FILE: LESSONS_FILE} : {}),
+    } as Record<string, string>,
   };
 }
 
@@ -519,6 +525,8 @@ export class Jobs {
   locks = new Map<string, string>();
   buses = new Map<string, EventEmitter>();
   internalUrl = '';
+  /** Called with each message the owner sends, before the run starts. */
+  onOwnerPrompt?: (prompt: string, thread: Thread) => void;
 
   constructor(private readonly retriever: Retriever = pythonRetriever) {
     for (const file of readdirSync(DIR).filter(name => name.endsWith('.json'))) {
@@ -754,6 +762,13 @@ export class Jobs {
     // given Pi session file at a time.
     const sessionKey = thread.piSession?.mode === 'continue' ? 'session:' + thread.piSession.path : '';
     if (sessionKey && this.locks.has(sessionKey)) throw new BusyError('This session file already has an active job.', 'session');
+    if (!options.task && prompt.trim()) {
+      try {
+        this.onOwnerPrompt?.(prompt, thread);
+      } catch {
+        // A lesson that could not be saved never stops the message.
+      }
+    }
     const images = options.images ?? [];
     const parts = options.parts ?? [];
     const task = options.task;

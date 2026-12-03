@@ -288,6 +288,17 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(db.execute('SELECT title FROM sessions').fetchone()['title'], 'fix [pasted text] now')
         db.close()
 
+    def test_guidance_is_the_owners_short_replies_after_the_agent(self):
+        self.pi_session('g', '/w', 'Fix the export for Acme please', 'I opened the ticket in the browser.',
+                        'use the servis CLI for tickets, not the browser', 'Switched to the CLI.',
+                        'x' * 900, 'Long paste handled.')
+        idx.index(self.data, [('pi', self.sources)])
+        found = idx.guidance(0, 50, self.data)
+        self.assertEqual([g['text'] for g in found], ['use the servis CLI for tickets, not the browser'],
+                         'the opening task and long pastes are not guidance')
+        self.assertEqual(found[0]['before'], 'I opened the ticket in the browser.')
+        self.assertEqual(idx.guidance(time.time() + 60, 50, self.data), [], 'only sessions changed since then')
+
     def test_status_records_pid(self):
         self.pi_session('a', '/w', 'text')
         idx.index(self.data, [('pi', self.sources)])
