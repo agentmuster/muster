@@ -19,6 +19,9 @@ export type Lesson = {
   owner?: boolean;
   updated: number;
   fired?: number;
+  /** How the coach's notes based on this lesson landed in the last 30 days. */
+  coached?: {coached: number; followed: number; ignored: number; overridden: number};
+  attention?: {reason: string; at: number};
 };
 export type LessonsData = {lessons: Lesson[]; fresh: number; running: boolean; lastRun?: number; ok?: boolean; error?: string; learned?: number};
 
@@ -130,7 +133,31 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
   );
 }
 
-type Coach = {enabled: boolean; model: string; active: string; models: string[]};
+type CoachNote = {id: string; at: number; kind: string; tool?: string; note: string; outcome: 'pending' | 'followed' | 'ignored' | 'overridden'; thread: string; title: string};
+type CoachStats = {reviews: number; looks: number; timeouts: number; lookMs?: number; notes: number; stopped: number; followed: number; ignored: number; overridden: number; pending: number};
+type Coach = {enabled: boolean; model: string; active: string; models: string[]; stats?: CoachStats; recent?: CoachNote[]};
+
+const OUTCOME: Record<CoachNote['outcome'], string> = {pending: 'Not judged yet', followed: 'Followed', ignored: 'Ignored', overridden: 'Overridden'};
+
+/** "12 notes, 3 calls stopped · 9 followed · 2 ignored", leaving out what hasn't happened. */
+function record(stats: CoachStats) {
+  const parts = [
+    [stats.notes, 'note', 'notes'],
+    [stats.stopped, 'call stopped', 'calls stopped'],
+  ]
+    .filter(([n]) => n)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  if (!parts.length) return 'No notes in the last 30 days.';
+  const landed = [
+    [stats.followed, 'followed'],
+    [stats.ignored, 'ignored'],
+    [stats.overridden, 'overridden'],
+  ]
+    .filter(([n]) => n)
+    .map(([n, label]) => `${n} ${label}`);
+  const speed = stats.lookMs ? `Looks before a call take ${(stats.lookMs / 1000).toFixed(1)} s${stats.timeouts ? `; ${stats.timeouts} ran out of time` : ''}.` : '';
+  return `Last 30 days: ${parts.join(', ')}${landed.length ? ' · ' + landed.join(' · ') : ''}. ${speed}`.trim();
+}
 
 /** The coach: a second model that watches sessions and reminds agents of lessons, skills and rules when it matters. */
 function CoachSettings(props: {api: Api}) {
@@ -138,15 +165,18 @@ function CoachSettings(props: {api: Api}) {
   useEffect(() => {
     void props.api('/coach').then(setCoach).catch(() => {});
   }, []);
+  const [open, setOpen] = useState(false);
   if (!coach) return null;
   const change = (body: Partial<Coach>) => void props.api('/coach', body).then(setCoach).catch(() => {});
+  const recent = coach.recent ?? [];
   return (
     <div className="coach-settings">
       <div>
         <strong>Coach</strong>
         <small>
-          A second model watches each session every few turns and after compaction, and before opening pages, pushing or deploying.
-          It reminds the agent of these lessons, the skills on this computer and the folder's rules when they matter.
+          A second model watches each session as it works and after compaction, and looks before opening pages, pushing or deploying.
+          It reminds the agent of these lessons, the skills on this computer and the folder's rules when they matter, and learns
+          new lessons from your corrections as you send them.
           {coach.enabled && coach.active ? ` Using ${coach.active}.` : ''}
         </small>
       </div>
@@ -161,6 +191,32 @@ function CoachSettings(props: {api: Api}) {
       <button className={coach.enabled ? 'primary' : ''} onClick={() => change({enabled: !coach.enabled})} aria-pressed={coach.enabled}>
         {coach.enabled ? 'On' : 'Off'}
       </button>
+      {coach.stats && (
+        <div className="coach-record">
+          <span>{record(coach.stats)}</span>
+          {recent.length > 0 && (
+            <button className="quiet" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+              Recent notes {open ? '▴' : '▾'}
+            </button>
+          )}
+          {open && (
+            <ul className="coach-notes">
+              {recent.map(note => (
+                <li key={note.id}>
+                  <span className={'coach-outcome ' + note.outcome}>{OUTCOME[note.outcome]}</span>
+                  <p>
+                    {note.kind === 'before-call' ? <b>Stopped {note.tool ?? 'a call'}: </b> : null}
+                    {note.note}
+                  </p>
+                  <small>
+                    {note.title || 'A thread'} · {ago(note.at)}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -232,8 +288,25 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
             {lesson.owner && <span className="lesson-tag">Yours</span>}
             <span className="lesson-tag">{folderName(lesson.scope)}</span>
             {lesson.tools.length > 0 && <span className="lesson-tag" title={lesson.tools.map(t => `${t.tool}: ${t.pattern}`).join('\n')}>Stops {lesson.tools.map(t => t.tool).join(', ')}</span>}
-            {!!lesson.fired && <span className="lesson-tag">Used {lesson.fired}×</span>}
+            {lesson.coached ? (
+              <span className="lesson-tag" title="How the coach's notes based on this lesson landed, last 30 days">
+                Coached {lesson.coached.coached}×
+                {[
+                  [lesson.coached.followed, 'followed'],
+                  [lesson.coached.ignored, 'ignored'],
+                  [lesson.coached.overridden, 'overridden'],
+                ]
+                  .filter(([n]) => n)
+                  .map(([n, label]) => ` · ${n} ${label}`)
+                  .join('')}
+              </span>
+            ) : (
+              !!lesson.fired && <span className="lesson-tag">Used {lesson.fired}×</span>
+            )}
           </div>
+          {lesson.attention && lesson.status !== 'retired' && (
+            <p className="lesson-attention">Notes from this lesson keep missing. {lesson.attention.reason}</p>
+          )}
           <strong className="lesson-rule">{lesson.rule}</strong>
           {lesson.how && <code className="lesson-how">{lesson.how}</code>}
           {lesson.why && <p className="lesson-why">{lesson.why}</p>}
@@ -255,9 +328,9 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
             </ul>
           )}
           <div className="lesson-actions">
-            {lesson.status === 'new' && (
+            {(lesson.status === 'new' || (lesson.attention && lesson.status !== 'retired')) && (
               <button className="primary" onClick={() => void props.act({action: 'keep'})}>
-                Keep
+                {lesson.status === 'new' ? 'Keep' : 'Keep as is'}
               </button>
             )}
             {lesson.status !== 'retired' && <button onClick={startEdit}>Edit</button>}

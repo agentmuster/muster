@@ -3541,3 +3541,74 @@ img.mark {
   border-radius: 8px;
   padding: 6px;
 }
+
+.coach-record {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  border-top: 1px solid #262b32;
+  padding-top: 8px;
+  font-size: 12px;
+  color: #c3cbd4;
+}
+.coach-record > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.coach-record > button {
+  font-size: 12px;
+  padding: 2px 0;
+}
+.coach-notes {
+  flex: 1 1 100%;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.coach-notes li {
+  min-width: 0;
+}
+.coach-notes p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #dfe5ec;
+  overflow-wrap: anywhere;
+}
+.coach-notes small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.coach-outcome {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #343b44;
+  color: #aab4bf;
+}
+.coach-outcome.followed {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.coach-outcome.ignored,
+.coach-outcome.overridden {
+  border-color: #b98a4a;
+  color: #e0b070;
+}
+.lesson-attention {
+  margin: 8px 0 0;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-left: 2px solid #b98a4a;
+  background: #221d16;
+  color: #ead7bb;
+  border-radius: 0 6px 6px 0;
+}

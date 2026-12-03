@@ -18,11 +18,22 @@ process.stdin.on('data', chunk => {
     if (command.type === 'prompt') {
       const text = String(command.message);
       const delay = text.includes('SLOW') ? 9000 : 30;
+      if (text.includes('Call submit_lesson')) {
+        const message = text.slice(text.indexOf("# The owner's message"), text.indexOf('# Current lessons'));
+        const args = /\bagain\b/i.test(message)
+          ? {ref: 'L1', rule: 'Read Servis tickets with the servis CLI', why: '', how: '', scope: 'global'}
+          : /browser/i.test(message) && /\bCLI\b/.test(message)
+            ? {ref: 'new', rule: 'Read Jira issues with the jira CLI, not the browser', why: 'No sign-in needed', how: 'jira issue view <key>', scope: /this repo/i.test(message) ? 'folder' : 'global'}
+            : {ref: 'none', rule: '', why: '', how: '', scope: 'global'};
+        setTimeout(() => emit({type: 'tool_execution_start', toolCallId: 'c', toolName: 'submit_lesson', args}), delay);
+        continue;
+      }
+      const outcomes = /\[N1\] \([^)]*not judged yet/.test(text) ? [{ref: 'N1', result: /servis ticket show/.test(text) ? 'followed' : 'ignored'}] : [];
       const args = text.includes('The call it is about to make') && text.includes('browseros')
-        ? {action: 'block', note: 'Read the ticket with servis_read_ticket instead of the browser.', cites: ['L1']}
-        : /^Task: .*servis/im.test(text)
-          ? {action: 'note', note: 'Use the servis-tickets skill for tickets.', cites: ['S1']}
-          : {action: 'none', note: '', cites: []};
+        ? {action: 'block', note: 'Read the ticket with servis_read_ticket instead of the browser.', cites: ['L1'], outcomes}
+        : /^Task: .*servis/im.test(text) && !text.includes('The run has ended')
+          ? {action: 'note', note: 'Use the servis-tickets skill for tickets.', cites: ['S1', 'L1'], outcomes}
+          : {action: 'none', note: '', cites: [], outcomes};
       setTimeout(() => emit({type: 'tool_execution_start', toolCallId: 'c', toolName: 'submit_coach', args}), delay);
     }
   }

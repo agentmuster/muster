@@ -261,6 +261,16 @@ export function tidyTitle(title: string) {
   return split ? splitTitle(text) : text;
 }
 
+/** The text of the agent's last reply in a thread. */
+function lastReply(thread: Thread) {
+  for (let index = thread.messages.length - 1; index >= 0; index--) {
+    const message = thread.messages[index];
+    if (message.role === 'user') return '';
+    if (message.role === 'assistant' && typeof message.content === 'string' && message.content.trim()) return message.content;
+  }
+  return '';
+}
+
 /** The text sent to Pi for a queued message; an image-only message needs some words. */
 function steerText(item: QueueItem) {
   const images = item.parts.filter(part => part?.type === 'image').length;
@@ -531,7 +541,10 @@ export class Jobs {
   buses = new Map<string, EventEmitter>();
   internalUrl = '';
   /** Called with each message the owner sends, before the run starts. */
-  onOwnerPrompt?: (prompt: string, thread: Thread) => void;
+  /** A message from the owner, with the agent's reply just before it. */
+  onOwnerPrompt?: (prompt: string, thread: Thread, before: string) => void;
+  /** Capabilities of runs that just ended, for the extension's last call as a run finishes. */
+  private ended = new Map<string, {thread: Thread; until: number}>();
   /** Called when a reply finishes without an error; automations check their goal here. */
   onRunEnded?: (thread: Thread) => void;
 
@@ -771,7 +784,7 @@ export class Jobs {
     if (sessionKey && this.locks.has(sessionKey)) throw new BusyError('This session file already has an active job.', 'session');
     if (!options.task && prompt.trim()) {
       try {
-        this.onOwnerPrompt?.(prompt, thread);
+        this.onOwnerPrompt?.(prompt, thread, lastReply(thread));
       } catch {
         // A lesson that could not be saved never stops the message.
       }
@@ -1461,6 +1474,9 @@ export class Jobs {
     }
     this.save(thread);
     this.live.delete(thread.id);
+    const now = Date.now();
+    for (const [token, entry] of this.ended) if (entry.until < now) this.ended.delete(token);
+    this.ended.set(live.token, {thread, until: now + 60_000});
     if (live.sessionKey) this.locks.delete(live.sessionKey);
     setImmediate(() => this.processQueues());
     if (!error && !live.options.task) {
@@ -1855,6 +1871,13 @@ export class Jobs {
       const images = this.queuedImages(item);
       const steer = {id: 'steer', type: 'steer', message: steerText(item), ...(images.length ? {images} : {})};
       live.child.stdin.write(JSON.stringify(steer) + '\n');
+      if (item.text.trim()) {
+        try {
+          this.onOwnerPrompt?.(item.text, thread, lastReply(thread));
+        } catch {
+          // Learning from a message never stops it.
+        }
+      }
       // It stays in the queue, marked, until Pi delivers it; then it joins the chat where the model read it.
       item.steering = true;
       this.activity(live, 'Steering with your message');
@@ -2005,6 +2028,33 @@ export class Jobs {
   /** The thread a running Pi process belongs to, from its capability token. */
   threadForToken(token: string) {
     return [...this.live.values()].find(live => live.token === token)?.thread;
+  }
+
+  /** The thread of a run that ended in the last minute. Only for reporting on the run, never for acting. */
+  threadForEndedToken(token: string) {
+    const entry = this.ended.get(token);
+    return entry && entry.until > Date.now() ? entry.thread : undefined;
+  }
+
+  /** Shows a short note from Muster in a thread: in the running reply, or after the last one when the run has ended. */
+  tell(id: string, text: string) {
+    const live = this.live.get(id);
+    if (live) {
+      if (live.options.task) return;
+      this.note(live, text);
+      this.save(live.thread);
+      return;
+    }
+    let thread: Thread;
+    try {
+      thread = this.get(id);
+    } catch {
+      return;
+    }
+    // Only Muster's copy of the chat; Pi's own session never sees it.
+    thread.messages.push({id: randomUUID(), role: 'assistant', content: text});
+    this.save(thread);
+    this.threadBus(id).emit('event', {type: 'NOTE'});
   }
 
   hasToken(token: string) {

@@ -36,7 +36,7 @@ export default function (pi: any) {
                   additionalProperties: false,
                 },
               },
-              evidence: {type: 'array', items: {type: 'string'}, description: 'c-refs of the owner messages'},
+              evidence: {type: 'array', items: {type: 'string'}, description: 'c-refs of the owner messages; for an existing lesson, also o-refs of coach notes that did not land'},
             },
             required: ['ref', 'rule', 'why', 'how', 'scope', 'keywords', 'tools', 'evidence'],
             additionalProperties: false,
@@ -44,7 +44,7 @@ export default function (pi: any) {
         },
         retire: {
           type: 'array',
-          description: 'Lessons the owner has since contradicted',
+          description: 'Lessons the owner has since contradicted, or that the coach notes show no longer hold',
           items: {
             type: 'object',
             properties: {
@@ -56,8 +56,18 @@ export default function (pi: any) {
             additionalProperties: false,
           },
         },
+        attention: {
+          type: 'array',
+          description: "The owner's own lessons whose coach notes keep missing, for the owner to look at",
+          items: {
+            type: 'object',
+            properties: {ref: {type: 'string'}, reason: {type: 'string', description: 'What the misses suggest, in a sentence'}},
+            required: ['ref', 'reason'],
+            additionalProperties: false,
+          },
+        },
       },
-      required: ['lessons', 'retire'],
+      required: ['lessons', 'retire', 'attention'],
       additionalProperties: false,
     },
     async execute() {

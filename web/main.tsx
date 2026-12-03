@@ -2388,6 +2388,8 @@ function App() {
       }
       // The server started a queued message; reconnect the chat so it streams that reply.
       if (event.type === 'SERVER_RUN') reloadRef.current();
+      // Muster added a note after the reply, such as a lesson learned from the owner's message.
+      if (event.type === 'NOTE') reloadRef.current();
       if (event.type === 'RUN_STARTED') {
         setActivity('');
         void refresh();

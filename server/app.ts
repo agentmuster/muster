@@ -30,6 +30,7 @@ import {triage} from './triage.js';
 import {lessons} from './lessons.js';
 import {automations} from './automations.js';
 import {coach, coachModel, coachSettings, saveCoachSettings} from './coach.js';
+import {ledger} from './coach-ledger.js';
 import {pullRequests, REVIEWED_PR} from './pull-requests.js';
 import {listCommands} from './commands.js';
 import {backgroundDetail} from './background.js';
@@ -774,16 +775,32 @@ lessons.busy = () => jobs.list().some(thread => ['running', 'preparing', 'paused
 lessons.start();
 // "remember: …" at the start of a message becomes one of the owner's lessons; the agent still gets the message.
 coach.roots = workspaceRoots;
-jobs.onOwnerPrompt = (prompt, thread) => {
+coach.tell = (thread, text) => jobs.tell(thread, text);
+jobs.onOwnerPrompt = (prompt, thread, before) => {
   // The coach's Pis start with the run, so its first look before a call is not spent starting up.
   coach.warm();
   const match = /^\s*remember\s*[:,-]\s*([\s\S]{3,500})$/i.exec(prompt);
-  if (match) lessons.add({rule: match[1]}, thread.title);
+  if (match) {
+    lessons.add({rule: match[1]}, thread.title);
+    return;
+  }
+  // Any other message from the owner may correct how agents work. The coach checks it in the background; the message
+  // goes to the agent straight away. Automations' own prompts are not the owner speaking.
+  if (!thread.automation) void coach.learn({id: thread.id, cwd: thread.cwd, title: thread.title}, prompt, before).catch(() => {});
 };
+
+/** The coach's track record for the Learnings panel: the last 30 days, and its most recent notes. */
+function coachReport() {
+  const titles = new Map(jobs.list().map(thread => [thread.id, thread.title]));
+  return {
+    stats: ledger.stats(Date.now() - 30 * 86_400_000),
+    recent: ledger.recent(15).map(note => ({id: note.id, at: note.at, kind: note.kind, tool: note.tool, note: note.note, outcome: note.outcome, thread: note.thread, title: titles.get(note.thread) ?? ''})),
+  };
+}
 
 app.get('/api/coach', async (_req, res) => {
   const models = await listModels().catch(() => []);
-  res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id)});
+  res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id), ...coachReport()});
 });
 
 app.post('/api/coach', async (req, res) => {
@@ -792,7 +809,7 @@ app.post('/api/coach', async (req, res) => {
   if (typeof req.body?.model === 'string') change.model = req.body.model.slice(0, 120);
   saveCoachSettings(change);
   const models = await listModels().catch(() => []);
-  res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id)});
+  res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id), ...coachReport()});
 });
 
 app.get('/api/lessons', (_req, res) => {
@@ -1157,11 +1174,12 @@ internal.post('/internal/module-tool', async (req, res) => {
 const coachDigest = (raw: any) => ({
   task: String(raw?.task ?? '').slice(0, 4000),
   latest: String(raw?.latest ?? '').slice(0, 2000),
-  actions: (Array.isArray(raw?.actions) ? raw.actions : []).slice(-15).map((a: any) => ({
+  actions: (Array.isArray(raw?.actions) ? raw.actions : []).slice(-20).map((a: any) => ({
     tool: String(a?.tool ?? '').slice(0, 60),
     args: String(a?.args ?? '').slice(0, 800),
     ok: typeof a?.ok === 'boolean' ? a.ok : undefined,
     result: typeof a?.result === 'string' ? a.result.slice(0, 400) : undefined,
+    coach: typeof a?.coach === 'string' && /^[a-f0-9]{1,20}$/.test(a.coach) ? a.coach : undefined,
   })),
   text: String(raw?.text ?? '').slice(0, 3000),
   compacted: raw?.compacted === true,
@@ -1175,7 +1193,31 @@ internal.post('/internal/coach/watch', async (req, res) => {
     res.status(401).json({error: 'Invalid agent capability'});
     return;
   }
-  res.json({note: await coach.watch(thread.id, thread.cwd, coachDigest(req.body?.digest)).catch(() => undefined)});
+  const given = await coach.watch(thread.id, thread.cwd, coachDigest(req.body?.digest)).catch(() => undefined);
+  res.json(given ? {note: given.note, id: given.id} : {});
+});
+
+// The end of a run: the request arrives as the run finishes, so a just-ended run's capability still counts.
+internal.post('/internal/coach/settle', (req, res) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const thread = token ? (jobs.threadForToken(token) ?? jobs.threadForEndedToken(token)) : undefined;
+  if (!thread) {
+    res.status(401).json({error: 'Invalid agent capability'});
+    return;
+  }
+  void coach.settle(thread.id, thread.cwd, coachDigest(req.body?.digest)).catch(() => {});
+  res.json({ok: true});
+});
+
+internal.post('/internal/coach/override', (req, res) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const thread = token ? jobs.threadForToken(token) : undefined;
+  if (!thread) {
+    res.status(401).json({error: 'Invalid agent capability'});
+    return;
+  }
+  if (typeof req.body?.id === 'string') coach.override(thread.id, req.body.id);
+  res.json({ok: true});
 });
 
 internal.post('/internal/coach/gate', async (req, res) => {
@@ -1186,7 +1228,8 @@ internal.post('/internal/coach/gate', async (req, res) => {
     return;
   }
   const call = {tool: String(req.body?.call?.tool ?? '').slice(0, 60), args: String(req.body?.call?.args ?? '').slice(0, 1000)};
-  res.json({reason: await coach.gate(thread.id, thread.cwd, coachDigest(req.body?.digest), call).catch(() => undefined)});
+  const given = await coach.gate(thread.id, thread.cwd, coachDigest(req.body?.digest), call).catch(() => undefined);
+  res.json(given ? {reason: given.note, id: given.id} : {});
 });
 
 internal.post('/internal/lesson-fired', (req, res) => {
