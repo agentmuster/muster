@@ -29,6 +29,7 @@ import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
 import {triage} from './triage.js';
 import {lessons} from './lessons.js';
 import {automations} from './automations.js';
+import {coach, coachModel, coachSettings, saveCoachSettings} from './coach.js';
 import {pullRequests, REVIEWED_PR} from './pull-requests.js';
 import {listCommands} from './commands.js';
 import {backgroundDetail} from './background.js';
@@ -772,10 +773,27 @@ lessons.source = (since, limit) => python('guidance', '', {since, limit});
 lessons.busy = () => jobs.list().some(thread => ['running', 'preparing', 'paused'].includes(thread.run?.status ?? ''));
 lessons.start();
 // "remember: …" at the start of a message becomes one of the owner's lessons; the agent still gets the message.
+coach.roots = workspaceRoots;
 jobs.onOwnerPrompt = (prompt, thread) => {
+  // The coach's Pis start with the run, so its first look before a call is not spent starting up.
+  coach.warm();
   const match = /^\s*remember\s*[:,-]\s*([\s\S]{3,500})$/i.exec(prompt);
   if (match) lessons.add({rule: match[1]}, thread.title);
 };
+
+app.get('/api/coach', async (_req, res) => {
+  const models = await listModels().catch(() => []);
+  res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id)});
+});
+
+app.post('/api/coach', async (req, res) => {
+  const change: {enabled?: boolean; model?: string} = {};
+  if (typeof req.body?.enabled === 'boolean') change.enabled = req.body.enabled;
+  if (typeof req.body?.model === 'string') change.model = req.body.model.slice(0, 120);
+  saveCoachSettings(change);
+  const models = await listModels().catch(() => []);
+  res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id)});
+});
 
 app.get('/api/lessons', (_req, res) => {
   res.json(lessons.list());
@@ -1133,6 +1151,42 @@ internal.post('/internal/module-tool', async (req, res) => {
   } catch (error: any) {
     res.status(400).json({error: error.message || 'The tool failed'});
   }
+});
+
+// The coach, called by the agent's extension: a background review, and a short look before a flagged call.
+const coachDigest = (raw: any) => ({
+  task: String(raw?.task ?? '').slice(0, 4000),
+  latest: String(raw?.latest ?? '').slice(0, 2000),
+  actions: (Array.isArray(raw?.actions) ? raw.actions : []).slice(-15).map((a: any) => ({
+    tool: String(a?.tool ?? '').slice(0, 60),
+    args: String(a?.args ?? '').slice(0, 800),
+    ok: typeof a?.ok === 'boolean' ? a.ok : undefined,
+    result: typeof a?.result === 'string' ? a.result.slice(0, 400) : undefined,
+  })),
+  text: String(raw?.text ?? '').slice(0, 3000),
+  compacted: raw?.compacted === true,
+  turns: Number(raw?.turns) || 0,
+});
+
+internal.post('/internal/coach/watch', async (req, res) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const thread = token ? jobs.threadForToken(token) : undefined;
+  if (!thread) {
+    res.status(401).json({error: 'Invalid agent capability'});
+    return;
+  }
+  res.json({note: await coach.watch(thread.id, thread.cwd, coachDigest(req.body?.digest)).catch(() => undefined)});
+});
+
+internal.post('/internal/coach/gate', async (req, res) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const thread = token ? jobs.threadForToken(token) : undefined;
+  if (!thread) {
+    res.status(401).json({error: 'Invalid agent capability'});
+    return;
+  }
+  const call = {tool: String(req.body?.call?.tool ?? '').slice(0, 60), args: String(req.body?.call?.args ?? '').slice(0, 1000)};
+  res.json({reason: await coach.gate(thread.id, thread.cwd, coachDigest(req.body?.digest), call).catch(() => undefined)});
 });
 
 internal.post('/internal/lesson-fired', (req, res) => {

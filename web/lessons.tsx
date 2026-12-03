@@ -76,6 +76,7 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
         Lessons learned from how you steer agents, in every Pi, Claude Code and Codex session. They apply as soon as they're
         learned. Edit anything that's off; your edits are never changed by the learning.
       </p>
+      <CoachSettings api={props.api} />
       <div className="lesson-add">
         <input
           value={draft}
@@ -126,6 +127,41 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
         </ul>
       )}
     </Modal>
+  );
+}
+
+type Coach = {enabled: boolean; model: string; active: string; models: string[]};
+
+/** The coach: a second model that watches sessions and reminds agents of lessons, skills and rules when it matters. */
+function CoachSettings(props: {api: Api}) {
+  const [coach, setCoach] = useState<Coach | null>(null);
+  useEffect(() => {
+    void props.api('/coach').then(setCoach).catch(() => {});
+  }, []);
+  if (!coach) return null;
+  const change = (body: Partial<Coach>) => void props.api('/coach', body).then(setCoach).catch(() => {});
+  return (
+    <div className="coach-settings">
+      <div>
+        <strong>Coach</strong>
+        <small>
+          A second model watches each session every few turns and after compaction, and before opening pages, pushing or deploying.
+          It reminds the agent of these lessons, the skills on this computer and the folder's rules when they matter.
+          {coach.enabled && coach.active ? ` Using ${coach.active}.` : ''}
+        </small>
+      </div>
+      <select value={coach.model} onChange={e => change({model: e.target.value})} aria-label="Coach model" disabled={!coach.enabled}>
+        <option value="">Automatic</option>
+        {coach.models.map(model => (
+          <option key={model} value={model}>
+            {model}
+          </option>
+        ))}
+      </select>
+      <button className={coach.enabled ? 'primary' : ''} onClick={() => change({enabled: !coach.enabled})} aria-pressed={coach.enabled}>
+        {coach.enabled ? 'On' : 'Off'}
+      </button>
+    </div>
   );
 }
 

@@ -13,6 +13,7 @@ import {takeover} from './browser.js';
 import {redact} from './redact.js';
 import {pastedTitle, splitTitle} from '../shared/pasted.js';
 import {ACTIVE_FILE as LESSONS_FILE} from './lessons.js';
+import {coachSettings} from './coach.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
 import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
@@ -500,6 +501,7 @@ export function toolActivity(tool: string, args: any, cwd: string) {
  * needs --mcp-config, which only a Pi with the MCP adapter accepts (and only that Pi loads MCP servers).
  */
 export async function piSetup(cwd: string) {
+  const coaching = coachSettings().enabled;
   const moduleTools = modules.agentTools().map(({name, label, description, parameters}) => ({name, label, description, parameters}));
   return {
     args: [
@@ -509,12 +511,13 @@ export async function piSetup(cwd: string) {
       // Tools from enabled modules, such as Teams search; each call goes back through the app.
       ...(moduleTools.length ? ['-e', path.join(ROOT, 'server/pi-modules-extension.ts')] : []),
       // Lessons learned from the owner, at the start of each run and when a tool call matches one.
-      ...(existsSync(LESSONS_FILE) ? ['-e', path.join(ROOT, 'server/pi-lessons-extension.ts')] : []),
+      ...(existsSync(LESSONS_FILE) || coaching ? ['-e', path.join(ROOT, 'server/pi-lessons-extension.ts')] : []),
       '--append-system-prompt', SYSTEM_PROMPT,
     ],
     env: {
       ...(moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : {}),
       ...(existsSync(LESSONS_FILE) ? {MUSTER_LESSONS_FILE: LESSONS_FILE} : {}),
+      ...(coaching ? {MUSTER_COACH: '1'} : {}),
     } as Record<string, string>,
   };
 }
