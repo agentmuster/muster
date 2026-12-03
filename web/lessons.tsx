@@ -337,12 +337,14 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
   const [editing, setEditing] = useState(false);
   const [quotes, setQuotes] = useState(false);
   const [form, setForm] = useState({rule: '', how: '', why: '', scope: ''});
+  // Project scopes are edited by name; an unchanged field keeps the scope as it was.
+  const shownScope = lesson.scope === 'global' ? '' : lesson.scope.startsWith('projects:') ? (lesson.scopeName ?? '') : lesson.scope;
   const startEdit = () => {
     setForm({
       rule: lesson.rule,
       how: lesson.how,
       why: lesson.why,
-      scope: lesson.scope === 'global' ? '' : lesson.scope,
+      scope: shownScope,
     });
     setEditing(true);
   };
@@ -352,7 +354,7 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
       rule: form.rule,
       how: form.how,
       why: form.why,
-      scope: form.scope.trim() || 'global',
+      scope: form.scope.trim() === shownScope ? lesson.scope : form.scope.trim() || 'global',
     });
     setEditing(false);
   };
@@ -374,7 +376,7 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
           {field('rule', 'Lesson', true)}
           {field('how', 'How', false, 'A command or step, e.g. servis ticket show <n>')}
           {field('why', 'Why')}
-          {field('scope', 'Applies in folder', false, 'Leave empty for everywhere')}
+          {field('scope', 'Applies in', false, 'Project names separated by commas, or a folder. Empty for everywhere')}
           <div className="lesson-actions">
             <button onClick={() => setEditing(false)}>Cancel</button>
             <button className="primary" onClick={() => void save()} disabled={!form.rule.trim()}>

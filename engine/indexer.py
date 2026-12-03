@@ -849,7 +849,7 @@ def guidance(since=0.0, limit=200, data=DATA):
                 if at <= since:
                     continue
                 out.append({'id': row['id'], 'session': session['id'], 'engine': session['engine'], 'title': session['title'],
-                            'cwd': session['cwd'], 'at': at, 'text': text, 'before': before})
+                            'cwd': session['cwd'], 'file': session['path'], 'at': at, 'text': text, 'before': before})
         out.sort(key=lambda item: (item['at'], item['id']))
         return out[:limit]
     finally:

@@ -8,7 +8,7 @@ import {ACKNOWLEDGEMENT, ACTIVE_FILE, LESSON_BAR, lessons} from './lessons.js';
 import {PI_BIN, listCoreModels, listModels, piDefaults} from './pi-config.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
-import {scopeCovers, scopeName} from './projects.js';
+import {projectRoot, projectsScope, scopeCovers, scopeName, threadProjects, type ProjectRef} from './projects.js';
 import {catalogText, projectKey, rulesFor, skillCatalog, workingProjects, type Project, type Skill} from './skills-catalog.js';
 
 // The coach: a second, focused model that watches agent sessions and puts the right context in front of the agent
@@ -186,18 +186,20 @@ function rulesAcross(cwd: string, projects: Project[], home?: string) {
 export const coachPrompt = (options: Parameters<typeof coachContext>[0]) => coachContext(options).prompt;
 
 /** What the coach is shown to decide whether an owner's message teaches a lesson. */
-export function lessonPrompt(cwd: string, message: string, before: string) {
-  const lessons = lessonsFor(cwd);
+export function lessonPrompt(cwd: string, message: string, before: string, projects: (ProjectRef & {root?: string})[] = []) {
+  const lessons = lessonsFor(cwd, projects.flatMap(project => (project.root ? [project.root] : [])));
   return {
     lessons,
     prompt: [
       before ? `# The agent's reply just before it\n${line(before, 1500)}` : '',
-      `# The owner's message (folder: ${cwd})\n${line(message, 2500)}`,
-      `# Current lessons\n${lessons.length ? lessons.map((l, i) => `[L${i + 1}] ${l.rule}${l.how ? ` | how: ${l.how}` : ''} | scope: ${l.scope}`).join('\n') : '(none)'}`,
+      `# The owner's message (folder: ${cwd}; works in ${projects.length ? projects.map(project => project.name).join(', ') : 'no project'})\n${line(message, 2500)}`,
+      `# Current lessons\n${lessons.length ? lessons.map((l, i) => `[L${i + 1}] ${l.rule}${l.how ? ` | how: ${l.how}` : ''} | scope: ${scopeName(l.scope)}`).join('\n') : '(none)'}`,
       `${LESSON_BAR} Does this message teach a lesson? Most messages are requests about the work, answers or ` +
         'one-off details: kind what-to-build or one-off, ref none. Give a lesson\'s L-ref only when the owner is ' +
         'asking for the same way of working again, which means an agent missed it. A message that makes an exception ' +
-        'to a lesson for this task teaches nothing. scope is folder only for a working convention of this project. In ' +
+        'to a lesson for this task teaches nothing. scope is project only for a working convention of the projects ' +
+        'this thread works in (their code, branches, commits, deploys); a lesson about a service, tool or habit used ' +
+        'from anywhere is global. In ' +
         'how, write commands with their full path when the message or the skills list shows where the tool lives. ' +
         'Call submit_lesson.',
     ]
@@ -478,10 +480,11 @@ class Coach {
    * Checks a message the owner sent for a lasting lesson, in the background. A new lesson applies from that moment:
    * the coach's next check and the next run see it. The thread shows what was learned.
    */
-  async learn(thread: {id: string; cwd: string; title: string}, message: string, before: string) {
+  async learn(thread: {id: string; cwd: string; title: string; updated?: number; messages?: any[]}, message: string, before: string) {
     const text = message.trim();
     if (!coachSettings().enabled || text.length < 12 || ACKNOWLEDGEMENT.test(text)) return undefined;
-    const {prompt, lessons: current} = lessonPrompt(thread.cwd, redact(text), redact(before));
+    const projects = thread.messages ? threadProjects({...thread, updated: thread.updated ?? 0, messages: thread.messages}) : [];
+    const {prompt, lessons: current} = lessonPrompt(thread.cwd, redact(text), redact(before), projects.map(project => ({...project, root: projectRoot(project.key)})));
     const started = Date.now();
     const args = await this.watcher.check(this.catalog().system, prompt, WATCH_MS);
     const ref = String(args?.ref ?? 'none');
@@ -494,7 +497,8 @@ class Coach {
       rule: String(args.rule ?? ''),
       why: String(args.why ?? ''),
       how: String(args.how ?? ''),
-      scope: args.scope === 'folder' ? thread.cwd : 'global',
+      // A thread outside any project has only its folder; the home folder is everywhere anyway.
+      scope: args.scope === 'project' || args.scope === 'folder' ? (projects.length ? projectsScope(projects.map(project => project.key)) : thread.cwd !== os.homedir() ? thread.cwd : 'global') : 'global',
       quote: text,
       title: thread.title,
     });

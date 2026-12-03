@@ -14,7 +14,7 @@ import {redact} from './redact.js';
 import {pastedTitle, splitTitle} from '../shared/pasted.js';
 import {ACTIVE_FILE as LESSONS_FILE} from './lessons.js';
 import {coachSettings} from './coach.js';
-import {projectOf, threadProjectsSoon} from './projects.js';
+import {projectOf, threadProjects, threadProjectsSoon} from './projects.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
 import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
@@ -515,9 +515,10 @@ export function toolActivity(tool: string, args: any, cwd: string) {
  * the system prompt. BrowserOS neo MCP is disabled so browser work cannot bypass the takeover pause; that
  * needs --mcp-config, which only a Pi with the MCP adapter accepts (and only that Pi loads MCP servers).
  */
-export async function piSetup(cwd: string) {
+/** projects: the keys of the projects the thread works in, for the lessons that apply there. */
+export async function piSetup(cwd: string, projects: string[] = []) {
   const coaching = coachSettings().enabled;
-  const project = projectOf(cwd);
+  const working = [...new Set([projectOf(cwd)?.key, ...projects].filter((key): key is string => !!key))];
   const moduleTools = modules.agentTools().map(({name, label, description, parameters}) => ({name, label, description, parameters}));
   return {
     args: [
@@ -534,8 +535,8 @@ export async function piSetup(cwd: string) {
       ...(moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : {}),
       ...(existsSync(LESSONS_FILE) ? {MUSTER_LESSONS_FILE: LESSONS_FILE} : {}),
       ...(coaching ? {MUSTER_COACH: '1'} : {}),
-      // Lessons scoped to this folder's project apply in every checkout of it.
-      ...(project ? {MUSTER_PROJECT: project.key} : {}),
+      // Lessons scoped to a project apply in every checkout of it, and in threads started elsewhere that work in it.
+      ...(working.length ? {MUSTER_PROJECTS: JSON.stringify(working)} : {}),
     } as Record<string, string>,
   };
 }
@@ -897,7 +898,7 @@ export class Jobs {
         this.save(thread);
         await this.matchModel(live);
       } else {
-        const {args: setup, env: setupEnv} = await piSetup(thread.cwd);
+        const {args: setup, env: setupEnv} = await piSetup(thread.cwd, threadProjects(thread).map(project => project.key));
         const args = [
           '--mode', 'rpc',
           ...this.sessionArgs(thread),

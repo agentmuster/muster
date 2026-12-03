@@ -23,7 +23,7 @@ export default function (pi: any) {
               rule: {type: 'string', description: 'One imperative sentence an agent can act on, under 160 characters'},
               why: {type: 'string', description: "The owner's reason, in a few words"},
               how: {type: 'string', description: 'A concrete command or step with full paths, if known'},
-              scope: {type: 'string', description: '"global", or the project folder it applies to'},
+              scope: {type: 'string', description: '"global", or the P-refs of the projects it applies in, separated by commas'},
               evidence: {type: 'array', items: {type: 'string'}, description: 'c-refs of the owner messages; for an existing lesson, also o-refs of coach notes that did not land'},
             },
             required: ['ref', 'kind', 'later', 'rule', 'why', 'how', 'scope', 'evidence'],
@@ -56,6 +56,35 @@ export default function (pi: any) {
         },
       },
       required: ['lessons', 'retire', 'attention'],
+      additionalProperties: false,
+    },
+    async execute() {
+      return text('Recorded. Stop now.');
+    },
+  });
+
+  pi.registerTool({
+    name: 'submit_scopes',
+    label: 'Submit scopes',
+    description: 'Report where every listed lesson applies once, then stop.',
+    parameters: {
+      type: 'object',
+      properties: {
+        lessons: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              ref: {type: 'string', description: 'The A-ref'},
+              scope: {type: 'string', description: '"global", P-refs separated by commas, or the current folder to keep it'},
+              reason: {type: 'string', description: 'Why, in a sentence'},
+            },
+            required: ['ref', 'scope', 'reason'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['lessons'],
       additionalProperties: false,
     },
     async execute() {

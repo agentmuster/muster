@@ -11,7 +11,7 @@
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
 
-type Lesson = {id: string; rule: string; how?: string; scope: string; project?: string; owner?: boolean; status: string; weight: number};
+type Lesson = {id: string; rule: string; how?: string; scope: string; projects?: string[]; owner?: boolean; status: string; weight: number};
 type Action = {tool: string; args: string; ok?: boolean; result?: string; coach?: string};
 
 const MAX_LISTED = 25;
@@ -52,9 +52,21 @@ function load(): Lesson[] {
   }
 }
 
-/** A lesson for a project applies in every checkout of it; Muster passes the run folder's project as MUSTER_PROJECT. */
-const inScope = (lesson: Lesson, cwd: string, project = process.env.MUSTER_PROJECT) =>
-  lesson.scope === 'global' || cwd === lesson.scope || cwd.startsWith(lesson.scope + path.sep) || (!!project && lesson.project === project);
+/** The projects this run works in, which Muster passes as MUSTER_PROJECTS: its folder's and the thread's. */
+function runProjects(): string[] {
+  try {
+    const list = JSON.parse(process.env.MUSTER_PROJECTS || '[]');
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A lesson for a project applies in every checkout of it, wherever the run is. */
+const inScope = (lesson: Lesson, cwd: string, projects = runProjects()) =>
+  lesson.scope === 'global' ||
+  (lesson.scope.startsWith('/') && (cwd === lesson.scope || cwd.startsWith(lesson.scope + path.sep))) ||
+  !!lesson.projects?.some(key => projects.includes(key));
 
 /** The lessons for this folder: the owner's first, then the best supported. Which ones matter now is the coach's call. */
 export function lessonsFor(all: Lesson[], cwd: string) {

@@ -24,7 +24,7 @@ mkdirSync(path.join(home, 'notes'), {recursive: true});
 mkdirSync(path.join(server, 'src'), {recursive: true});
 after(() => rmSync(dir, {recursive: true, force: true}));
 
-const {projectOf, scopeCovers, scopeName, threadProjects} = await import('../server/projects.js');
+const {parseScope, projectOf, projectsScope, scopeCovers, scopeName, sessionProjects, threadProjects} = await import('../server/projects.js');
 
 test('a project is a repository: clones and worktrees are one project; home and plain folders are none', () => {
   const a = projectOf(path.join(server, 'src'), home);
@@ -58,4 +58,31 @@ test('a lesson for a folder applies in every checkout of its project', () => {
   assert(scopeCovers(path.join(home, 'notes'), [path.join(home, 'notes', 'x')], home), 'a plain folder still covers what is inside it');
   assert.equal(scopeName(clone, home), 'fa-server');
   assert.equal(scopeName('global', home), 'Everywhere');
+});
+
+test('a session file shows the projects its tool calls worked in, for Pi, Claude Code and Codex', () => {
+  const touch = (root: string, n: number) => Array.from({length: n}, (_, i) => `${root}/src/f${i}.ts`);
+  const lines = [
+    JSON.stringify({type: 'session', cwd: home}),
+    ...touch(server, 2).map(file => JSON.stringify({type: 'message', message: {role: 'assistant', content: [{type: 'toolCall', name: 'read', arguments: {path: file}}]}})),
+    ...touch(clone, 1).map(file => JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Edit', input: {file_path: file}}]}})),
+    ...touch(muster, 3).map(file => JSON.stringify({type: 'response_item', payload: {type: 'function_call', name: 'shell', arguments: JSON.stringify({command: ['cat', file]})}})),
+    // Paths in tool output and in the owner's text don't count.
+    JSON.stringify({type: 'message', message: {role: 'toolResult', content: [{type: 'text', text: touch(path.join(home, 'other'), 9).join('\n')}]}}),
+  ];
+  const file = path.join(dir, 'session.jsonl');
+  writeFileSync(file, lines.join('\n') + '\n');
+  assert.deepEqual(sessionProjects(file, home, home).map(p => p.name), ['fa-server', 'muster'], 'a clone counts with its project');
+});
+
+test('a lesson for a list of projects applies in any checkout of any of them, and shows their names', () => {
+  const scope = projectsScope(['bitbucket.org/acme/fa-server', 'github.com/agentmuster/muster']);
+  assert(scopeCovers(scope, [path.join(clone, 'lib')], home));
+  assert(scopeCovers(scope, [muster], home));
+  assert(!scopeCovers(scope, [path.join(home, 'notes')], home));
+  assert.equal(scopeName(scope, home), 'fa-server, muster');
+  assert.equal(parseScope('fa-server, Muster', [], home), scope);
+  assert.equal(parseScope('', [], home), 'global');
+  assert.equal(parseScope('~/notes', [], home), path.join(home, 'notes'));
+  assert.throws(() => parseScope('nope', [], home), /No project named nope/);
 });

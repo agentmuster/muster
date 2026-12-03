@@ -771,6 +771,7 @@ const inboxView = () => {
 
 // Lessons: the learning run reads the owner's short messages from the session index, and waits for idle agents.
 lessons.source = (since, limit) => python('guidance', '', {since, limit});
+lessons.sessions = ids => python('meta', '', {ids});
 lessons.busy = () => jobs.list().some(thread => ['running', 'preparing', 'paused'].includes(thread.run?.status ?? ''));
 lessons.start();
 // "remember: …" at the start of a message becomes one of the owner's lessons; the agent still gets the message.
@@ -786,7 +787,7 @@ jobs.onOwnerPrompt = (prompt, thread, before) => {
   }
   // Any other message from the owner may correct how agents work. The coach checks it in the background; the message
   // goes to the agent straight away. Automations' own prompts are not the owner speaking.
-  if (!thread.automation) void coach.learn({id: thread.id, cwd: thread.cwd, title: thread.title}, prompt, before).catch(() => {});
+  if (!thread.automation) void coach.learn(thread, prompt, before).catch(() => {});
 };
 
 /** The coach's track record for the Learnings panel: the last 30 days, and its most recent notes. */

@@ -51,7 +51,7 @@ export default function (pi: any) {
         rule: {type: 'string', description: 'One imperative sentence an agent can act on, under 160 characters, naming the tool, command or system'},
         why: {type: 'string', description: "The owner's reason, in a few words"},
         how: {type: 'string', description: 'A concrete command or step, if the message shows one'},
-        scope: {type: 'string', enum: ['global', 'folder'], description: 'folder when it only applies to this project'},
+        scope: {type: 'string', enum: ['global', 'project'], description: "project when it is about working in the repositories this thread works in, global otherwise"},
       },
       required: ['kind', 'later', 'ref', 'rule', 'why', 'how', 'scope'],
       additionalProperties: false,

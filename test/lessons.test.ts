@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.MUSTER_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'muster-lessons-'));
-const {ACKNOWLEDGEMENT, BAR_VERSION, applyAudit, applyLessons, auditPrompt, buildPrompt, learningState, lessons, unaudited} = await import('../server/lessons.js');
+const {ACKNOWLEDGEMENT, BAR_VERSION, SCOPE_VERSION, applyAudit, applyLessons, applyRescope, auditPrompt, buildPrompt, learningState, lessons, rescopePrompt, unaudited, unscoped} = await import('../server/lessons.js');
 const {lessonsFor, lessonsSection} = await import('../server/pi-lessons-extension.js');
 
 const candidate = (n: number, text: string, cwd = '/w/fa-server') => ({
@@ -18,7 +18,7 @@ test('owner messages become lessons with their quotes; acknowledgements never re
   for (const real of ['use the servis CLI for tickets, not the browser', 'yes but target staging_ai']) assert(!ACKNOWLEDGEMENT.test(real), real);
   const s = store();
   const batch = [candidate(1, 'use the servis cli to read tickets, not neo browser'), candidate(2, 'yes')];
-  assert.match(buildPrompt([], batch), /\[c1\] \d{4}-\d\d-\d\d \d\d:\d\d · pi · \/w\/fa-server\nagent: I opened the ticket in the browser\.\nowner: use the servis cli/);
+  assert.match(buildPrompt([], batch), /\[c1\] \d{4}-\d\d-\d\d \d\d:\d\d · pi · \/w\/fa-server · no project\nagent: I opened the ticket in the browser\.\nowner: use the servis cli/);
   const changed = applyLessons(s as any, {
     lessons: [{
       ref: 'new', kind: 'how-to-work', later: 'Looking up any ticket', rule: 'Read Servis tickets with the servis CLI, not the browser.', why: 'Faster, no sign-in', how: 'servis ticket show <n>',
@@ -77,11 +77,12 @@ test('every lesson for the folder reaches the agent, the owner\'s first; none fr
   assert.deepEqual(listed.map(l => l.id), ['m', 'v', 't']);
   assert.match(lessonsSection(listed), /\n- Read Servis tickets with the servis CLI How: servis ticket show <n>$/);
   // In another clone of fa-server, Muster passes the project, and the lesson for it applies there too.
-  const clone = [{...all[1], project: 'bitbucket.org/acme/fa-server'}];
+  const clone = [{...all[1], scope: 'projects:bitbucket.org/acme/fa-server', projects: ['bitbucket.org/acme/fa-server']}];
   assert.deepEqual(lessonsFor(clone as any, '/staging/server-staging').map(l => l.id), []);
-  process.env.MUSTER_PROJECT = 'bitbucket.org/acme/fa-server';
-  assert.deepEqual(lessonsFor(clone as any, '/staging/server-staging').map(l => l.id), ['v']);
-  delete process.env.MUSTER_PROJECT;
+  // A thread started in the home folder that works in fa-server gets it too.
+  process.env.MUSTER_PROJECTS = JSON.stringify(['github.com/agentmuster/muster', 'bitbucket.org/acme/fa-server']);
+  assert.deepEqual(lessonsFor(clone as any, '/home/dana').map(l => l.id), ['v']);
+  delete process.env.MUSTER_PROJECTS;
 });
 
 test('the owner adds, edits and retires lessons; edits mark a lesson as theirs', () => {
@@ -155,4 +156,46 @@ test('a new install asks before learning; an answer sticks; installs that learne
   assert.equal(lessons.list().learning, 'on');
   assert.deepEqual(read.map(days), [30], 'the first run reads 30 days back');
   lessons.source = undefined;
+});
+
+test('lessons are scoped to the projects their sessions worked in, by P-ref; a service used from anywhere stays global', () => {
+  const server = {key: 'bitbucket.org/acme/fa-server', name: 'fa-server'};
+  const web = {key: 'bitbucket.org/acme/fa-web', name: 'fa-web'};
+  const fromHome = {...candidate(1, 'two PRs please, one to staging and one to main'), cwd: '/home/dana', projects: [server, web]};
+  const anywhere = {...candidate(2, 'read tickets with the API, not the browser'), cwd: '/home/dana'};
+  const batch = [fromHome, anywhere];
+  const prompt = buildPrompt([], batch);
+  assert.match(prompt, /^Projects:\n\[P1\] fa-server \(bitbucket\.org\/acme\/fa-server\)\n\[P2\] fa-web/);
+  assert.match(prompt, /\[c1\] .* · \/home\/dana · works in P1, P2\n/);
+  assert.match(prompt, /\[c2\] .* · \/home\/dana · no project\n/);
+  const s = store();
+  applyLessons(s as any, {
+    lessons: [
+      {ref: 'new', kind: 'how-to-work', later: 'Any fix', rule: 'Open one PR to staging and one to main.', why: '', how: '', scope: 'P1, P2', evidence: ['c1']},
+      {ref: 'new', kind: 'how-to-work', later: 'Any ticket', rule: 'Read tickets with the API.', why: '', how: '', scope: 'global', evidence: ['c2']},
+      {ref: 'new', kind: 'how-to-work', later: 'Any', rule: 'A made-up project ref falls back to global.', why: '', how: '', scope: 'P9', evidence: ['c2']},
+    ],
+    retire: [],
+  }, batch);
+  assert.deepEqual(s.lessons.map((l: any) => l.scope), ['projects:bitbucket.org/acme/fa-server,bitbucket.org/acme/fa-web', 'global', 'global']);
+  assert.deepEqual(s.lessons[0].evidence[0].projects, [server.key, web.key], 'evidence remembers where it was said');
+  assert.equal(s.lessons[0].scoped, SCOPE_VERSION);
+  // The learner sees the scope by P-ref next time.
+  assert.match(buildPrompt(s.lessons, []), /Open one PR to staging and one to main\. \| scope: P1, P2/);
+});
+
+test('lessons learned before projects are scoped again from where their sessions worked; the owner\'s are left alone', () => {
+  const server = {key: 'bitbucket.org/acme/fa-server', name: 'fa-server'};
+  const old = (id: string, rule: string, extra = {}) => ({id, rule, why: '', how: '', scope: 'global', status: 'new', created: 1, updated: 1, evidence: [{session: 's-' + id, engine: 'pi', title: '', quote: rule, at: 1}], ...extra});
+  const s = {...store(), lessons: [old('a', 'Commit as dana@acme.com'), old('b', 'Summaries in plain language'), old('c', 'Mine', {owner: true})]};
+  const list = unscoped(s as any);
+  assert.deepEqual(list.map((l: any) => l.id), ['a', 'b']);
+  const table = [server];
+  const prompt = rescopePrompt(list, new Map([['s-a', [server]]]), table);
+  assert.match(prompt, /\[A1\] Commit as dana@acme\.com \| scope now: global \| from: "Commit as dana@acme\.com" \(works in P1\)/);
+  assert.match(prompt, /\[A2\] .*\(no project\)/);
+  const changed = applyRescope(s as any, list, {lessons: [{ref: 'A1', scope: 'P1', reason: 'repo work'}, {ref: 'A2', scope: 'global', reason: 'anywhere'}]}, table, 5, false);
+  assert.deepEqual(changed.map(c => c.lesson.id), ['a']);
+  assert.deepEqual(s.lessons.map((l: any) => [l.scope, l.scoped]), [['projects:bitbucket.org/acme/fa-server', SCOPE_VERSION], ['global', SCOPE_VERSION], ['global', undefined]]);
+  assert.equal(unscoped(s as any).length, 0);
 });

@@ -1,4 +1,4 @@
-import {statSync} from 'node:fs';
+import {readFileSync, statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {checkoutOf, pathsIn, projectKey, projectProfile} from './skills-catalog.js';
@@ -64,52 +64,147 @@ type ThreadLike = {id: string; cwd: string; updated: number; messages: any[]};
 const tagged = new Map<string, {stamp: string; projects: ProjectRef[]}>();
 
 /**
- * The projects a thread works in: the one its folder is in, then the ones its steps touch through file paths, most
- * touched first. A thread started in the home folder that edits ~/muster is a Muster thread.
+ * The projects work happened in: its folder's, then the ones its tool calls keep touching through file paths, most
+ * touched first. A project touched once in passing, such as a file read for reference, is not what the work is about.
  */
+export function rankProjects(cwd: string, callArgs: string[], home = os.homedir(), limit = 3): ProjectRef[] {
+  const counts = new Map<string, {ref: ProjectRef; count: number}>();
+  const own = projectOf(cwd, home);
+  for (const args of callArgs) {
+    // Paths come first in a call's arguments; the rest is often a whole file being written.
+    for (const entry of new Set(pathsIn(args.slice(0, 1500), home))) {
+      const ref = projectOf(entry, home);
+      if (!ref) continue;
+      const entryCount = counts.get(ref.key) ?? {ref: {key: ref.key, name: ref.name}, count: 0};
+      entryCount.count++;
+      counts.set(ref.key, entryCount);
+    }
+  }
+  const touched = [...counts.values()].filter(entry => entry.ref.key !== own?.key && entry.count >= 3).sort((a, b) => b.count - a.count);
+  return [...(own ? [{key: own.key, name: own.name}] : []), ...touched.map(entry => entry.ref)].slice(0, limit);
+}
+
+/** The projects a thread works in. A thread started in the home folder that edits ~/muster is a Muster thread. */
 export function threadProjects(thread: ThreadLike, home = os.homedir()): ProjectRef[] {
   const stamp = `${thread.updated}:${thread.messages.length}`;
   const cached = tagged.get(thread.id);
   if (cached?.stamp === stamp) return cached.projects;
-  const counts = new Map<string, {ref: ProjectRef; count: number}>();
-  const own = projectOf(thread.cwd, home);
-  const add = (ref: ProjectRef | undefined, weight = 1) => {
-    if (!ref) return;
-    const entry = counts.get(ref.key) ?? {ref: {key: ref.key, name: ref.name}, count: 0};
-    entry.count += weight;
-    counts.set(ref.key, entry);
-  };
-  for (const message of thread.messages) {
-    for (const call of message?.toolCalls ?? []) {
-      // Paths come first in a call's arguments; the rest is often a whole file being written.
-      for (const entry of new Set(pathsIn(String(call?.function?.arguments ?? '').slice(0, 1500), home))) add(projectOf(entry, home));
-    }
-  }
-  // A project touched once in passing, such as a file read for reference, is not what the thread is about.
-  const touched = [...counts.values()].filter(entry => entry.ref.key !== own?.key && entry.count >= 3).sort((a, b) => b.count - a.count);
-  const projects = [...(own ? [{key: own.key, name: own.name}] : []), ...touched.map(entry => entry.ref)].slice(0, 3);
+  const args = thread.messages.flatMap(message => (message?.toolCalls ?? []).map((call: any) => String(call?.function?.arguments ?? '')));
+  const projects = rankProjects(thread.cwd, args, home);
   tagged.set(thread.id, {stamp, projects});
   return projects;
 }
 
-/** Whether a lesson scoped to `scope` ('global' or a folder) applies to work in these folders. */
+// Tool calls in Pi (toolCall), Claude Code (tool_use) and Codex (function_call and the like) session files.
+const CALL_TYPES = new Set(['toolCall', 'tool_use', 'function_call', 'custom_tool_call', 'local_shell_call']);
+const CALL_HINT = /"type":\s*"(?:toolCall|tool_use|function_call|custom_tool_call|local_shell_call)"/;
+const MAX_SESSION_BYTES = 80 * 1024 * 1024;
+const sessionCache = new Map<string, {stamp: string; projects: ProjectRef[]}>();
+
+function collectCalls(value: any, out: string[], depth = 0) {
+  if (depth > 8 || !value || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectCalls(item, out, depth + 1);
+    return;
+  }
+  if (CALL_TYPES.has(value.type)) {
+    const args = value.arguments ?? value.input ?? value.action ?? '';
+    out.push((typeof args === 'string' ? args : JSON.stringify(args)).slice(0, 1500));
+    return;
+  }
+  for (const item of Object.values(value)) if (item && typeof item === 'object') collectCalls(item, out, depth + 1);
+}
+
+/** The projects a Pi, Claude Code or Codex session worked in, from its folder and the paths its tool calls use. */
+export function sessionProjects(file: string, cwd: string, home = os.homedir()): ProjectRef[] {
+  let stamp = '';
+  try {
+    const info = statSync(file);
+    stamp = `${info.mtimeMs}:${info.size}`;
+    if (info.size > MAX_SESSION_BYTES) return rankProjects(cwd, [], home);
+  } catch {
+    return rankProjects(cwd, [], home);
+  }
+  const cached = sessionCache.get(file);
+  if (cached?.stamp === stamp) return cached.projects;
+  const args: string[] = [];
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!CALL_HINT.test(line.slice(0, 200_000))) continue;
+    try {
+      collectCalls(JSON.parse(line), args);
+    } catch {
+      // A partly written last line.
+    }
+  }
+  const projects = rankProjects(cwd, args, home);
+  if (sessionCache.size > 5000) sessionCache.clear();
+  sessionCache.set(file, {stamp, projects});
+  return projects;
+}
+
+// A lesson's scope: "global", a folder, or "projects:" and the keys of the projects it applies in, comma-separated.
+const PROJECTS = 'projects:';
+
+export const projectsScope = (keys: string[]) => (keys.length ? PROJECTS + [...new Set(keys)].join(',') : 'global');
+
+/** The project keys a scope names: its list, or the project of its folder. */
+export function scopeProjects(scope: string, home = os.homedir()): string[] {
+  if (scope.startsWith(PROJECTS)) return scope.slice(PROJECTS.length).split(',').filter(Boolean);
+  if (scope === 'global' || !path.isAbsolute(scope)) return [];
+  const project = projectOf(scope, home);
+  return project ? [project.key] : [];
+}
+
+/** A checkout of a project Muster has seen, to look for its rules and lessons. */
+export const projectRoot = (key: string) => checkouts.find(entry => entry.project.key === key)?.project.root;
+
+/** A project's name from its key: the repository name of a remote, else the folder name. */
+export const nameOfKey = (key: string) => projectName(key, key);
+
+/** Projects seen so far, from thread and session folders and the paths agents touch. */
+export function knownProjects(): ProjectRef[] {
+  const seen = new Map<string, ProjectRef>();
+  for (const entry of checkouts) if (!seen.has(entry.project.key)) seen.set(entry.project.key, {key: entry.project.key, name: entry.project.name});
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Whether a lesson with this scope applies to work in these folders. */
 export function scopeCovers(scope: string, folders: string[], home = os.homedir()) {
   if (scope === 'global') return true;
-  const project = projectOf(scope, home);
+  const keys = scopeProjects(scope, home);
   return folders.some(folder => {
-    if (folder === scope || folder.startsWith(scope + path.sep)) return true;
-    return !!project && projectOf(folder, home)?.key === project.key;
+    if (!scope.startsWith(PROJECTS) && (folder === scope || folder.startsWith(scope + path.sep))) return true;
+    const key = projectOf(folder, home)?.key;
+    return !!key && keys.includes(key);
   });
 }
 
 /** The name to show for a lesson's scope. */
 export function scopeName(scope: string, home = os.homedir()) {
   if (scope === 'global') return 'Everywhere';
+  if (scope.startsWith(PROJECTS)) return scopeProjects(scope).map(nameOfKey).join(', ');
   return projectOf(scope, home)?.name ?? scope.split('/').filter(Boolean).slice(-2).join('/');
 }
 
-export {projectProfile};
+/**
+ * The owner's scope as typed in Learnings: empty for everywhere, a folder, or project names separated by commas.
+ * Throws for a name Muster has not seen.
+ */
+export function parseScope(text: string, extra: ProjectRef[] = [], home = os.homedir()) {
+  const value = text.trim();
+  if (!value || value === 'global' || /^everywhere$/i.test(value)) return 'global';
+  if (value.startsWith(PROJECTS)) return value;
+  if (path.isAbsolute(value) || value.startsWith('~')) return value.startsWith('~') ? path.join(home, value.slice(1)) : value;
+  const known = [...knownProjects(), ...extra];
+  const keys = value.split(',').map(name => name.trim()).filter(Boolean).map(name => {
+    const match = known.find(project => project.name.toLowerCase() === name.toLowerCase() || project.key === name);
+    if (!match) throw Object.assign(new Error(`No project named ${name}. Use a project's name, or a folder path.`), {status: 400});
+    return match.key;
+  });
+  return projectsScope(keys);
+}
 
+export {projectProfile};
 const queue = new Map<string, () => void>();
 let draining = false;
 
