@@ -4,6 +4,7 @@ import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wri
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {isMcpConnected} from '../shared/mcp-panel.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'muster-mcp-panel-'));
 const agent = path.join(root, 'agent');
@@ -15,13 +16,23 @@ process.env.PI_CODING_AGENT_DIR = agent;
 process.env.PI_BIN = path.join(root, 'fake-pi');
 delete process.env.PI_MCP_CONFIG_MODE;
 mkdirSync(pkg, {recursive: true});
-writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({type: 'module', exports: {'.': './index.js', './config': './config.js', './metadata-cache': './cache.js'}}));
+writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({type: 'module', exports: {'.': './index.js', './config': './config.js', './metadata-cache': './cache.js', './oauth': './oauth.ts'}}));
+mkdirSync(path.join(pkg, 'dist'));
+writeFileSync(path.join(pkg, 'oauth.ts'), `export function inspectMcpOAuthTokensForUrl(name: string, url: string) {
+  if (name !== 'acme' || url !== 'https://acme.example/mcp') return {status: 'absent'};
+  return {status: 'present', tokens: {accessToken: 'dummy-access-value'}};
+}`);
+writeFileSync(path.join(pkg, 'mcp-auth.ts'), 'export const getAuthStorageOptions = () => ({});');
+writeFileSync(path.join(pkg, 'dist/utils.js'), 'export const resolveServerUrl = def => def.url; export const resolveBearerToken = def => def.bearerToken;');
+writeFileSync(path.join(pkg, 'dist/mcp-bearer-store.js'), `export const inspectBearerTokenForUrl = name => ({status: name === 'acme-vault' ? 'present' : 'missing'});`);
 writeFileSync(path.join(pkg, 'index.js'), 'export default () => {};');
 writeFileSync(path.join(pkg, 'config.js'), `import {readFileSync} from 'node:fs'; export const loadMcpConfig = () => JSON.parse(readFileSync(${JSON.stringify(file)}, 'utf8'));`);
 writeFileSync(path.join(pkg, 'cache.js'), 'export const loadMetadataCache = () => ({servers: {acme: {tools: [{},{},{}]}}}); export const isServerCacheValid = () => true;');
 const original = {mcpServers: {
   acme: {url: 'https://acme.example/mcp', auth: 'oauth', headers: {'X-Test': 'dummy-private-header'}},
   'browseros-neo': {url: 'https://browser.example/mcp'},
+  'acme-vault': {url: 'https://vault.example/mcp', auth: 'bearer', bearerTokenStore: true},
+  'acme-unsigned': {url: 'https://unsigned.example/mcp', auth: 'oauth'},
 }, settings: {toolPrefix: 'server'}};
 writeFileSync(file, JSON.stringify(original));
 const redirect = 'http://localhost:8123/callback';
@@ -75,8 +86,21 @@ test('catalog strips config fields, reports cached tools, and locks BrowserOS', 
   assert.equal(view.servers.find(s => s.name === 'acme')?.cachedTools, 3);
   assert.equal(view.servers.find(s => s.name === 'acme')?.lastCheck, undefined);
   assert.deepEqual(view.servers.find(s => s.name === 'browseros-neo')?.locked, true);
-  assert.doesNotMatch(JSON.stringify(view), /dummy-private-header|X-Test/);
+  assert.doesNotMatch(JSON.stringify(view), /dummy-private-header|X-Test|dummy-access-value/);
   await assert.rejects(panel.toggle('browseros-neo', true), /BrowserOS/);
+});
+
+test('saved sign-ins appear as connected without a previous check or a token in the response', async () => {
+  const view = await new McpPanel().view(owner);
+  assert.deepEqual(view.servers.filter(isMcpConnected).map(s => s.name), ['acme', 'acme-vault']);
+  assert.equal(view.servers.find(s => s.name === 'acme-unsigned')?.signIn, 'missing');
+  const acme = view.servers.find(s => s.name === 'acme')!;
+  assert.equal(acme.signIn, 'saved');
+  assert.equal(acme.lastCheck, undefined);
+  assert(!isMcpConnected({...acme, disabled: true}));
+  assert(!isMcpConnected({...acme, lastCheck: {state: 'needs-auth', at: 1}}));
+  assert(!isMcpConnected({...acme, signIn: undefined}), 'a cache alone does not count');
+  assert(isMcpConnected({...acme, signIn: undefined, lastCheck: {state: 'reachable', at: 1}}));
 });
 
 test('add and toggle preserve existing settings and keep a private backup', async () => {

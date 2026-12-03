@@ -4,6 +4,21 @@
   margin: 12px 0;
 }
 
+.mcp-connections-list h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.mcp-connections-list h3 span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.mcp-connections-list > p {
+  margin: 0;
+}
+
 .mcp-connection,
 .mcp-operation,
 .mcp-add {

@@ -6,6 +6,7 @@ export type McpServer = {
   disabled: boolean;
   locked: boolean;
   cachedTools?: number;
+  signIn?: 'saved' | 'missing';
   lastCheck?: {state: 'reachable' | 'needs-auth' | 'failed'; tools?: number; message?: string; at: number};
 };
 
@@ -23,6 +24,12 @@ export type McpPanelData = {
   operation?: McpOperation;
   result?: {name: string; message: string; error: boolean};
 };
+
+/** A saved sign-in is enough to list a server here, unless the latest check failed. */
+export function isMcpConnected(server: McpServer): boolean {
+  if (server.disabled || server.locked) return false;
+  return server.lastCheck ? server.lastCheck.state === 'reachable' : server.signIn === 'saved';
+}
 
 export const validMcpName = (name: unknown): name is string =>
   typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(name) &&

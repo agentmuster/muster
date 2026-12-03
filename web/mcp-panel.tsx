@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import type {McpPanelData, McpServer} from '../shared/mcp-panel';
+import {isMcpConnected, type McpPanelData, type McpServer} from '../shared/mcp-panel';
 import {Modal} from './modules';
 import './mcp-panel.css';
 
@@ -11,6 +11,8 @@ function serverStatus(server: McpServer) {
   if (server.lastCheck?.state === 'reachable') return `Last check passed · ${server.lastCheck.tools ?? 0} tools`;
   if (server.lastCheck?.state === 'needs-auth') return 'Needs sign-in';
   if (server.lastCheck?.state === 'failed') return 'Last check failed';
+  if (server.signIn === 'missing') return 'Needs sign-in';
+  if (server.signIn === 'saved') return server.cachedTools === undefined ? 'Signed in' : `Signed in · ${server.cachedTools} cached tools`;
   return server.cachedTools === undefined ? 'Not checked' : `${server.cachedTools} cached tools`;
 }
 
@@ -60,11 +62,30 @@ export function McpConnections({api, close}: {api: Api; close: () => void}) {
   };
   const operation = data?.operation;
   const disabled = working || !!data?.busy;
+  const connected = data?.servers.filter(isMcpConnected) ?? [];
+  const other = data?.servers.filter(server => !isMcpConnected(server)) ?? [];
   const updateOperation = async (route: string, body: unknown) => {
     const status = await api(route, body);
     if (!status.busy) await load();
     else setData(current => current && {...current, ...status});
   };
+  const renderServer = (server: McpServer) => (
+    <section className="mcp-connection" key={server.name}>
+      <strong>{server.name}</strong>
+      <p className="muted">{server.host ?? (server.transport === 'local' ? 'Local server' : 'HTTP server')} · {authLabel[server.auth]}</p>
+      <p>{serverStatus(server)}{server.lastCheck && ` · ${new Date(server.lastCheck.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`}</p>
+      {server.lastCheck?.message && <small className="muted">{server.lastCheck.message}</small>}
+      {server.locked ? <small className="muted">Use the BrowserOS button for browser work in Muster.</small> : (
+        <div className="mcp-buttons">
+          <button disabled={disabled || server.disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'check'}))}>Check connection</button>
+          {!server.disabled && server.transport === 'http' && ['auto', 'oauth'].includes(server.auth) && (
+            <button disabled={disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'signin'}))}>{server.signIn === 'saved' && server.lastCheck?.state !== 'needs-auth' ? 'Sign in again' : 'Sign in'}</button>
+          )}
+          <button disabled={disabled} onClick={() => void run(async () => setData(await api('/mcp/enabled', {name: server.name, enabled: server.disabled})))}>{server.disabled ? 'Enable' : 'Disable'}</button>
+        </div>
+      )}
+    </section>
+  );
   return (
     <Modal title="MCP connections" close={close}>
       <p className="muted">Manage Pi's desktop MCP servers. Changes apply to new Pi processes. Project config may override desktop settings.</p>
@@ -106,25 +127,19 @@ export function McpConnections({api, close}: {api: Api; close: () => void}) {
       {data?.available && (
         <>
           {!data.servers.length && <p>No desktop MCP servers yet.</p>}
-          <div className="mcp-connections-list">
-            {data.servers.map(server => (
-              <section className="mcp-connection" key={server.name}>
-                <strong>{server.name}</strong>
-                <p className="muted">{server.host ?? (server.transport === 'local' ? 'Local server' : 'HTTP server')} · {authLabel[server.auth]}</p>
-                <p>{serverStatus(server)}{server.lastCheck && ` · ${new Date(server.lastCheck.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`}</p>
-                {server.lastCheck?.message && <small className="muted">{server.lastCheck.message}</small>}
-                {server.locked ? <small className="muted">Use the BrowserOS button for browser work in Muster.</small> : (
-                  <div className="mcp-buttons">
-                    <button disabled={disabled || server.disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'check'}))}>Check connection</button>
-                    {!server.disabled && server.transport === 'http' && ['auto', 'oauth'].includes(server.auth) && (
-                      <button disabled={disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'signin'}))}>Sign in</button>
-                    )}
-                    <button disabled={disabled} onClick={() => void run(async () => setData(await api('/mcp/enabled', {name: server.name, enabled: server.disabled})))}>{server.disabled ? 'Enable' : 'Disable'}</button>
-                  </div>
-                )}
-              </section>
-            ))}
-          </div>
+          {!!connected.length && (
+            <section className="mcp-connections-list" aria-labelledby="mcp-connected">
+              <h3 id="mcp-connected">Connected <span>{connected.length}</span></h3>
+              <p className="muted">Signed in on this desktop or passed a connection check. Pi opens connections as needed.</p>
+              {connected.map(renderServer)}
+            </section>
+          )}
+          {!!other.length && (
+            <section className="mcp-connections-list" aria-labelledby="mcp-other">
+              <h3 id="mcp-other">Other servers <span>{other.length}</span></h3>
+              {other.map(renderServer)}
+            </section>
+          )}
           {!adding ? <button className="primary" disabled={disabled} onClick={() => setAdding(true)}>Add server</button> : (
             <form className="mcp-add" onSubmit={e => {
               e.preventDefault();

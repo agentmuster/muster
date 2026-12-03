@@ -40,7 +40,7 @@ Jobs continue when the browser tab disconnects. An open thread follows every lat
 
 Type **/** in the message box for the thread's commands: extension commands such as `/workflows` or `/code-review`, prompt templates, and skills as `/skill:name`, each with its description. Arrow keys and Enter (or a tap) pick one; Escape closes the list. Muster asks the thread's Pi for them (`get_commands`), so project prompts and skills in the thread's folder are included, and caches the list per folder for ten minutes. Pi runs the command when the message is sent. An extension command runs without the model: its output, such as the server list from `/mcp`, appears in the chat when it finishes, and the thread is free again.
 
-Open **⋮ → MCP connections** to see Pi's desktop servers. **Check connection** tests a server on the desktop. Cached tools show what Pi found earlier, even when no connection is open. **Add server** accepts a remote HTTPS URL without credentials. Add local commands and bearer tokens in Pi on the desktop.
+Open **⋮ → MCP connections** to see Pi's desktop servers. **Connected** lists servers with a saved sign-in or a successful check. **Check connection** tests whether a server responds now. Cached tools show what Pi found earlier, even when no connection is open. **Add server** accepts a remote HTTPS URL without credentials. Add local commands and bearer tokens in Pi on the desktop.
 
 The panel writes changes to Pi's `mcp.json` and keeps the previous file as `mcp.json.muster-backup`. New Pi processes pick up the changes; repo settings can still override desktop settings. BrowserOS in Muster always uses the takeover controls.
 
