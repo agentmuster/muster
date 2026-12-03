@@ -760,11 +760,14 @@ const inboxView = () => {
   const view = triage.view();
   const threads = new Map(jobs.list().map(thread => [thread.id, thread]));
   const requests = view.requests.map(request => {
-    const thread = request.thread ? threads.get(request.thread) : undefined;
-    if (!thread) return request;
+    if (!request.thread) return request;
+    const thread = threads.get(request.thread);
+    // A deleted thread unlinks the request, so it can start a session again.
+    if (!thread) return {...request, thread: undefined};
     const running = ['running', 'preparing', 'paused'].includes(thread.run?.status ?? '');
     const threadState = running ? {state: 'running', label: thread.run?.activity || 'Working'} : thread.attention ? {state: 'waiting', label: thread.attention.label} : {state: 'idle'};
-    return {...request, threadState};
+    // empty: nothing was sent yet, so opening it fills the request in again.
+    return {...request, threadState: {...threadState, empty: !running && thread.messageCount === 0}};
   });
   return {...modules.inbox(), ...view, requests, lessonsFresh: lessons.list().fresh};
 };

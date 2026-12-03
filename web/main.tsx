@@ -534,14 +534,16 @@ function ModelPicker(props: {
   );
 }
 
-/** Fills the chat box once, without sending, so the owner can edit the request first. */
+/**
+ * Fills the chat box once, without sending, so the owner can edit the request first. It is kept until the box is
+ * filled: a chat that loads slowly or is reloaded gets it when its box appears.
+ */
 function Prefill({text, done}: {text: string; done: () => void}) {
   useEffect(() => {
-    let tries = 0;
     const timer = setInterval(() => {
       const box = document.querySelector<HTMLTextAreaElement>('.copilotKitInput textarea');
-      if (box || ++tries > 30) clearInterval(timer);
       if (!box) return;
+      clearInterval(timer);
       if (!box.value) {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
         box.dispatchEvent(new Event('input', {bubbles: true}));
@@ -2084,7 +2086,8 @@ function App() {
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
   const [notify, setNotify] = useState(() => typeof Notification !== 'undefined' && Notification.permission === 'granted');
-  const [prefill, setPrefill] = useState('');
+  // Text waiting to go into a thread's chat box, for that thread only.
+  const [prefill, setPrefillFor] = useState<{thread: string; text: string} | null>(null);
   const [lightbox, setLightbox] = useState('');
   // null: Files panel closed; '' : the list; an id: that file's preview.
   const [filesOpen, setFilesOpen] = useState<string | null>(null);
@@ -2243,7 +2246,12 @@ function App() {
       setStatus(nextStatus);
       setCwd(value => value || nextStatus.defaultCwd);
       setThreads(await api('/threads'));
-      if (current.current) setThread(await api('/threads/' + current.current.id));
+      // A reply that comes back after the owner opened another thread must not switch the view back.
+      const id = current.current?.id;
+      if (id) {
+        const next = await api('/threads/' + id);
+        if (current.current?.id === id) setThread(next);
+      }
     } catch (e: any) {
       if (signed) setError(e.message);
     }
@@ -2358,7 +2366,8 @@ function App() {
   // The thread being opened from the list or a notice; the workspace shows a loading mark until it arrives.
   const [opening, setOpening] = useState('');
   const openingRef = useRef('');
-  const openById = async (id: string) => {
+  const openById = async (id: string, prefill = '') => {
+    if (prefill) setPrefillFor({thread: id, text: prefill});
     if (id === current.current?.id && !openingRef.current) {
       setMobile(false);
       return;
@@ -2608,7 +2617,7 @@ function App() {
   /** Reloads the open chat from the server, keeping any draft in the message box. */
   const reloadChat = () => {
     const draft = document.querySelector<HTMLTextAreaElement>('.copilotKitInput textarea')?.value ?? '';
-    if (draft) setPrefill(draft);
+    if (draft && current.current) setPrefillFor({thread: current.current.id, text: draft});
     setChatVersion(version => version + 1);
     void refresh();
   };
@@ -2646,7 +2655,7 @@ function App() {
 
   /** Opens a thread and puts the finder's request in the chat box, ready to send. */
   const openThread = (created: Thread, prefill = '') => {
-    setPrefill(prefill);
+    setPrefillFor(prefill ? {thread: created.id, text: prefill} : null);
     setThread(created);
     setMobile(false);
     setTab('threads');
@@ -2898,7 +2907,7 @@ function App() {
               regroup={() => void api('/inbox/regroup', {}).then(data => setInbox(fillInbox(data))).catch(report)}
               markRequest={markRequest}
               start={startFromInbox}
-              openThread={id => void openById(id)}
+              openThread={(id, prefill) => void openById(id, prefill)}
               openLearnings={() => setPanel('learnings')}
             />
           ) : tab === 'history' ? (
@@ -3238,7 +3247,7 @@ function App() {
                 properties={runProperties}
                 enableInspector={false}
               >
-                {prefill && <Prefill text={prefill} done={() => setPrefill('')} />}
+                {prefill?.thread === thread.id && <Prefill text={prefill.text} done={() => setPrefillFor(null)} />}
                 <ChatLoading expected={thread.messages.length > 0} />
                 <QueueContext.Provider
                   value={{

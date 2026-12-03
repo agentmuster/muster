@@ -29,7 +29,7 @@ export type InboxRequest = {
   status: 'open' | 'done';
   thread?: string;
   /** What the request's thread is doing: running, waiting on the owner, or idle. */
-  threadState?: {state: 'running' | 'waiting' | 'idle'; label?: string};
+  threadState?: {state: 'running' | 'waiting' | 'idle'; label?: string; empty?: boolean};
   latest: number;
   unread: boolean;
 };
@@ -114,7 +114,8 @@ export function InboxList(props: {
   regroup: () => void;
   markRequest: (id: string, change: {status?: 'open' | 'done'}) => void;
   start: (request: InboxRequest, messages: InboxItem[]) => Promise<void>;
-  openThread: (id: string) => void;
+  /** prefill: the request, for a linked thread that has no messages yet. */
+  openThread: (id: string, prefill?: string) => void;
   openLearnings?: () => void;
 }) {
   const {data} = props;
@@ -226,7 +227,10 @@ export function InboxList(props: {
             <div className="inbox-actions">
               {request.thread ? (
                 <>
-                  <button className="quiet" onClick={() => props.openThread(request.thread!)}>
+                  <button
+                    className="quiet"
+                    onClick={() => props.openThread(request.thread!, request.threadState?.empty ? requestPrefill(request, messages) : undefined)}
+                  >
                     Open session
                   </button>
                   {request.threadState && request.threadState.state !== 'idle' && (
