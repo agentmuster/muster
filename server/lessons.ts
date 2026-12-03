@@ -4,6 +4,7 @@ import path from 'node:path';
 import {writePrivate} from './account.js';
 import {ledger, type CoachNote, type Tally} from './coach-ledger.js';
 import {askWithTool} from './oneshot.js';
+import {projectOf, scopeName} from './projects.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
 
@@ -124,7 +125,7 @@ function save(store: Store) {
   writePrivate(FILE, JSON.stringify(store));
   const active = store.lessons
     .filter(lesson => lesson.status !== 'retired')
-    .map(({id, rule, how, scope, owner, status, evidence, fired}) => ({id, rule, how, scope, owner, status, weight: evidence.length + (fired ?? 0)}));
+    .map(({id, rule, how, scope, owner, status, evidence, fired}) => ({id, rule, how, scope, project: scope === 'global' ? undefined : projectOf(scope)?.key, owner, status, weight: evidence.length + (fired ?? 0)}));
   writePrivate(ACTIVE_FILE, JSON.stringify({lessons: active}));
 }
 
@@ -308,7 +309,7 @@ class Lessons {
       lessons: store.lessons
         .filter(lesson => lesson.status !== 'retired' || lesson.updated > month)
         .sort((a, b) => b.updated - a.updated)
-        .map(lesson => ({...lesson, coached: tallies.get(lesson.id)})),
+        .map(lesson => ({...lesson, coached: tallies.get(lesson.id), scopeName: scopeName(lesson.scope)})),
       fresh: store.lessons.filter(lesson => lesson.status === 'new').length,
       running: this.running,
       progress: this.progress,

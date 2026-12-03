@@ -8,6 +8,7 @@ import {ACKNOWLEDGEMENT, ACTIVE_FILE, LESSON_BAR, lessons} from './lessons.js';
 import {PI_BIN, listCoreModels, listModels, piDefaults} from './pi-config.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
+import {scopeCovers, scopeName} from './projects.js';
 import {catalogText, projectKey, rulesFor, skillCatalog, workingProjects, type Project, type Skill} from './skills-catalog.js';
 
 // The coach: a second, focused model that watches agent sessions and puts the right context in front of the agent
@@ -91,10 +92,10 @@ const line = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().s
 type Lesson = {id: string; rule: string; how?: string; scope: string; status: string};
 /** Lessons for the folder and for the projects the agent works in. */
 function lessonsFor(cwd: string, roots: string[] = []): Lesson[] {
-  const within = (folder: string, scope: string) => folder === scope || folder.startsWith(scope + path.sep) || scope.startsWith(folder + path.sep);
   try {
     const all: Lesson[] = JSON.parse(readFileSync(ACTIVE_FILE, 'utf8')).lessons ?? [];
-    return all.filter(lesson => lesson.scope === 'global' || cwd === lesson.scope || cwd.startsWith(lesson.scope + path.sep) || roots.some(root => within(root, lesson.scope)));
+    // A lesson for a project applies in any checkout of it, and wherever the agent works in that project.
+    return all.filter(lesson => scopeCovers(lesson.scope, [cwd, ...roots]));
   } catch {
     return [];
   }
@@ -162,7 +163,7 @@ export function coachContext(options: {mode: Mode; cwd: string; digest: Digest; 
     `# What the agent is doing\n${describeDigest(digest, refOf)}`,
     call ? `# The call it is about to make\n${call.tool} ${line(call.args, 800)}` : '',
     `# Notes already given in this session (their topics are closed)\n${given.length ? given.join('\n') : '(none)'}`,
-    mode === 'settle' ? '' : `# Lessons from the owner\n${lessons.length ? lessons.map((l, i) => `[L${i + 1}] ${l.rule}${l.how ? ` | how: ${l.how}` : ''}${l.scope === 'global' ? '' : ` | for ${l.scope}`}`).join('\n') : '(none)'}`,
+    mode === 'settle' ? '' : `# Lessons from the owner\n${lessons.length ? lessons.map((l, i) => `[L${i + 1}] ${l.rule}${l.how ? ` | how: ${l.how}` : ''}${l.scope === 'global' ? '' : ` | for ${scopeName(l.scope)}`}`).join('\n') : '(none)'}`,
     rules.length ? `# Rules files for these projects\n${rules.map((r, i) => `[R${i + 1}] ${r.path}\n${r.text}`).join('\n\n')}` : '',
     mode === 'gate'
       ? 'Should this call go ahead? Judge the call itself, not the work around it: choose block only when a lesson, rule or skill shows a way the owner wants this action done instead, with that way as the suggestion. Never pause a call to ask for more tests, checks or reviews first; that is a note for a later review, if at all. Otherwise choose none. Leave outcomes empty. Call submit_coach.'

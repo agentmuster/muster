@@ -20,6 +20,8 @@ export type Lesson = {
   /** How the coach's notes based on this lesson landed in the last 30 days. */
   coached?: {coached: number; followed: number; ignored: number; overridden: number};
   attention?: {reason: string; at: number};
+  /** The project or folder the lesson applies in, by name. */
+  scopeName?: string;
 };
 export type LessonsData = {
   lessons: Lesson[];
@@ -292,7 +294,7 @@ function LessonCard(props: {lesson: Lesson; act: (change: Record<string, unknown
           <div className="lesson-tags">
             {lesson.status === 'new' && <span className="lesson-tag new">New</span>}
             {lesson.owner && <span className="lesson-tag">Yours</span>}
-            <span className="lesson-tag">{folderName(lesson.scope)}</span>
+            <span className="lesson-tag" title={lesson.scope === 'global' ? undefined : lesson.scope}>{lesson.scopeName ?? folderName(lesson.scope)}</span>
             {lesson.coached ? (
               <span className="lesson-tag" title="How the coach's notes based on this lesson landed, last 30 days">
                 Coached {lesson.coached.coached}×

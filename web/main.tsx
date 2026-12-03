@@ -82,6 +82,8 @@ type Thread = {
   piSession?: {mode: 'continue' | 'fork'; path?: string};
   /** Set in the thread list when the thread is waiting on you. */
   attention?: Attention;
+  /** The projects the thread works in, its folder's first. */
+  projects?: {key: string; name: string}[];
   seenAt?: number;
   queueHeld?: boolean;
   files?: SharedFile[];
@@ -2307,6 +2309,27 @@ function App() {
   const inboxUnread = newRequests(inbox);
 
   const waiting = threads.filter(t => t.attention && !viewing(t.id)).length;
+  // Threads by project. The choice is remembered on this device; a project with no threads left falls back to all.
+  const [projectFilter, setProjectFilter] = useState(() => localStorage.getItem('muster.projectFilter') ?? '');
+  useEffect(() => localStorage.setItem('muster.projectFilter', projectFilter), [projectFilter]);
+  const projectOptions = useMemo(() => {
+    const counts = new Map<string, {key: string; name: string; count: number}>();
+    for (const t of threads) {
+      for (const p of t.projects ?? []) {
+        const entry = counts.get(p.key) ?? {...p, count: 0};
+        entry.count++;
+        counts.set(p.key, entry);
+      }
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [threads]);
+  const unprojected = threads.filter(t => !t.projects?.length).length;
+  const activeFilter = projectFilter === '-' ? (unprojected ? '-' : '') : projectOptions.some(p => p.key === projectFilter) ? projectFilter : '';
+  const shownThreads = !activeFilter
+    ? threads
+    : activeFilter === '-'
+      ? threads.filter(t => !t.projects?.length)
+      : threads.filter(t => t.projects?.some(p => p.key === activeFilter));
   useEffect(() => {
     document.title = (waiting ? `(${waiting}) ` : '') + 'Muster';
   }, [waiting]);
@@ -2828,7 +2851,7 @@ function App() {
         />
         <div className="tabs">
           <button className={tab === 'threads' ? 'active' : ''} onClick={() => setTab('threads')}>
-            Threads <span>{threads.length}</span>
+            Threads <span>{shownThreads.length}</span>
             {waiting > 0 && <i className="attention-badge">{waiting}</i>}
           </button>
           {!!inbox?.feeds.length && (
@@ -2879,7 +2902,22 @@ function App() {
               )}
             </>
           ) : (
-            threads.map(t => {
+            <>
+            {projectOptions.length > 0 && (
+              <label className="project-filter">
+                <span>Project</span>
+                <select value={activeFilter} onChange={e => setProjectFilter(e.target.value)} aria-label="Show threads for a project">
+                  <option value="">All projects · {threads.length}</option>
+                  {projectOptions.map(p => (
+                    <option key={p.key} value={p.key}>
+                      {p.name} · {p.count}
+                    </option>
+                  ))}
+                  {unprojected > 0 && <option value="-">No project · {unprojected}</option>}
+                </select>
+              </label>
+            )}
+            {shownThreads.map(t => {
               const running = !!t.run && ACTIVE.includes(t.run.status) && t.run.task !== 'stats';
               const background = backgroundLabel(t.background);
               const live = running || !!background;
@@ -2908,11 +2946,19 @@ function App() {
                     ) : (
                       t.run?.status || 'Ready'
                     )}{' '}
-                    · {t.cwd.split('/').pop()}
+                    {t.projects?.length ? (
+                      <i className="project-tag" title={t.projects.map(p => p.name).join(', ')}>
+                        {t.projects[0].name}
+                        {t.projects.length > 1 ? ` +${t.projects.length - 1}` : ''}
+                      </i>
+                    ) : (
+                      <>· {t.cwd.split('/').pop()}</>
+                    )}
                   </span>
                 </button>
               );
-            })
+            })}
+            </>
           )}
         </div>
         <div className="index-status">

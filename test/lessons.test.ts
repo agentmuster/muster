@@ -76,6 +76,12 @@ test('every lesson for the folder reaches the agent, the owner\'s first; none fr
   const listed = lessonsFor(all as any, '/w/fa-server/src');
   assert.deepEqual(listed.map(l => l.id), ['m', 'v', 't']);
   assert.match(lessonsSection(listed), /\n- Read Servis tickets with the servis CLI How: servis ticket show <n>$/);
+  // In another clone of fa-server, Muster passes the project, and the lesson for it applies there too.
+  const clone = [{...all[1], project: 'bitbucket.org/acme/fa-server'}];
+  assert.deepEqual(lessonsFor(clone as any, '/staging/server-staging').map(l => l.id), []);
+  process.env.MUSTER_PROJECT = 'bitbucket.org/acme/fa-server';
+  assert.deepEqual(lessonsFor(clone as any, '/staging/server-staging').map(l => l.id), ['v']);
+  delete process.env.MUSTER_PROJECT;
 });
 
 test('the owner adds, edits and retires lessons; edits mark a lesson as theirs', () => {

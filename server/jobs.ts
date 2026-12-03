@@ -14,6 +14,7 @@ import {redact} from './redact.js';
 import {pastedTitle, splitTitle} from '../shared/pasted.js';
 import {ACTIVE_FILE as LESSONS_FILE} from './lessons.js';
 import {coachSettings} from './coach.js';
+import {projectOf, threadProjectsSoon} from './projects.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
 import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
@@ -516,6 +517,7 @@ export function toolActivity(tool: string, args: any, cwd: string) {
  */
 export async function piSetup(cwd: string) {
   const coaching = coachSettings().enabled;
+  const project = projectOf(cwd);
   const moduleTools = modules.agentTools().map(({name, label, description, parameters}) => ({name, label, description, parameters}));
   return {
     args: [
@@ -532,6 +534,8 @@ export async function piSetup(cwd: string) {
       ...(moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : {}),
       ...(existsSync(LESSONS_FILE) ? {MUSTER_LESSONS_FILE: LESSONS_FILE} : {}),
       ...(coaching ? {MUSTER_COACH: '1'} : {}),
+      // Lessons scoped to this folder's project apply in every checkout of it.
+      ...(project ? {MUSTER_PROJECT: project.key} : {}),
     } as Record<string, string>,
   };
 }
@@ -621,9 +625,10 @@ export class Jobs {
   list() {
     return [...this.threads.values()]
       .sort((a, b) => b.updated - a.updated)
-      .map(({messages, events, context, output, baselines, ...thread}) => {
+      .map(full => {
+        const {messages, events, context, output, baselines, ...thread} = full;
         const attention = this.attention(thread as Thread);
-        return {...thread, messageCount: messages.length, ...(attention ? {attention} : {})};
+        return {...thread, messageCount: messages.length, projects: threadProjectsSoon(full), ...(attention ? {attention} : {})};
       });
   }
 

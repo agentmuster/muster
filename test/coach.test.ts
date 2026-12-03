@@ -112,7 +112,7 @@ test('the coach sees where the agent works, that project\'s lessons and rules, a
   // Started in the workspace folder, working in Muster: Muster's lessons and rules apply.
   const muster = coachPrompt({mode: 'watch', cwd: work, digest: digest('Fix the panel', [{tool: 'edit', args: `{"path":"${work}/muster/web/lessons.tsx"}`}]), notes: [], skills: catalog(), home});
   assert.match(muster, /- muster \(.*\/muster\): Your agents' history and your work queue, in one place\. It has no skills of its own\./);
-  assert.match(muster, /Muster screenshots use made-up data \| for .*\/muster/);
+  assert.match(muster, /Muster screenshots use made-up data \| for muster\n/);
   assert.match(muster, /muster\/AGENTS\.md\nWrite prose in the no-ai-slop style\./);
   const gate = coachPrompt({mode: 'gate', cwd: project, digest: digest('x'), call: {tool: 'browseros', args: '{"action":"open"}'}, notes: [], skills: catalog(), home});
   assert.match(gate, /The call it is about to make\nbrowseros/);
