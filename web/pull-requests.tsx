@@ -1,4 +1,4 @@
-import {lazy, Suspense, useEffect, useState} from 'react';
+import {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import './pull-requests.css';
 
 // The Pull requests tab of a session's Files panel: the owner reads a PR's diff, marks it reviewed, then merges
@@ -125,8 +125,18 @@ function diffStats(diff: string) {
   return {files, added, removed};
 }
 
-function PrCard(props: {pr: Pr; root: string; api: Api; configured: boolean; refresh: () => void}) {
+/** Where the PR lives, for its link: "bitbucket.org". */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'the code host';
+  }
+};
+
+function PrCard(props: {pr: Pr; root: string; api: Api; configured: boolean; refresh: () => void; focused?: boolean}) {
   const {pr, api} = props;
+  const card = useRef<HTMLElement>(null);
   const route = `${props.root}/${pr.key}`;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [open, setOpen] = useState(false);
@@ -167,6 +177,12 @@ function PrCard(props: {pr: Pr; root: string; api: Api; configured: boolean; ref
       setSnap(await api(route + '/diff'));
       setOpen(true);
     });
+  // Opened from its link in the chat: bring the PR into view and load its diff.
+  useEffect(() => {
+    if (!props.focused) return;
+    card.current?.scrollIntoView({block: 'start', behavior: 'smooth'});
+    if (props.configured && !snap && !busy) void load();
+  }, [props.focused]);
   const markReviewed = () =>
     step('Saving…', async () => {
       await api(route + '/reviewed', {source: snap!.source, destination: snap!.destination, fingerprint: snap!.fingerprint});
@@ -187,10 +203,15 @@ function PrCard(props: {pr: Pr; root: string; api: Api; configured: boolean; ref
   const merged = run?.status === 'succeeded' || snap?.state === 'MERGED';
 
   return (
-    <article className="pr-card">
-      <a className="pr-title" href={pr.url} target="_blank" rel="noopener">
-        {pr.repository} #{pr.number} ↗
-      </a>
+    <article className={'pr-card' + (props.focused ? ' focused' : '')} ref={card}>
+      <div className="pr-head">
+        <span className="pr-title">
+          {pr.repository} #{pr.number}
+        </span>
+        <a className="pr-source" href={pr.url} target="_blank" rel="noopener">
+          Open on {hostOf(pr.url)} ↗
+        </a>
+      </div>
       {snap && (
         <>
           <strong className="pr-name">{snap.title}</strong>
@@ -294,7 +315,7 @@ function PrCard(props: {pr: Pr; root: string; api: Api; configured: boolean; ref
   );
 }
 
-export default function PullRequestsPanel(props: {threadId: string; api: Api; openSettings: (module?: string) => void}) {
+export default function PullRequestsPanel(props: {threadId: string; api: Api; openSettings: (module?: string) => void; focus?: string}) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const root = `/threads/${props.threadId}/pull-requests`;
@@ -331,7 +352,7 @@ export default function PullRequestsPanel(props: {threadId: string; api: Api; op
         </div>
       ))}
       {data.prs.map(pr => (
-        <PrCard key={pr.key} pr={pr} root={root} api={props.api} configured={pr.configured} refresh={() => void refresh()} />
+        <PrCard key={pr.key} pr={pr} root={root} api={props.api} configured={pr.configured} refresh={() => void refresh()} focused={pr.url === props.focus} />
       ))}
       {error && <p className="pr-error">{error}</p>}
       {!data.prs.length && <p className="file-note">PR links the agent posts in this session will appear here.</p>}

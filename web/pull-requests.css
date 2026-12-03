@@ -247,3 +247,28 @@
 .pr-file .diff-view {
   border-radius: 0;
 }
+
+.pr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.pr-head .pr-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pr-source {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pr-source:hover {
+  color: var(--accent);
+}
+.pr-card.focused {
+  border-color: #5d7a3c;
+  box-shadow: 0 0 0 1px #5d7a3c;
+}

@@ -8,7 +8,7 @@ import './style.css';
 import {appendDictation, Dictation, recognitionConstructor, type DictationState} from './dictation';
 import {ActionsPanel, ModulesSettings, type ModuleInfo} from './modules';
 import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
-import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
+import {matchPrLink, sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {fencePasted, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
 import {LearningsPanel} from './lessons';
@@ -1417,7 +1417,12 @@ function FilesPanel(props: {
   const changes = files.filter(entry => fileSection(entry) === 'change');
   const artifacts = files.filter(entry => fileSection(entry) === 'artifact');
   const prCount = sessionPrLinks(thread.messages, props.providers).length;
-  const [tab, setTab] = useState<'change' | 'artifact' | 'prs'>(() => files.length ? (changes.length ? 'change' : 'artifact') : 'prs');
+  // 'pr:<link>' opens the Pull requests tab at that PR.
+  const focusPr = props.open.startsWith('pr:') ? props.open.slice(3) : '';
+  const [tab, setTab] = useState<'change' | 'artifact' | 'prs'>(() => focusPr || !files.length ? 'prs' : changes.length ? 'change' : 'artifact');
+  useEffect(() => {
+    if (focusPr) setTab('prs');
+  }, [focusPr]);
   const shown = tab === 'change' ? changes : artifacts;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1484,7 +1489,7 @@ function FilesPanel(props: {
             <div className="files-body">
               {tab === 'prs' ? (
                 <Suspense fallback={<p className="file-note">Loading…</p>}>
-                  <PullRequestsPanel threadId={thread.id} api={api} openSettings={props.openSettings} />
+                  <PullRequestsPanel threadId={thread.id} api={api} openSettings={props.openSettings} focus={focusPr} />
                 </Suspense>
               ) : shown.length ? (
                 <ul className="file-list">
@@ -2115,27 +2120,40 @@ function App() {
     return () => observer.disconnect();
   }, []);
   // Paths of shared files in chat messages open the file. Marked as links once the file is listed.
+  // Links to pull requests open them in the PR panel when a module for the code host is installed;
+  // Cmd- or Ctrl-click still goes to the code host.
   const openThread_ = useRef<Thread | null>(null);
+  const prProviders_ = useRef<PrProvider[]>([]);
   useEffect(() => {
     const mark = () => {
       const open = openThread_.current;
-      if (!open?.files?.length) return;
+      if (!open) return;
+      const prs = new Set(sessionPrLinks(open.messages, prProviders_.current).map(link => link.url));
+      if (!open.files?.length && !prs.size) return;
       document.querySelectorAll<HTMLElement>('.copilotKitMessage code, .copilotKitMessage a').forEach(element => {
         if (element.closest('pre')) return;
         const target = element.tagName === 'A' ? element.getAttribute('href') || '' : element.textContent || '';
-        const file = matchFile(open, target);
+        const file = open.files?.length ? matchFile(open, target) : undefined;
         if (file) {
           element.classList.add('file-link');
           element.dataset.file = file.id;
+          return;
+        }
+        const pr = element.tagName === 'A' && prs.size ? matchPrLink(target, prProviders_.current) : undefined;
+        if (pr && prs.has(pr.url)) {
+          element.classList.add('file-link', 'pr-link');
+          element.dataset.pr = pr.url;
+          element.title = `Open #${pr.number} in Pull requests. Cmd- or Ctrl-click for the code host.`;
         }
       });
     };
     const onClick = (event: MouseEvent) => {
-      const link = (event.target as HTMLElement).closest<HTMLElement>('.file-link[data-file]');
+      const link = (event.target as HTMLElement).closest<HTMLElement>('.file-link[data-file], .file-link[data-pr]');
       if (!link) return;
+      if (link.dataset.pr && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
       event.preventDefault();
       event.stopPropagation();
-      setFilesOpen(link.dataset.file!);
+      setFilesOpen(link.dataset.pr ? 'pr:' + link.dataset.pr : link.dataset.file!);
     };
     let pending = 0;
     const observer = new MutationObserver(() => {
@@ -2544,6 +2562,7 @@ function App() {
   );
   // Pull-request links count only when an installed module provides them, such as Bitbucket pull requests.
   const prProviders: PrProvider[] = moduleList.filter(m => m.providers?.pullRequests).map(m => ({module: m.id, links: m.providers!.pullRequests!.links}));
+  prProviders_.current = prProviders;
   const prCount = thread ? sessionPrLinks(thread.messages, prProviders).length : 0;
   const chipModel = model || models?.defaults.model || 'Pi default';
   const chipTitle = `Model: ${chipModel} · thinking ${thinking || models?.defaults.thinking || 'default'}. Click to change.`;
