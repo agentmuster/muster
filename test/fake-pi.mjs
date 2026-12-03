@@ -194,6 +194,8 @@ process.stdin.on('data', chunk => {
   }
 });
 
+let pendingCommand = false;
+
 function handle(command) {
   if (process.env.FAKE_PI_COMMAND_FILE && command.type === 'prompt') {
     writeFileSync(process.env.FAKE_PI_COMMAND_FILE, JSON.stringify(command));
@@ -294,6 +296,25 @@ function handle(command) {
       emit({type: 'agent_end', messages: [], willRetry: false});
       emit({type: 'agent_settled'});
     }, Number(process.env.FAKE_PI_DELAY || 4000));
+    return;
+  }
+  // Extension commands, as Pi runs them over RPC: no agent run, and the prompt is answered once the command is done.
+  // /workflows only shows a message; /code-review asks for input first, with a terminal hyperlink in the question.
+  if (command.type === 'prompt' && String(command.message).startsWith('/workflows')) {
+    emit({type: 'extension_ui_request', id: 'n-1', method: 'notify', message: 'MCP Server Status:\n\n\u001b[32m✓\u001b[0m fathom (needs auth)', notifyType: 'info'});
+    emit({id: 'task', type: 'response', command: 'prompt', success: true});
+    return;
+  }
+  if (command.type === 'prompt' && String(command.message).startsWith('/code-review')) {
+    pendingCommand = true;
+    const link = '\u001b]8;;https://example.com/authorize?x=1\u001b\\Open authorization page\u001b]8;;\u001b\\';
+    emit({type: 'extension_ui_request', id: 'ui-cmd', method: 'input', title: `Complete fathom OAuth\n\n${link}\nhttps://example.com/authorize?x=1`});
+    return;
+  }
+  if (command.type === 'extension_ui_response' && pendingCommand) {
+    pendingCommand = false;
+    emit({type: 'extension_ui_request', id: 'n-2', method: 'notify', message: `OAuth authentication successful for "fathom" (${command.value}).`, notifyType: 'info'});
+    emit({id: 'task', type: 'response', command: 'prompt', success: true});
     return;
   }
   // 'dialog': an extension asks a question and the run only finishes once it is answered.

@@ -210,6 +210,25 @@ test('an extension question waits for the owner, who can answer it or skip it', 
   assert.equal(thread.messages.at(-1).content, 'dialog dismissed');
 });
 
+test('an extension command such as /mcp-auth ends its run when done and shows what it said; its question links cleanly', async () => {
+  process.env.FAKE_PI_SCENARIO = 'ok';
+  const manager = new Jobs(noContext);
+  const thread = manager.create(dir, [], false);
+  const live = await manager.start(thread.id, '/workflows');
+  await settled(live, 8000);
+  assert.equal(thread.run?.status, 'completed', thread.run?.error);
+  assert.equal(thread.messages.at(-1).content, 'MCP Server Status:\n\n✓ fathom (needs auth)', 'terminal colours are removed');
+
+  const signIn = await manager.start(thread.id, '/code-review');
+  assert(await waitFor(() => !!thread.question));
+  assert.equal(thread.question!.title, 'Complete fathom OAuth\n\nOpen authorization page\nhttps://example.com/authorize?x=1');
+  assert.equal(thread.run?.status, 'running', 'waits while the command waits for the owner');
+  manager.answer(thread.id, {question: thread.question!.id, value: 'http://localhost:1/callback?code=c'});
+  await settled(signIn, 8000);
+  assert.equal(thread.run?.status, 'completed');
+  assert.match(thread.messages.at(-1).content, /OAuth authentication successful for "fathom"/);
+});
+
 test('run options keep only known models and thinking levels', async () => {
   const {runOptions} = await import('../server/pi-config.js');
   const options = await runOptions({model: 'nobody/not-a-model', thinking: 'turbo'});

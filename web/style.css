@@ -3752,3 +3752,8 @@ img.mark {
   color: var(--muted);
   white-space: nowrap;
 }
+.question-title a,
+.question-message a {
+  color: #c9f28d;
+  overflow-wrap: anywhere;
+}

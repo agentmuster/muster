@@ -264,6 +264,35 @@ export function tidyTitle(title: string) {
 }
 
 export type NoteKind = 'coach' | 'learned';
+
+/** Terminal hyperlinks and colour codes that extensions write for the terminal, removed; a link keeps its label. */
+export const plainTerminal = (text: string) =>
+  text
+    .replace(/\u001B\]8;[^\u0007\u001B]*?;([^\u0007\u001B]*)(?:\u0007|\u001B\\)([^\u001B]*?)\u001B\]8;;(?:\u0007|\u001B\\)/g, (_all, _url, label) => label)
+    .replace(/\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g, '')
+    .replace(/\u001B\[[0-9;?]*[ -\/]*[@-~]/g, '');
+
+/**
+ * Notifications extensions show every time Pi starts, such as "MemPalace MCP connected (29 tools)", by their text
+ * with numbers left out. They are not part of a command's output, even when they arrive while it runs.
+ */
+const startupNotices = new Set<string>();
+const noticeKey = (text: string) => text.replace(/\d+/g, '#').slice(0, 300);
+
+/**
+ * Whether a message runs an extension command, such as /mcp-auth or /mcp. Pi runs those without an agent run and
+ * answers the prompt only once the command is done, so the run has to end there.
+ */
+async function isExtensionCommand(cwd: string, message: string) {
+  const name = /^\/([\w:.\-/]{1,80})(?:\s|$)/.exec(message)?.[1];
+  if (!name || name.startsWith('skill:')) return false;
+  try {
+    const {listCommands} = await import('./commands.js');
+    return (await listCommands(cwd)).some(command => command.name === name && command.source === 'extension');
+  } catch {
+    return false;
+  }
+}
 const noteId = (kind?: NoteKind) => (kind ? `${kind}-` : '') + randomUUID();
 
 /** The text of the agent's last reply in a thread. */
@@ -328,6 +357,13 @@ type Live = {
   awaitingStats?: boolean;
   /** The Pi process this run talks to; it can outlive the run while background work continues. */
   proc?: Proc;
+  /** Whether the prompt is an extension command, such as /mcp-auth; settles once the listing is known. */
+  command?: Promise<boolean>;
+  /** Set when Pi starts an agent run; an extension command that only shows a message never does. */
+  agentRan?: boolean;
+  /** Notifications from extensions during this run: an extension command's output. */
+  notices?: string[];
+  lastNotice?: number;
 };
 
 /**
@@ -893,6 +929,8 @@ export class Jobs {
       if (live.done) return;
       if (takeover.paused) throw new Error('Human takeover began while preparing. Start again after returning control.');
 
+      const fresh = !live.proc;
+      live.command = isExtensionCommand(thread.cwd, prompt);
       if (live.proc) {
         thread.run = {...thread.run!, status: 'running', activity: 'Pi is ready', pid: live.child!.pid};
         this.save(thread);
@@ -971,7 +1009,13 @@ export class Jobs {
       }
       if (live.options.retry) await this.branchBeforeLastPrompt(live, prompt);
       if (live.done) return;
-      const excerpts = !thread.contextDelivered && thread.context.length ? formatExcerpts(thread.context) : '';
+      const command = await live.command;
+      // A Pi that just started shows its extensions' startup messages; a command's output starts after them.
+      if (command && fresh) await this.quietStart(live);
+      if (live.done) return;
+      if (command) live.notices = [];
+      // A command gets no history excerpts: they would become its arguments.
+      const excerpts = !command && !thread.contextDelivered && thread.context.length ? formatExcerpts(thread.context) : '';
       live.deliversContext = !!excerpts;
       live.sent = {message: prompt + excerpts, images: live.options.images};
       // The thread keeps links to the saved image files; only this run holds the image data.
@@ -1006,12 +1050,16 @@ export class Jobs {
         if (record.success === false) {
           this.fail(live, redact(String(record.error || 'Pi rejected the task')));
         } else {
+          if (live.command) void this.commandDone(live);
           if (live.deliversContext) thread.contextDelivered = true;
           const pi = thread.piSession;
           // After the first run Pi has written the fork; later runs open that file directly.
           if (pi?.mode === 'fork' && !pi.path) pi.path = findPiSession(pi.id);
           live.dirty = true;
         }
+        return;
+      case 'agent_start':
+        live.agentRan = true;
         return;
       case 'message_start':
         if (record.message?.role === 'assistant') {
@@ -1139,9 +1187,9 @@ export class Jobs {
    * the thread; the run waits until the owner answers or skips it. Notifications become the activity line.
    */
   private extensionUi(live: Live, request: any) {
-    const title = String(request.title ?? request.message ?? '').slice(0, 120);
+    const title = plainTerminal(String(request.title ?? request.message ?? '')).slice(0, 120);
     if (['select', 'confirm', 'input', 'editor'].includes(request.method) && typeof request.id === 'string') {
-      const text = (value: unknown, max: number) => (typeof value === 'string' && value ? value.slice(0, max) : undefined);
+      const text = (value: unknown, max: number) => (typeof value === 'string' && value ? plainTerminal(value).slice(0, max) : undefined);
       const question: PendingQuestion = {
         id: request.id.slice(0, 200),
         method: request.method,
@@ -1164,6 +1212,11 @@ export class Jobs {
       }
     } else if (request.method === 'notify' && title) {
       this.activity(live, title);
+      const full = plainTerminal(String(request.message ?? request.title ?? '')).trim();
+      live.lastNotice = Date.now();
+      // Before the prompt is sent, a notification comes from Pi starting up.
+      if (full && !live.sent) startupNotices.add(noticeKey(full));
+      else if (full && !startupNotices.has(noticeKey(full)) && (live.notices ??= []).length < 20) live.notices.push(redact(full).slice(0, 4000));
     }
   }
 
@@ -1274,6 +1327,28 @@ export class Jobs {
       this.save(thread);
       throw error;
     }
+  }
+
+  /**
+   * The prompt response for an extension command comes once the command is done. Unless the command started an agent
+   * run, the run ends here, with what the command said shown in the chat.
+   */
+  /** Waits until a new Pi has gone a moment without notifications, up to a few seconds. */
+  private async quietStart(live: Live) {
+    const start = Date.now();
+    while (!live.done && Date.now() - start < 8000) {
+      const last = Math.max(start, live.lastNotice ?? 0);
+      if (Date.now() - last >= 1500) return;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+
+  private async commandDone(live: Live) {
+    if (!(await live.command)) return;
+    await new Promise(resolve => setTimeout(resolve, 400));
+    if (live.done || live.agentRan) return;
+    if (live.notices?.length) this.note(live, live.notices.join('\n\n'));
+    this.finish(live);
   }
 
   private sendPrompt(live: Live) {

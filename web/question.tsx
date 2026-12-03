@@ -15,6 +15,24 @@ export type PendingQuestion = {
 };
 type Api = (url: string, body?: unknown) => Promise<any>;
 
+/** Text with its web links tappable, such as the sign-in page an MCP server asks the owner to open. */
+function Linked({text}: {text: string}) {
+  const parts = text.split(/(https?:\/\/[^\s<>"'`]+)/g);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 ? (
+          <a key={i} href={part} target="_blank" rel="noopener noreferrer">
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 export function QuestionCard(props: {threadId: string; question: PendingQuestion; api: Api; report: (e: any) => void}) {
   const {question} = props;
   const [text, setText] = useState(question.prefill ?? '');
@@ -32,8 +50,14 @@ export function QuestionCard(props: {threadId: string; question: PendingQuestion
   return (
     <section className="question-card" role="group" aria-label="Question from the agent">
       <span className="question-eyebrow">The agent is asking</span>
-      <p className="question-title">{question.title}</p>
-      {question.message && <p className="question-message">{question.message}</p>}
+      <p className="question-title">
+        <Linked text={question.title} />
+      </p>
+      {question.message && (
+        <p className="question-message">
+          <Linked text={question.message} />
+        </p>
+      )}
       {question.method === 'select' ? (
         <div className="question-options">
           {(question.options ?? []).map(option => (
