@@ -62,6 +62,22 @@ pi install ~/.muster/pi-session-memory
 
 Pi then has three read-only tools, in Muster threads and in any terminal Pi: `past_sessions_search` (keywords, a ticket id, a project or an error message), `past_sessions_recent` (the latest sessions, optionally in one folder), and `past_session_read` (one session's start, the parts matching a query, and where it ended). A skill tells the agent to use them before working something out again. They read Muster's index, so Muster needs to have indexed your sessions at least once. For other tools and scripts, the same lookups work from the command line: `node ~/.muster/pi-session-memory/bin/session-memory.mjs search "<words>"`.
 
+## Learnings
+
+Muster learns from how you steer agents. Once a day while agents are idle, and whenever you press **Learn now**, a background run of your default model reads the short messages you sent agents right after their replies, in every Pi, Claude Code and Codex session. It turns the ones that teach something into lessons: corrections, rules, preferences, and pointers to better tools, such as a CLI instead of the browser. Plain replies like "yes" or "deploy it" are dropped before the model sees anything.
+
+A lesson applies as soon as it's learned. Every Muster thread gets the lessons for its folder at the start of each run, with the ones that match the task first. A lesson can also name a tool call to stop. When the agent is about to make that call, for example opening a ticket in BrowserOS, the call is blocked once with the lesson as the reason, and the agent tries the better way. If the agent repeats the call, it goes through, since the lesson may not fit that case.
+
+**⋮ → Learnings** lists what's new first, each with the messages it came from. **Keep** it, **Edit** the wording, the command, the folder or the tool it stops, or **Retire** it. Lessons you write or edit are yours: learning never changes or retires them. Start any message with "remember:" to add one straight away. New lessons also show at the top of the Inbox. Lessons are stored in `lessons/` in the data folder, with a history of every change.
+
+## Automations
+
+**⋮ → Automations** runs work without you typing. An automation has a prompt, a folder and a trigger: a time of day, an interval, a new Inbox request (all of them, urgent ones, or ones mentioning a word), or a new item from a module's feed, such as a new ticket. Each run is an ordinary thread marked with the automation's name, so it shows as waiting when it needs you.
+
+Choose a new thread for each run, one thread for every run, or one thread per request or item. With one thread per item, later messages about the same request or ticket go into that thread and run straight away. **Act** lets the agent change code on a branch, commit and open a pull request; it's told never to merge, deploy, push to shared branches or message people. **Prepare** limits it to investigating and drafting. These limits are instructions to the agent, not a sandbox. An optional "keep going until" condition is checked by a separate model after each run, up to a run limit.
+
+An Inbox request you start a session from stays linked to its thread. The thread shows where the request came from, with **Mark done**, and the request card shows what the thread is doing. A new message on the request goes into the thread's queue, on hold until you send it, unless an automation owns the thread.
+
 ## Files from the desktop
 
 Files the agent writes or edits in a thread are listed in its **Files** panel, the document button in the thread header. For files made any other way, such as a script's output, a converted PDF or an archive, the agent calls its `share_file` tool. Paths of listed files in chat messages become links that open the file.
