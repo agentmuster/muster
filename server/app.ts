@@ -28,7 +28,7 @@ import {MODULES_HOME, modules, type InboxItem} from './modules.js';
 import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
 import {triage, type InboxRequest} from './triage.js';
 import {lessons} from './lessons.js';
-import {automations} from './automations.js';
+import {automations, instructions} from './automations.js';
 import {coach, coachModel, coachSettings, saveCoachSettings} from './coach.js';
 import {ledger} from './coach-ledger.js';
 import {pullRequests, REVIEWED_PR} from './pull-requests.js';
@@ -932,11 +932,14 @@ triage.workThreads = linked =>
       };
     });
 
-// A new message on a request that already has a thread goes into that thread's queue. In the owner's own threads it
-// waits until they send it; in an automation's thread it runs, since the owner set that automation to act.
+// A new message on work that already has a thread goes into that thread's queue. It runs straight away when an
+// automation owns the thread or the Inbox automation is on, which also covers threads the owner started; otherwise
+// it waits until the owner sends it.
 triage.onFollowUp = (request, items) => {
   if (!request.thread || !jobs.threads.has(request.thread) || !items.length) return;
-  const automated = !!jobs.threads.get(request.thread)?.automation;
+  const own = jobs.threads.get(request.thread)?.automation;
+  const inbox = own ? undefined : automations.list().find(entry => entry.enabled && entry.trigger.kind === 'request');
+  const automated = !!own || !!inbox;
   if (!jobs.threads.get(request.thread)?.request) {
     jobs.linkRequest(request.thread, {id: request.id, title: request.title, people: request.people, source: items[0].source});
   }
@@ -945,7 +948,9 @@ triage.onFollowUp = (request, items) => {
   const text = items
     .map(item => `New message from ${item.author || item.title} on ${item.source} (${item.time.slice(0, 16).replace('T', ' ')}):\n\n` + item.text.split('\n').map(line => '> ' + line).join('\n'))
     .join('\n\n');
-  jobs.enqueue(request.thread, {text, parts: []}, {}, {}, {from, hold: !automated});
+  // In the owner's own thread, the agent is told who sent this and how far it may go.
+  const note = inbox ? `\n\n(Sent here by the automation "${inbox.name}" because it continues this thread's work. ${instructions(inbox)})` : '';
+  jobs.enqueue(request.thread, {text: text + note, parts: []}, {}, {}, {from, hold: !automated});
 };
 
 app.get('/api/automations', (_req, res) => {
