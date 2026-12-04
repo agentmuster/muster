@@ -1800,6 +1800,24 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(un
 const providerName = (engine: string) => (engine === 'claude' ? 'Claude Code' : engine === 'codex' ? 'Codex' : 'Pi');
 const ACTIVE = ['running', 'preparing', 'paused'];
 
+/** A thread's title without the "Automation name: " that older Inbox threads start with; the Inbox icon says it instead. */
+const threadTitle = (t: Pick<Thread, 'title' | 'automation' | 'request'>) =>
+  t.request && t.automation && t.title.startsWith(t.automation.name + ': ') ? t.title.slice(t.automation.name.length + 2) : t.title;
+
+/** Marks a thread that works on an Inbox request. */
+function InboxMark(props: {thread: Pick<Thread, 'automation' | 'request'>}) {
+  const {request, automation} = props.thread;
+  if (!request) return null;
+  const label = `From the Inbox: ${request.source}${request.people.length ? ', ' + request.people.join(', ') : ''}${automation ? ` · started by ${automation.name}` : ''}`;
+  return (
+    <svg className="inbox-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label={label}>
+      <title>{label}</title>
+      <path d="M22 12h-6l-2 3h-4l-2-3H2" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </svg>
+  );
+}
+
 function Login({done}: {done: () => void}) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -2292,9 +2310,9 @@ function App() {
     for (const t of threads) {
       const attention = t.attention;
       if (!attention || previous.get(t.id) === attention.at || viewing(t.id)) continue;
-      setNotices(list => [{id: t.id + attention.at, thread: t.id, title: t.title, attention}, ...list.filter(n => n.thread !== t.id)].slice(0, 3));
+      setNotices(list => [{id: t.id + attention.at, thread: t.id, title: threadTitle(t), attention}, ...list.filter(n => n.thread !== t.id)].slice(0, 3));
       if (notify && document.visibilityState !== 'visible' && typeof Notification !== 'undefined') {
-        const shown = new Notification(t.title.slice(0, 80), {body: attention.label, tag: t.id});
+        const shown = new Notification(threadTitle(t).slice(0, 80), {body: attention.label, tag: t.id});
         shown.onclick = () => {
           window.focus();
           void openById(t.id);
@@ -2979,7 +2997,8 @@ function App() {
                     ) : (
                       live && <i className="live-dot" title="Running" />
                     )}
-                    {t.title}
+                    <InboxMark thread={t} />
+                    {threadTitle(t)}
                   </strong>
                   <span>
                     {attention ? (
@@ -3046,7 +3065,10 @@ function App() {
                 className={'dot ' + (status?.takeover ? 'warn' : running ? 'busy' : '')}
                 title={thread.run?.activity || thread.run?.status || 'Ready'}
               />
-              <h2 title={thread.title}>{thread.title}</h2>
+              <h2 title={threadTitle(thread)}>
+                <InboxMark thread={thread} />
+                {threadTitle(thread)}
+              </h2>
               {running && (
                 <span className={'thread-activity' + (compactingNow ? ' compacting' : '')}>
                   {compactingNow ? 'Compacting…' : thread.run?.activity}

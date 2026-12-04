@@ -10,9 +10,11 @@ const {automations, checkedTrigger, due, instructions} = await import('../server
 const sent: {thread: string; text: string; from: string}[] = [];
 let threads = 0;
 const live = new Set<string>();
+const titles = new Map<string, string>();
 automations.host = {
-  createThread: () => {
+  createThread: (_cwd, title) => {
     const id = 't' + ++threads;
+    titles.set(id, title);
     live.add(id);
     return id;
   },
@@ -54,6 +56,7 @@ test('the Inbox automation gives each request its own thread; there is only one 
   const first = automations.onRequest({id: 'r1', title: 'Fix the export'}, 'Dana: the export drops accounts');
   const second = automations.onRequest({id: 'r2', title: 'Approve PR 12'}, 'Sam: PR 12 please');
   assert(first && second && first !== second, 'one thread per request');
+  assert.equal(titles.get(first!), 'Fix the export', 'named after the request, not the automation');
   assert.match(sent[0].text, /automation "Inbox"[\s\S]*Work it\.[\s\S]*the export drops accounts/);
   assert.equal(sent[0].from, 'Automation · Inbox');
   automations.save({...automations.list().find(entry => entry.id === a.id), enabled: false});

@@ -3767,3 +3767,16 @@ img.mark {
   margin: -4px 0 0;
   font-size: 12.5px;
 }
+.inbox-mark {
+  width: 13px;
+  height: 13px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.thread-heading h2 .inbox-mark {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+}

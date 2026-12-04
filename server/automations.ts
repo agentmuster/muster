@@ -211,7 +211,9 @@ class Automations {
     try {
       if (!followUp) {
         const stamp = new Date().toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
-        thread = host.createThread(automation.cwd, `${automation.name}: ${event?.title || stamp}`.slice(0, 90), {id: automation.id, name: automation.name});
+        // Inbox work is named after the request; the thread shows where it came from. A scheduled run is named after its automation.
+        const title = event?.title || `${automation.name}: ${stamp}`;
+        thread = host.createThread(automation.cwd, title.slice(0, 90), {id: automation.id, name: automation.name});
         if (key) automation.threadFor[key] = thread;
       }
       const text = followUp && event
