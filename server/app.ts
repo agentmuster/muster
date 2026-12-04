@@ -26,7 +26,7 @@ import {canonicalCwd, jobs, LocalPiAgent, python, workspaceRoots} from './jobs.j
 import {ACTIVE_CONTENT} from './files.js';
 import {MODULES_HOME, modules, type InboxItem} from './modules.js';
 import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
-import {triage} from './triage.js';
+import {triage, type InboxRequest} from './triage.js';
 import {lessons} from './lessons.js';
 import {automations} from './automations.js';
 import {coach, coachModel, coachSettings, saveCoachSettings} from './coach.js';
@@ -784,7 +784,8 @@ const inboxView = () => {
     // empty: nothing was sent yet, so opening it fills the request in again.
     return {...request, threadState: {...threadState, empty: !running && thread.messageCount === 0}};
   });
-  return {...modules.inbox(), ...view, requests, lessonsFresh: lessons.list().fresh};
+  const automation = automations.list().find(entry => entry.enabled && entry.trigger.kind === 'request')?.name;
+  return {...modules.inbox(), ...view, requests, lessonsFresh: lessons.list().fresh, ...(automation ? {automation} : {})};
 };
 
 // Lessons: the learning run reads the owner's short messages from the session index, and waits for idle agents.
@@ -885,7 +886,6 @@ automations.host = {
     jobs.enqueue(thread, {text, parts: []}, {model: options.model, thinking: options.thinking}, {}, {from: options.from});
   },
   canonicalCwd: cwd => canonicalCwd(cwd || workspaceRoots[0]),
-  modules: () => modules.inbox().feeds.map(feed => feed.key.split(':')[0]),
   lastReply: id => {
     const thread = jobs.threads.get(id);
     const reply = thread?.messages.filter(message => message.role === 'assistant').at(-1)?.content;
@@ -895,7 +895,6 @@ automations.host = {
 };
 automations.start();
 jobs.onRunEnded = thread => void automations.afterRun(thread.id);
-modules.itemListeners.add(added => automations.onItems(added));
 
 /** A request as the agent should see it: the ask, then the messages behind it. */
 function requestText(request: {title: string; summary: string; people: string[]}, items: InboxItem[]) {
@@ -905,19 +904,42 @@ function requestText(request: {title: string; summary: string; people: string[]}
   return `Request from ${request.people.join(', ') || 'the Inbox'}: ${request.title}\n\n${request.summary}\n\nMessages:\n\n${messages}`;
 }
 
-// A new Inbox request starts the automations that watch requests; the first one's thread becomes the request's thread.
-triage.onNewRequest = (request, items) => {
-  const [thread] = automations.onRequest(request, requestText(request, items));
-  if (!thread || !jobs.threads.has(thread)) return;
+// New work in the Inbox starts the Inbox automation, if there is one; its thread becomes the request's thread.
+function automate(request: InboxRequest, items: InboxItem[]) {
+  const thread = automations.onRequest(request, requestText(request, items));
+  if (!thread || !jobs.threads.has(thread)) return undefined;
   triage.mark(request.id, {thread});
   jobs.linkRequest(thread, {id: request.id, title: request.title, people: request.people, source: items[0]?.source || 'Inbox'});
-};
+  return thread;
+}
+triage.onNewRequest = (request, items) => void automate(request, items);
+
+// Threads the Inbox may route a conversation into: recent ones that are not already working on an open request.
+triage.workThreads = linked =>
+  jobs
+    .list()
+    .filter(thread => !linked.has(thread.id) && thread.messageCount > 0 && Date.now() - thread.updated < 3 * 86_400_000)
+    .slice(0, 15)
+    .map(thread => {
+      const reply = jobs.threads.get(thread.id)?.messages.filter(message => message.role === 'assistant' && typeof message.content === 'string' && message.content.trim()).at(-1)?.content;
+      return {
+        id: thread.id,
+        title: thread.title,
+        cwd: thread.cwd,
+        updated: thread.updated,
+        working: ['running', 'preparing', 'paused'].includes(thread.run?.status ?? ''),
+        last: typeof reply === 'string' ? reply.slice(0, 400) : undefined,
+      };
+    });
 
 // A new message on a request that already has a thread goes into that thread's queue. In the owner's own threads it
 // waits until they send it; in an automation's thread it runs, since the owner set that automation to act.
 triage.onFollowUp = (request, items) => {
   if (!request.thread || !jobs.threads.has(request.thread) || !items.length) return;
   const automated = !!jobs.threads.get(request.thread)?.automation;
+  if (!jobs.threads.get(request.thread)?.request) {
+    jobs.linkRequest(request.thread, {id: request.id, title: request.title, people: request.people, source: items[0].source});
+  }
   const first = items[0];
   const from = `${first.source} · ${first.author || first.title}`;
   const text = items
@@ -927,7 +949,7 @@ triage.onFollowUp = (request, items) => {
 };
 
 app.get('/api/automations', (_req, res) => {
-  res.json({automations: automations.list(), feeds: modules.inbox().feeds.map(feed => ({module: feed.key.split(':')[0], feed: feed.key.split(':')[1], title: feed.title})), defaultCwd: workspaceRoots[0]});
+  res.json({automations: automations.list(), defaultCwd: workspaceRoots[0]});
 });
 
 app.post('/api/automations', (req, res, next) => {
@@ -981,6 +1003,25 @@ app.post('/api/inbox/regroup', (_req, res) => {
 app.post('/api/inbox/mark', (req, res) => {
   modules.markInbox(req.body ?? {});
   res.json(inboxView());
+});
+
+// Hands a request that has no thread yet to the Inbox automation.
+app.post('/api/inbox/requests/:id/automate', (req, res, next) => {
+  try {
+    const request = triage.view().requests.find(entry => entry.id === String(req.params.id));
+    if (!request) throw Object.assign(new Error('No such request.'), {status: 404});
+    if (request.thread && jobs.threads.has(request.thread)) throw Object.assign(new Error('An agent thread is already on this request.'), {status: 409});
+    const items = modules.allItems().filter(item => request.items.includes(item.key));
+    const thread = automate(request, items);
+    if (!thread) {
+      const automation = automations.list().find(entry => entry.enabled && entry.trigger.kind === 'request');
+      const why = automation ? `“${automation.name}” could not start: ${automation.lastError || 'unknown error'}` : 'Turn on an Inbox automation first: ⋮ → Automations.';
+      throw Object.assign(new Error(why), {status: automation ? 500 : 400});
+    }
+    res.json({thread, ...inboxView()});
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post('/api/inbox/requests/:id', (req, res, next) => {

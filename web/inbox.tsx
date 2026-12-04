@@ -46,6 +46,8 @@ export type InboxData = {
   legacy?: boolean;
   /** Lessons learned from the owner's messages that they haven't looked at yet. */
   lessonsFresh?: number;
+  /** The Inbox automation's name, when one is on. */
+  automation?: string;
 };
 
 /** Fills in fields an older server leaves out, so the page works across a server update. */
@@ -121,6 +123,8 @@ export function InboxList(props: {
   /** Moves a set-aside message into a request. */
   promote?: (key: string) => void;
   start: (request: InboxRequest, messages: InboxItem[]) => Promise<void>;
+  /** Hands a request with no thread to the Inbox automation. */
+  automate?: (request: InboxRequest) => Promise<void>;
   /** prefill: the request, for a linked thread that has no messages yet. */
   openThread: (id: string, prefill?: string) => void;
   openLearnings?: () => void;
@@ -247,20 +251,39 @@ export function InboxList(props: {
                   )}
                 </>
               ) : (
-                <button
-                  className="primary"
-                  disabled={!!starting}
-                  onClick={async () => {
-                    setStarting(request.id);
-                    try {
-                      await props.start(request, messages);
-                    } finally {
-                      setStarting('');
-                    }
-                  }}
-                >
-                  {starting === request.id ? 'Starting…' : 'Start session'}
-                </button>
+                <>
+                  {data.automation && props.automate && request.status === 'open' && (
+                    <button
+                      className="primary"
+                      disabled={!!starting}
+                      title={`Start the automation “${data.automation}” on this request`}
+                      onClick={async () => {
+                        setStarting(request.id + ':auto');
+                        try {
+                          await props.automate!(request);
+                        } finally {
+                          setStarting('');
+                        }
+                      }}
+                    >
+                      {starting === request.id + ':auto' ? 'Handing over…' : 'Hand to automation'}
+                    </button>
+                  )}
+                  <button
+                    className={data.automation && props.automate && request.status === 'open' ? 'quiet' : 'primary'}
+                    disabled={!!starting}
+                    onClick={async () => {
+                      setStarting(request.id);
+                      try {
+                        await props.start(request, messages);
+                      } finally {
+                        setStarting('');
+                      }
+                    }}
+                  >
+                    {starting === request.id ? 'Starting…' : 'Start session'}
+                  </button>
+                </>
               )}
               {latest?.url && (
                 <a className="button-link" href={latest.url} target="_blank" rel="noopener" title={`Open in ${latest.source}`}>

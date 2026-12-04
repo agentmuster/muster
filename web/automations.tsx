@@ -1,15 +1,14 @@
 import {useEffect, useState} from 'react';
 import {Modal} from './modules';
 
-// Automations: work that starts on a schedule or when something arrives (an Inbox request, an FA ticket), each run
-// in a thread like any other.
+// Automations: work that starts on a schedule, or when the Inbox finds new work in the owner's messages. Each run is
+// a thread like any other.
 
 type Api = (url: string, body?: unknown) => Promise<any>;
 type Trigger =
   | {kind: 'every'; minutes: number}
   | {kind: 'daily'; at: string; weekdays?: boolean}
-  | {kind: 'request'; contains?: string; highOnly?: boolean}
-  | {kind: 'item'; module: string; feed?: string; contains?: string};
+  | {kind: 'request'};
 type Automation = {
   id: string;
   name: string;
@@ -17,7 +16,6 @@ type Automation = {
   trigger: Trigger;
   prompt: string;
   cwd: string;
-  threads: 'new' | 'same' | 'item';
   autonomy: 'prepare' | 'act';
   until?: string;
   maxRuns: number;
@@ -25,7 +23,6 @@ type Automation = {
   lastThread?: string;
   lastError?: string;
 };
-type Feed = {module: string; feed: string; title: string};
 
 const ago = (ms: number) => {
   const minutes = Math.round((Date.now() - ms) / 60_000);
@@ -35,18 +32,14 @@ const ago = (ms: number) => {
   return `${Math.round(minutes / 1440)} days ago`;
 };
 
-function describe(trigger: Trigger, feeds: Feed[]) {
+function describe(trigger: Trigger) {
   switch (trigger.kind) {
     case 'every':
       return trigger.minutes % 60 === 0 ? `Every ${trigger.minutes / 60} h` : `Every ${trigger.minutes} min`;
     case 'daily':
       return `${trigger.weekdays ? 'Weekdays' : 'Daily'} at ${trigger.at}`;
     case 'request':
-      return `New ${trigger.highOnly ? 'urgent ' : ''}Inbox request${trigger.contains ? ` mentioning “${trigger.contains}”` : ''}`;
-    case 'item': {
-      const feed = feeds.find(entry => entry.module === trigger.module && (!trigger.feed || entry.feed === trigger.feed));
-      return `New item from ${feed?.title ?? trigger.module}${trigger.contains ? ` mentioning “${trigger.contains}”` : ''}`;
-    }
+      return 'New work in the Inbox';
   }
 }
 
@@ -55,14 +48,10 @@ const blank = (cwd: string) => ({
   name: '',
   prompt: '',
   cwd,
-  kind: 'daily' as Trigger['kind'],
+  kind: 'request' as Trigger['kind'],
   minutes: 60,
   at: '09:00',
   weekdays: true,
-  contains: '',
-  highOnly: false,
-  feed: '',
-  threads: 'new' as Automation['threads'],
   autonomy: 'act' as Automation['autonomy'],
   until: '',
   maxRuns: 10,
@@ -71,7 +60,6 @@ type Form = ReturnType<typeof blank>;
 
 export function AutomationsPanel(props: {api: Api; close: () => void; openThread: (id: string) => void}) {
   const [list, setList] = useState<Automation[] | null>(null);
-  const [feeds, setFeeds] = useState<Feed[]>([]);
   const [defaultCwd, setDefaultCwd] = useState('');
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState('');
@@ -80,7 +68,6 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
       .api('/automations')
       .then(data => {
         setList(data.automations);
-        setFeeds(data.feeds ?? []);
         setDefaultCwd(data.defaultCwd ?? '');
       })
       .catch(e => setError(e.message));
@@ -99,10 +86,6 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
       minutes: t.kind === 'every' ? t.minutes : 60,
       at: t.kind === 'daily' ? t.at : '09:00',
       weekdays: t.kind === 'daily' ? !!t.weekdays : true,
-      contains: t.kind === 'request' || t.kind === 'item' ? t.contains ?? '' : '',
-      highOnly: t.kind === 'request' ? !!t.highOnly : false,
-      feed: t.kind === 'item' ? `${t.module}:${t.feed ?? ''}` : '',
-      threads: a.threads,
       autonomy: a.autonomy,
       until: a.until ?? '',
       maxRuns: a.maxRuns,
@@ -110,15 +93,12 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
   };
   const save = async () => {
     if (!form) return;
-    const [module, feed] = form.feed.split(':');
     const trigger =
       form.kind === 'every'
         ? {kind: 'every', minutes: form.minutes}
         : form.kind === 'daily'
           ? {kind: 'daily', at: form.at, weekdays: form.weekdays}
-          : form.kind === 'request'
-            ? {kind: 'request', contains: form.contains, highOnly: form.highOnly}
-            : {kind: 'item', module, feed, contains: form.contains};
+          : {kind: 'request'};
     try {
       const data = await props.api('/automations', {
         id: form.id || undefined,
@@ -126,7 +106,6 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
         prompt: form.prompt,
         cwd: form.cwd,
         trigger,
-        threads: form.threads,
         autonomy: form.autonomy,
         until: form.until,
         maxRuns: form.maxRuns,
@@ -162,7 +141,7 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
   };
 
   const set = (change: Partial<Form>) => setForm(current => (current ? {...current, ...change} : current));
-  const scheduled = form && (form.kind === 'every' || form.kind === 'daily');
+  const inboxTaken = !!list?.some(a => a.trigger.kind === 'request' && a.id !== form?.id);
 
   return (
     <Modal title="Automations" close={props.close} wide>
@@ -188,15 +167,19 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
           </label>
           <label className="lesson-field">
             <span>When</span>
-            <select value={form.kind} onChange={e => set({kind: e.target.value as Trigger['kind'], threads: e.target.value === 'request' || e.target.value === 'item' ? 'item' : 'new'})}>
+            <select value={form.kind} onChange={e => set({kind: e.target.value as Trigger['kind']})}>
+              <option value="request" disabled={inboxTaken}>
+                When new work arrives in the Inbox{inboxTaken ? ' (you have one already)' : ''}
+              </option>
               <option value="daily">Every day at a time</option>
               <option value="every">Every few minutes or hours</option>
-              <option value="request">When a new Inbox request arrives</option>
-              <option value="item" disabled={!feeds.length}>
-                When a new item arrives from a feed{feeds.length ? '' : ' (no feeds yet)'}
-              </option>
             </select>
           </label>
+          <p className="muted automation-hint">
+            {form.kind === 'request'
+              ? 'Muster reads every message sent to you in whole conversations. New work gets its own thread. A reply about work an agent is already doing goes into that thread. Thanks and FYIs start nothing.'
+              : 'Each run starts a new thread.'}
+          </p>
           {form.kind === 'daily' && (
             <div className="automation-row">
               <input type="time" value={form.at} onChange={e => set({at: e.target.value})} aria-label="Time" />
@@ -212,37 +195,6 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
               minutes
             </div>
           )}
-          {form.kind === 'item' && (
-            <label className="lesson-field">
-              <span>Feed</span>
-              <select value={form.feed} onChange={e => set({feed: e.target.value})}>
-                <option value="">Choose…</option>
-                {feeds.map(feed => (
-                  <option key={feed.module + feed.feed} value={`${feed.module}:${feed.feed}`}>
-                    {feed.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {(form.kind === 'request' || form.kind === 'item') && (
-            <div className="automation-row">
-              <input value={form.contains} onChange={e => set({contains: e.target.value})} placeholder="Only when it mentions… (optional)" />
-              {form.kind === 'request' && (
-                <label className="check">
-                  <input type="checkbox" checked={form.highOnly} onChange={e => set({highOnly: e.target.checked})} /> Urgent only
-                </label>
-              )}
-            </div>
-          )}
-          <label className="lesson-field">
-            <span>Threads</span>
-            <select value={form.threads} onChange={e => set({threads: e.target.value as Automation['threads']})}>
-              <option value="new">A new thread for each run</option>
-              <option value="same">One thread for every run</option>
-              {!scheduled && <option value="item">One thread per request or item, with its follow-ups</option>}
-            </select>
-          </label>
           <fieldset className="automation-autonomy">
             <legend>The agent may</legend>
             <label className="check">
@@ -265,7 +217,7 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
           )}
           <div className="lesson-actions">
             <button onClick={() => setForm(null)}>Cancel</button>
-            <button className="primary" onClick={() => void save()} disabled={!form.prompt.trim() || (form.kind === 'item' && !form.feed)}>
+            <button className="primary" onClick={() => void save()} disabled={!form.prompt.trim() || (form.kind === 'request' && inboxTaken)}>
               Save
             </button>
           </div>
@@ -273,8 +225,8 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
       ) : (
         <>
           <p className="muted">
-            Work that starts on a schedule or when something arrives. Each run is a thread like any other, and it shows as waiting
-            when it needs you.
+            Work that starts on a schedule, or when new work arrives in the Inbox. Each run is a thread like any other, and it
+            shows as waiting when it needs you.
           </p>
           <button className="primary" onClick={() => setForm(blank(defaultCwd))}>
             New automation
@@ -288,7 +240,7 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
               {list.map(a => (
                 <li key={a.id} className={'lesson-card' + (a.enabled ? '' : ' retired')}>
                   <div className="lesson-tags">
-                    <span className="lesson-tag">{describe(a.trigger, feeds)}</span>
+                    <span className="lesson-tag">{describe(a.trigger)}</span>
                     <span className="lesson-tag">{a.autonomy === 'act' ? 'Acts' : 'Prepares'}</span>
                     {a.until && <span className="lesson-tag">Until: {a.until.slice(0, 40)}</span>}
                     {!a.enabled && <span className="lesson-tag">Off</span>}
@@ -310,9 +262,11 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
                     </p>
                   )}
                   <div className="lesson-actions">
-                    <button className="primary" onClick={() => void run(a)}>
-                      Run now
-                    </button>
+                    {a.trigger.kind !== 'request' && (
+                      <button className="primary" onClick={() => void run(a)}>
+                        Run now
+                      </button>
+                    )}
                     <button onClick={() => edit(a)}>Edit</button>
                     <button onClick={() => void toggle(a)}>{a.enabled ? 'Turn off' : 'Turn on'}</button>
                     <button className="quiet" onClick={() => void remove(a)}>

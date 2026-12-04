@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -19,7 +19,6 @@ automations.host = {
   hasThread: id => live.has(id),
   send: (thread, text, options) => void sent.push({thread, text, from: options.from}),
   canonicalCwd: cwd => cwd || '/w',
-  modules: () => ['servis-tickets', 'microsoft-teams'],
   lastReply: () => '',
   busy: () => false,
 };
@@ -35,11 +34,11 @@ test('schedules: every N minutes, and daily at a time (optionally weekdays only)
   assert(!due({...base, trigger: {kind: 'daily', at: '09:00', weekdays: true}}, new Date('2026-12-05T10:00:00')), 'Saturday');
 });
 
-test('triggers are checked: sane intervals, HH:MM times, modules that exist', () => {
-  assert.throws(() => checkedTrigger({kind: 'every', minutes: 1}, []), /every 5 minutes/);
-  assert.throws(() => checkedTrigger({kind: 'daily', at: '9am'}, []), /HH:MM/);
-  assert.throws(() => checkedTrigger({kind: 'item', module: 'nope'}, ['servis-tickets']), /module/);
-  assert.deepEqual(checkedTrigger({kind: 'item', module: 'servis-tickets', contains: ''}, ['servis-tickets']), {kind: 'item', module: 'servis-tickets', feed: undefined, contains: undefined});
+test('triggers are checked: sane intervals and HH:MM times', () => {
+  assert.throws(() => checkedTrigger({kind: 'every', minutes: 1}), /every 5 minutes/);
+  assert.throws(() => checkedTrigger({kind: 'daily', at: '9am'}), /HH:MM/);
+  assert.throws(() => checkedTrigger({kind: 'item', module: 'servis-tickets'}), /when it runs/);
+  assert.deepEqual(checkedTrigger({kind: 'request', contains: 'export', highOnly: true}), {kind: 'request'});
 });
 
 test('runs say who started them and how far the agent may go', () => {
@@ -47,38 +46,31 @@ test('runs say who started them and how far the agent may go', () => {
   assert.match(instructions({name: 'Tickets', autonomy: 'prepare'} as any), /Investigate and prepare only.*not change files/);
 });
 
-test('a ticket gets its own thread; a new note on the same ticket goes into that thread', () => {
-  const a = automations.save({name: 'FA tickets', prompt: 'Work the ticket.', trigger: {kind: 'item', module: 'servis-tickets'}, threads: 'item', autonomy: 'act'});
+test('the Inbox automation gives each request its own thread; there is only one Inbox automation', () => {
+  const a = automations.save({name: 'Inbox', prompt: 'Work it.', trigger: {kind: 'request'}, threads: 'same', autonomy: 'act'});
+  assert.equal(automations.list().find(entry => entry.id === a.id)!.threads, 'item', 'thread choice follows the trigger');
+  assert.throws(() => automations.save({name: 'Second', prompt: 'Also.', trigger: {kind: 'request'}}), /already an Inbox automation/);
   sent.length = 0;
-  const item = (id: string, group: string, text: string) => ({module: 'servis-tickets', feed: 'mine', id, group, title: 'SAI-' + group, text, source: 'FA tickets', time: ''});
-  automations.onItems([item('n1', '1482', 'Export drops accounts'), item('n2', '1490', 'Login loop')]);
-  assert.equal(sent.length, 2);
-  assert.notEqual(sent[0].thread, sent[1].thread, 'one thread per ticket');
-  assert.match(sent[0].text, /automation "FA tickets"[\s\S]*Work the ticket\.[\s\S]*SAI-1482[\s\S]*Export drops accounts/);
-  automations.onItems([item('n3', '1482', 'Customer added logs')]);
-  assert.equal(sent[2].thread, sent[0].thread, 'follow-up joins the ticket thread');
-  assert.match(sent[2].text, /^FA tickets: SAI-1482[\s\S]*Customer added logs/);
-  assert.equal(sent[2].from, 'Automation · FA tickets');
+  const first = automations.onRequest({id: 'r1', title: 'Fix the export'}, 'Dana: the export drops accounts');
+  const second = automations.onRequest({id: 'r2', title: 'Approve PR 12'}, 'Sam: PR 12 please');
+  assert(first && second && first !== second, 'one thread per request');
+  assert.match(sent[0].text, /automation "Inbox"[\s\S]*Work it\.[\s\S]*the export drops accounts/);
+  assert.equal(sent[0].from, 'Automation · Inbox');
+  automations.save({...automations.list().find(entry => entry.id === a.id), enabled: false});
+  assert.equal(automations.onRequest({id: 'r3', title: 'Lunch?'}, ''), undefined, 'a paused automation starts nothing');
   automations.remove(a.id);
 });
 
-test('schedules run in a new thread each time or in one shared thread', () => {
-  const shared = automations.save({name: 'Morning', prompt: 'Check failed pipelines.', trigger: {kind: 'daily', at: '09:00'}, threads: 'same', cwd: '/w'});
+test('older automations that watched one feed or shared a thread become an Inbox automation or new threads', () => {
+  const file = path.join(process.env.MUSTER_DATA_DIR!, 'automations.json');
+  const old = (id: string, trigger: any, threads: string) => ({id, name: id, enabled: true, trigger, prompt: 'p', cwd: '/w', threads, autonomy: 'act', maxRuns: 10, created: 1, updated: 1, threadFor: {}, runs: {}});
+  writeFileSync(file, JSON.stringify({automations: [old('teams', {kind: 'item', module: 'microsoft-teams', feed: 'inbox'}, 'same'), old('morning', {kind: 'daily', at: '09:00'}, 'same')]}));
+  const [teams, morning] = automations.list();
+  assert.deepEqual([teams.trigger, teams.threads], [{kind: 'request'}, 'item']);
+  assert.equal(morning.threads, 'new');
   sent.length = 0;
-  automations.fire(shared.id);
-  automations.fire(shared.id);
-  assert.equal(sent[0].thread, sent[1].thread);
-  const fresh = automations.save({name: 'Hourly', prompt: 'Check queue.', trigger: {kind: 'every', minutes: 60}, threads: 'item'});
-  assert.equal(automations.list().find(entry => entry.id === fresh.id)!.threads, 'new', 'a schedule has no items to follow');
-  automations.fire(fresh.id);
-  automations.fire(fresh.id);
-  assert.notEqual(sent[2].thread, sent[3].thread);
-});
-
-test('request automations can be limited to urgent requests or a word', () => {
-  const a = automations.save({name: 'Urgent', prompt: 'Triage it.', trigger: {kind: 'request', highOnly: true, contains: 'export'}, threads: 'item'});
-  assert.deepEqual(automations.onRequest({id: 'r1', title: 'Fix export', summary: '', priority: 'normal'}, ''), []);
-  assert.deepEqual(automations.onRequest({id: 'r2', title: 'Lunch?', summary: '', priority: 'high'}, ''), []);
-  assert.equal(automations.onRequest({id: 'r3', title: 'Fix the export', summary: '', priority: 'high'}, 'msgs').length, 1);
-  automations.remove(a.id);
+  automations.fire(morning.id);
+  automations.fire(morning.id);
+  assert.notEqual(sent[0].thread, sent[1].thread, 'a schedule runs in a new thread each time');
+  writeFileSync(file, JSON.stringify({automations: []}));
 });

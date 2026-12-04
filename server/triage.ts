@@ -8,14 +8,20 @@ import {redact} from './redact.js';
 import {DATA} from './security.js';
 
 // Groups Inbox messages into requests: what someone wants from the owner, with the messages behind it.
-// New messages go to the owner's default Pi model together with the open requests, so a follow-up joins the
-// request it continues. Messages that ask for nothing are kept aside, not dropped.
+// New messages go to the owner's default Pi model by conversation, with the earlier messages around them, the open
+// requests and the agent threads already at work, so a reply joins the request or thread it continues. Messages that
+// ask for nothing are kept aside, not dropped.
 
 const FILE = path.join(DATA, 'modules', 'requests.json');
 const TIMEOUT_MS = 180_000;
 const MAX_NEW = 80;
 const MAX_OPEN = 40;
 const WINDOW_MS = 7 * 86_400_000;
+/** Earlier messages shown from each conversation. */
+const EARLIER = 8;
+
+/** An agent thread the triage may route a conversation into. */
+export type WorkThread = {id: string; title: string; cwd: string; updated: number; working: boolean; last?: string};
 
 export type InboxRequest = {
   id: string;
@@ -51,7 +57,12 @@ export const PROMPT =
   'the work the owner most wants picked up: make each one a task, named after the ticket or work. Only those count. ' +
   'Everything else goes in ignore: thanks, acknowledgements, greetings, small talk, status updates, FYIs, ' +
   'announcements, automated notices, and questions already answered or settled later in the conversation. When in ' +
-  'doubt whether the owner must act, ignore it. Group messages about the same ask into one request, even when they ' +
+  'doubt whether the owner must act, ignore it. Messages come grouped by conversation, with earlier messages for ' +
+  'context. Judge each new message within its whole conversation, never on its own: a short reply such as "Correct", ' +
+  '"yes" or a number answers whatever came before it. A new message that continues an open request goes into that ' +
+  'request, even a short one, when it tells whoever works on it anything: an answer, a confirmation, a correction, a ' +
+  'detail, a file. Only pure thanks or sign-offs on it go in ignore. A new message that continues work one of the ' +
+  'agent threads is already doing goes into a new request with thread set to that T-ref. Group messages about the same ask into one request, even when they ' +
   'are spread over several messages or people, and attach messages that only add detail to it. When a new message ' +
   'continues an open request, add it to that request (and rewrite its title and summary if the ask changed) instead ' +
   'of starting a new one. Titles are imperative ' +
@@ -80,34 +91,91 @@ function save(store: Store) {
 
 const stamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 const oneLine = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max);
+const byTime = (a: InboxItem, b: InboxItem) => Date.parse(a.time) - Date.parse(b.time);
+/** Messages in the same chat or ticket share a conversation. */
+export const conversationOf = (item: InboxItem) => `${item.module}:${item.feed}:${item.group || item.id}`;
+const since = (ms: number) => {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return minutes < 120 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
+};
 
-/** The prompt: open requests, then the new messages, each with a short ref the model answers with. */
-export function buildPrompt(open: InboxRequest[], fresh: InboxItem[], items: Map<string, InboxItem>, forced: Set<string> = new Set()) {
+/** Whether a message's "earlier in the conversation" lines hold anything not already shown, such as the owner's reply. */
+function adds(context: string, shown: InboxItem[]) {
+  let rest = oneLine(context, 4000);
+  for (const item of shown) rest = rest.split(oneLine(item.text, 600)).join(' ').split(`${item.author ?? ''}:`).join(' ');
+  return /[\p{L}\p{N}]/u.test(rest);
+}
+
+/**
+ * The prompt: open requests, agent threads at work, then the new messages by conversation, each conversation with its
+ * earlier messages. New messages get a short ref the model answers with.
+ */
+export function buildPrompt(
+  open: InboxRequest[],
+  fresh: InboxItem[],
+  items: Map<string, InboxItem>,
+  forced: Set<string> = new Set(),
+  threads: WorkThread[] = [],
+  now = Date.now(),
+) {
   const lines: string[] = ['Open requests:'];
   if (!open.length) lines.push('(none)');
+  const inRequest = new Map<string, string>();
   open.forEach((request, index) => {
+    request.items.forEach(key => inRequest.set(key, `R${index + 1}`));
     const last = request.items.map(key => items.get(key)).filter(Boolean).at(-1);
     lines.push(
       `[R${index + 1}] ${request.title} | ${request.summary} | from ${request.people.join(', ') || 'unknown'}` +
+        (request.thread ? ' | an agent thread is on it' : '') +
         (last ? ` | latest: ${last.author ?? 'someone'}: ${oneLine(last.text, 300)}` : ''),
     );
   });
-  lines.push('', 'New messages, oldest first:');
-  fresh.forEach((item, index) => {
+  lines.push('', 'Agent threads at work, not tied to a request:');
+  if (!threads.length) lines.push('(none)');
+  threads.forEach((thread, index) => {
     lines.push(
-      '',
-      `[m${index + 1}] ${stamp(item.time)} UTC | ${item.source} | ${item.place ?? ''}${item.title && item.title !== item.author ? ` | ${item.title}` : ''} | from ${item.author ?? 'someone'}`,
-      item.text.slice(0, 1500),
+      `[T${index + 1}] ${thread.title} | folder ${thread.cwd} | ${thread.working ? 'working now' : 'active ' + since(now - thread.updated)}` +
+        (thread.last ? ` | latest reply: ${oneLine(thread.last, 240)}` : ''),
     );
-    if (item.context) lines.push(`(earlier in the conversation: ${oneLine(item.context, 600)})`);
-    if (forced.has(item.key)) lines.push('(The owner marked this message as a request: put it in one.)');
   });
+  lines.push('', 'New messages by conversation, oldest first. Lines marked "earlier" were sorted before; they are context only.');
+  const refs = new Map(fresh.map((item, index) => [item.key, `m${index + 1}`]));
+  const conversations = new Map<string, InboxItem[]>();
+  for (const item of fresh) conversations.set(conversationOf(item), [...(conversations.get(conversationOf(item)) ?? []), item]);
+  let number = 0;
+  for (const [conversation, list] of conversations) {
+    const first = list[0];
+    lines.push('', `Conversation ${++number}: ${first.source} | ${first.place ?? ''}${first.title && first.title !== first.author ? ` | ${first.title}` : ''}`);
+    const earlier = [...items.values()]
+      .filter(item => conversationOf(item) === conversation && !refs.has(item.key) && item.time < first.time && now - Date.parse(item.time) < WINDOW_MS)
+      .sort(byTime)
+      .slice(-EARLIER);
+    for (const item of earlier) {
+      lines.push(`  earlier ${stamp(item.time)} ${item.author ?? 'someone'}: ${oneLine(item.text, 300)}${inRequest.has(item.key) ? ` (in ${inRequest.get(item.key)})` : ''}`);
+    }
+    const shown = [...earlier];
+    for (const item of list) {
+      // The feed's "earlier in the conversation" lines carry the owner's own replies, which are not Inbox messages.
+      if (item.context && adds(item.context, shown)) lines.push(`  (just before, including the owner's replies: ${oneLine(item.context, 900)})`);
+      lines.push(`[${refs.get(item.key)}] ${stamp(item.time)} UTC | from ${item.author ?? 'someone'}`, item.text.slice(0, 1500));
+      if (forced.has(item.key)) lines.push('(The owner marked this message as a request: put it in one.)');
+      shown.push(item);
+    }
+  }
   return lines.join('\n');
 }
 
 /** Turns the model's answer into request changes. Refs it did not mention are set aside as non-requests. */
 /** Applies the model's grouping; returns new messages that joined a request already being worked on in a thread. */
-export function applyResult(store: Store, result: any, open: InboxRequest[], fresh: InboxItem[], now = Date.now(), forced: Set<string> = new Set()) {
+export function applyResult(
+  store: Store,
+  result: any,
+  open: InboxRequest[],
+  fresh: InboxItem[],
+  now = Date.now(),
+  forced: Set<string> = new Set(),
+  threads: WorkThread[] = [],
+) {
   const followUps: {request: InboxRequest; keys: string[]}[] = [];
   const refs = new Map(fresh.map((item, index) => [`m${index + 1}`, item]));
   const used = new Set<string>();
@@ -140,7 +208,9 @@ export function applyResult(store: Store, result: any, open: InboxRequest[], fre
       existing.updated = now;
     } else {
       const first = fresh.find(item => item.key === keys[0])!;
-      store.requests.push({
+      // A request that continues an agent thread's work is worked there; its messages go in as follow-ups.
+      const thread = /^T\d+$/.test(String(raw?.thread)) ? threads[Number(String(raw.thread).slice(1)) - 1]?.id : undefined;
+      const request: InboxRequest = {
         id: randomUUID(),
         title: fields.title || oneLine(first.text, 80),
         summary: fields.summary,
@@ -151,7 +221,10 @@ export function applyResult(store: Store, result: any, open: InboxRequest[], fre
         status: 'open',
         created: now,
         updated: now,
-      });
+        ...(thread ? {thread} : {}),
+      };
+      store.requests.push(request);
+      if (thread) followUps.push({request, keys});
     }
   }
   // A message the owner marked as a request becomes one even if the model set it aside.
@@ -187,8 +260,10 @@ class Triage {
   running = false;
   /** Called with new messages on a request that already has a thread. */
   onFollowUp?: (request: InboxRequest, items: InboxItem[]) => void;
-  /** Called with each request the grouping created. */
+  /** Called with each request the grouping created that no agent thread has yet. */
   onNewRequest?: (request: InboxRequest, items: InboxItem[]) => void;
+  /** Agent threads at work that are not tied to an open request, newest first. */
+  workThreads?: (linked: Set<string>) => WorkThread[];
   private again = false;
   private timer?: NodeJS.Timeout;
 
@@ -213,20 +288,27 @@ class Triage {
       const forced = new Set(store.forced ?? []);
       const fresh = all
         .filter(item => !handled.has(item.key) && (forced.has(item.key) || Date.now() - Date.parse(item.time) < WINDOW_MS))
-        .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+        .sort(byTime)
         .slice(-MAX_NEW);
       if (!fresh.length) return;
       const open = store.requests.filter(request => request.status === 'open').sort((a, b) => b.updated - a.updated).slice(0, MAX_OPEN);
+      const linked = new Set(open.map(request => request.thread).filter((id): id is string => !!id));
+      let threads: WorkThread[] = [];
+      try {
+        threads = this.workThreads?.(linked) ?? [];
+      } catch {
+        // Without the thread list, conversations can still join requests.
+      }
       let followUps: {request: InboxRequest; keys: string[]}[] = [];
       let created: InboxRequest[] = [];
       try {
-        const result = await ask(buildPrompt(open, fresh, items, forced));
+        const result = await ask(buildPrompt(open, fresh, items, forced, threads));
         // Re-read: the owner may have marked requests done while the model was working.
         store = read();
         const current = open.map(request => store.requests.find(entry => entry.id === request.id) ?? request);
         const known = new Set(store.requests.map(request => request.id));
-        followUps = applyResult(store, result, current, fresh, Date.now(), forced);
-        created = store.requests.filter(request => !known.has(request.id));
+        followUps = applyResult(store, result, current, fresh, Date.now(), forced, threads);
+        created = store.requests.filter(request => !known.has(request.id) && !request.thread);
         store.ok = true;
         store.error = undefined;
       } catch (error: any) {

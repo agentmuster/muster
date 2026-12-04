@@ -18,7 +18,45 @@ test('the prompt lists open requests and new messages with short refs, oldest fi
   const prompt = buildPrompt(open, fresh, new Map([[ 'teams:inbox:1', item(1, 'acme sync failed') ]]) as any);
   assert.match(prompt, /\[R1\] Fix the Acme sync \| 64 users did not sync \| from Dana \| latest: Dana: acme sync failed/);
   assert(prompt.indexOf('[m1]') < prompt.indexOf('[m2]'));
-  assert.match(prompt, /\[m2\] 2026-11-24 10:03 UTC \| Teams .* from Pat\nthanks!/);
+  assert.match(prompt, /Conversation 2: Teams \| \n\[m2\] 2026-11-24 10:03 UTC \| from Pat\nthanks!/);
+});
+
+test('each conversation is shown whole: earlier messages, the owner\'s replies in between, and agent threads at work', () => {
+  const chat = (n: number, text: string, author = 'Dana', context?: string) => ({...item(n, text, author), group: 'chat-dana', place: 'Direct message', context});
+  const open = [{id: 'r1', title: 'Refresh Acme on Dev2', summary: '', people: ['Dana'], items: ['teams:inbox:1'], priority: 'normal', kind: 'task', status: 'open', created: 0, updated: 0, thread: 'x'}] as any;
+  const all = new Map<string, any>([
+    ['teams:inbox:1', chat(1, 'they need a pre prod instance, it just needs a refresh')],
+    ['teams:inbox:2', {...item(2, 'sure, lunch at noon', 'Pat'), group: 'chat-pat'}],
+  ]);
+  const fresh = [
+    chat(3, 'Correct', 'Dana', 'Dana: they need a pre prod instance, it just needs a refresh\nRam: so only Acme, right?'),
+    chat(4, 'only 3 automations will get the impact', 'Dana', 'Dana: Correct'),
+  ];
+  const threads = [{id: 't-priya', title: 'Related list passthrough', cwd: '/w/server', updated: 1000, working: true, last: 'Branch pushed, PR next.'}];
+  const prompt = buildPrompt(open, fresh as any, all, new Set(), threads, 2000);
+  assert.match(prompt, /\[R1\] Refresh Acme on Dev2 .*an agent thread is on it/);
+  assert.match(prompt, /\[T1\] Related list passthrough \| folder \/w\/server \| working now \| latest reply: Branch pushed, PR next\./);
+  assert.match(prompt, /Conversation 1: Teams \| Direct message\n  earlier 2026-11-24 10:01 Dana: they need a pre prod instance, it just needs a refresh \(in R1\)\n/);
+  assert.doesNotMatch(prompt, /lunch/, 'other conversations stay out');
+  assert.match(prompt, /\(just before, including the owner's replies: .*Ram: so only Acme, right\?\)\n\[m1\] .*\nCorrect/);
+  assert.equal(prompt.match(/just before/g)!.length, 1, 'context that only repeats shown messages is left out');
+  assert.equal(prompt.match(/Conversation \d/g)!.length, 1, 'both new messages are one conversation');
+});
+
+test('a new request that continues an agent thread\'s work goes to that thread instead of starting a new one', () => {
+  const threads = [{id: 't-acme', title: 'Acme refresh', cwd: '/w', updated: 0, working: false}];
+  const store = {requests: [] as any[], triaged: [] as string[], ignored: [] as string[]};
+  const fresh = [item(8, 'here is the SQL for the env swap', 'Dana'), item(9, 'can you review PR 12?', 'Sam')];
+  const followUps = applyResult(store as any, {
+    requests: [
+      {request: 'new', thread: 'T1', title: 'Run the env-swap SQL after the refresh', summary: '', people: ['Dana'], priority: 'normal', kind: 'task', items: ['m1']},
+      {request: 'new', thread: 'T7', title: 'Review PR 12', summary: '', people: ['Sam'], priority: 'normal', kind: 'review', items: ['m2']},
+    ],
+    ignore: [],
+  }, [], fresh as any, 4000, new Set(), threads);
+  assert.equal(store.requests[0].thread, 't-acme');
+  assert.equal(store.requests[1].thread, undefined, 'an unknown T-ref starts fresh');
+  assert.deepEqual(followUps.map(f => [f.request.thread, f.keys]), [['t-acme', ['teams:inbox:8']]]);
 });
 
 test('model answers become requests: follow-ups join open ones, non-requests and skipped messages are set aside', () => {

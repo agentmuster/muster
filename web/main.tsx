@@ -2810,7 +2810,7 @@ function App() {
                     }}
                   >
                     Automations
-                    <small>Work that starts on a schedule, or when a request or ticket arrives</small>
+                    <small>Work that starts on a schedule, or when new work arrives in the Inbox</small>
                   </button>
                   <button className="menu-item" onClick={() => void toggleNotify()}>
                     {notify ? 'Turn off notifications' : 'Turn on notifications'}
@@ -2916,6 +2916,11 @@ function App() {
               promote={key => void api('/inbox/promote', {key}).then(data => setInbox(fillInbox(data))).catch(report)}
               markRequest={markRequest}
               start={startFromInbox}
+              automate={request =>
+                api(`/inbox/requests/${request.id}/automate`, {})
+                  .then(data => setInbox(fillInbox(data)))
+                  .catch(report)
+              }
               openThread={(id, prefill) => void openById(id, prefill)}
               openLearnings={() => setPanel('learnings')}
             />

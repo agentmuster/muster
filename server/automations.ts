@@ -6,18 +6,17 @@ import {askWithTool} from './oneshot.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
 
-// Automations: work that starts without the owner typing. A trigger (a schedule, a new Inbox request, or a new item
-// from a module feed such as FA tickets) starts a Pi run in a thread, with the automation's prompt and the event's
-// details. Threads are ordinary threads, so they show as waiting when they need the owner. An optional condition
-// keeps a thread going until a separate model judges it met, up to a run limit.
+// Automations: work that starts without the owner typing. A schedule starts a run in a new thread each time. An Inbox
+// automation starts one thread per new piece of work the Inbox finds (a request), and later messages on that work go
+// into the same thread. Threads are ordinary threads, so they show as waiting when they need the owner. An optional
+// condition keeps a thread going until a separate model judges it met, up to a run limit.
 
 const FILE = path.join(DATA, 'automations.json');
 
 export type Trigger =
   | {kind: 'every'; minutes: number}
   | {kind: 'daily'; at: string; weekdays?: boolean}
-  | {kind: 'request'; contains?: string; highOnly?: boolean}
-  | {kind: 'item'; module: string; feed?: string; contains?: string};
+  | {kind: 'request'};
 
 export type Automation = {
   id: string;
@@ -28,8 +27,8 @@ export type Automation = {
   cwd: string;
   model?: string;
   thinking?: string;
-  /** new: a thread per run; same: one thread for every run; item: a thread per request or item, follow-ups included. */
-  threads: 'new' | 'same' | 'item';
+  /** Set from the trigger: new, a thread per scheduled run; item, a thread per Inbox request with its follow-ups. */
+  threads: 'new' | 'item';
   /** prepare: investigate and draft only; act: may branch, commit and open PRs, never merge, deploy or message people. */
   autonomy: 'prepare' | 'act';
   /** Keep going until this holds, judged by a separate model after each run. */
@@ -40,7 +39,7 @@ export type Automation = {
   lastRun?: number;
   lastThread?: string;
   lastError?: string;
-  /** Thread for each item or request (and "*" for one shared thread), and how many runs each has had. */
+  /** Thread for each request, and how many runs each thread has had. */
   threadFor: Record<string, string>;
   runs: Record<string, number>;
 };
@@ -54,16 +53,24 @@ export type Host = {
   /** Queues a message that runs as soon as the thread is free. */
   send: (thread: string, text: string, options: {model?: string; thinking?: string; from: string}) => void;
   canonicalCwd: (cwd: string) => string;
-  modules: () => string[];
   /** The last thing the agent said in a thread, for judging a "until" condition. */
   lastReply: (thread: string) => string;
   /** Whether a thread has a run or queued automation message already. */
   busy: (thread: string) => boolean;
 };
 
+const threadsFor = (trigger: Trigger): Automation['threads'] => (trigger.kind === 'request' ? 'item' : 'new');
+
+/** Older automations could watch one feed, filter requests or share threads; they now take the Inbox's work as it comes. */
+function upgraded(automation: any): Automation {
+  const kind = automation.trigger?.kind;
+  const trigger: Trigger = kind === 'item' || kind === 'request' ? {kind: 'request'} : automation.trigger;
+  return {...automation, trigger, threads: threadsFor(trigger)};
+}
+
 function read(): Automation[] {
   try {
-    return JSON.parse(readFileSync(FILE, 'utf8')).automations ?? [];
+    return (JSON.parse(readFileSync(FILE, 'utf8')).automations ?? []).map(upgraded);
   } catch {
     return [];
   }
@@ -77,7 +84,7 @@ function save(list: Automation[]) {
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
 /** Checks a trigger from the panel. */
-export function checkedTrigger(raw: any, modules: string[]): Trigger {
+export function checkedTrigger(raw: any): Trigger {
   const fail = (message: string) => {
     throw Object.assign(new Error(message), {status: 400});
   };
@@ -92,12 +99,7 @@ export function checkedTrigger(raw: any, modules: string[]): Trigger {
       return {kind: 'daily', at: String(raw.at), weekdays: raw.weekdays === true};
     }
     case 'request':
-      return {kind: 'request', contains: clean(raw.contains, 120) || undefined, highOnly: raw.highOnly === true};
-    case 'item': {
-      const module = clean(raw.module, 80);
-      if (!modules.includes(module)) fail('Choose a module with a feed.');
-      return {kind: 'item', module, feed: clean(raw.feed, 80) || undefined, contains: clean(raw.contains, 120) || undefined};
-    }
+      return {kind: 'request'};
   }
   return fail('Choose when it runs.');
 }
@@ -163,16 +165,20 @@ class Automations {
     const prompt = clean(input?.prompt, 4000);
     if (!prompt) throw Object.assign(new Error('Write what the agent should do.'), {status: 400});
     const now = Date.now();
+    const trigger = checkedTrigger(input?.trigger);
+    if (trigger.kind === 'request' && list.some(entry => entry.id !== existing?.id && entry.trigger.kind === 'request')) {
+      throw Object.assign(new Error('There is already an Inbox automation. Change that one instead.'), {status: 400});
+    }
     const automation: Automation = {
       id: existing?.id ?? randomUUID(),
       name: clean(input?.name, 80) || prompt.split('\n')[0].slice(0, 60),
       enabled: input?.enabled !== false,
-      trigger: checkedTrigger(input?.trigger, this.host.modules()),
+      trigger,
       prompt,
       cwd: this.host.canonicalCwd(String(input?.cwd || '')),
       model: clean(input?.model, 120) || undefined,
       thinking: clean(input?.thinking, 20) || undefined,
-      threads: ['new', 'same', 'item'].includes(input?.threads) ? input.threads : 'new',
+      threads: threadsFor(trigger),
       autonomy: input?.autonomy === 'prepare' ? 'prepare' : 'act',
       until: clean(input?.until, 1000) || undefined,
       maxRuns: Math.min(50, Math.max(1, Math.round(Number(input?.maxRuns) || 10))),
@@ -183,10 +189,6 @@ class Automations {
       threadFor: existing?.threadFor ?? {},
       runs: existing?.runs ?? {},
     };
-    if (automation.trigger.kind === 'every' || automation.trigger.kind === 'daily') {
-      // A schedule keeps one thread or makes a new one each time; "per item" needs items.
-      if (automation.threads === 'item') automation.threads = 'new';
-    }
     const next = existing ? list.map(entry => (entry.id === automation.id ? automation : entry)) : [...list, automation];
     save(next);
     return automation;
@@ -203,12 +205,10 @@ class Automations {
     const list = read();
     const automation = list.find(entry => entry.id === id);
     if (!automation) throw Object.assign(new Error('No such automation.'), {status: 404});
-    const key = automation.threads === 'item' && event ? event.key : automation.threads === 'same' ? '*' : '';
+    const key = automation.threads === 'item' && event ? event.key : '';
     let thread = key ? automation.threadFor[key] : undefined;
     const followUp = !!thread && host.hasThread(thread);
     try {
-      // A shared thread that is still busy with this automation's last run skips this one.
-      if (followUp && !event && host.busy(thread!)) return thread;
       if (!followUp) {
         const stamp = new Date().toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
         thread = host.createThread(automation.cwd, `${automation.name}: ${event?.title || stamp}`.slice(0, 90), {id: automation.id, name: automation.name});
@@ -232,40 +232,10 @@ class Automations {
     return thread;
   }
 
-  /** A new Inbox request: automations that watch requests start on it. Returns the threads started. */
-  onRequest(request: {id: string; title: string; summary: string; priority: string}, text: string) {
-    const started: string[] = [];
-    for (const automation of this.list()) {
-      const trigger = automation.trigger;
-      if (!automation.enabled || trigger.kind !== 'request') continue;
-      if (trigger.highOnly && request.priority !== 'high') continue;
-      if (trigger.contains && !(request.title + ' ' + request.summary + ' ' + text).toLowerCase().includes(trigger.contains.toLowerCase())) continue;
-      const thread = this.fire(automation.id, {key: 'request:' + request.id, title: request.title, text});
-      if (thread) started.push(thread);
-    }
-    return started;
-  }
-
-  /** New items from a module feed, such as FA tickets: one thread per item group (a ticket), follow-ups included. */
-  onItems(items: {module: string; feed: string; id: string; group?: string; title: string; text: string; author?: string; source: string; url?: string; time: string}[]) {
-    for (const automation of this.list()) {
-      const trigger = automation.trigger;
-      if (!automation.enabled || trigger.kind !== 'item') continue;
-      const matching = items.filter(
-        item =>
-          item.module === trigger.module &&
-          (!trigger.feed || item.feed === trigger.feed) &&
-          (!trigger.contains || (item.title + ' ' + item.text).toLowerCase().includes(trigger.contains.toLowerCase())),
-      );
-      const groups = new Map<string, typeof matching>();
-      for (const item of matching) groups.set(item.group || item.id, [...(groups.get(item.group || item.id) ?? []), item]);
-      for (const [group, list] of groups) {
-        const text = list
-          .map(item => `${item.source}: ${item.title}${item.author ? ` (from ${item.author})` : ''}${item.url ? `\n${item.url}` : ''}\n\n${item.text}`)
-          .join('\n\n---\n\n');
-        this.fire(automation.id, {key: `${trigger.module}:${group}`, title: list[0].title, text});
-      }
-    }
+  /** New work in the Inbox: the Inbox automation, if there is one, starts a thread on it. Returns that thread. */
+  onRequest(request: {id: string; title: string}, text: string) {
+    const automation = this.list().find(entry => entry.enabled && entry.trigger.kind === 'request');
+    return automation ? this.fire(automation.id, {key: 'request:' + request.id, title: request.title, text}) : undefined;
   }
 
   /**
