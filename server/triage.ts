@@ -36,14 +36,19 @@ type Store = {
   triaged: string[];
   /** Item keys that ask nothing of the owner. */
   ignored: string[];
+  /** Item keys the owner marked as requests; the next grouping must put each one in a request. */
+  forced?: string[];
   lastAt?: number;
   ok?: boolean;
   error?: string;
 };
 
-const PROMPT =
+export const PROMPT =
   'You sort messages sent to the owner in work chat apps into requests. A request is something someone needs the ' +
-  'owner to do or answer: a task, a request for help, a question, a decision, a review or approval. Only those count. ' +
+  'owner to do or answer: a task, a request for help, a question, a decision, a review or approval. A message that ' +
+  'hands the owner work also counts, even without a question: a ticket, bug or enhancement request logged or assigned ' +
+  'for them, details or screenshots added for them to pick up, or work passed to them to handle. These hand-offs are ' +
+  'the work the owner most wants picked up: make each one a task, named after the ticket or work. Only those count. ' +
   'Everything else goes in ignore: thanks, acknowledgements, greetings, small talk, status updates, FYIs, ' +
   'announcements, automated notices, and questions already answered or settled later in the conversation. When in ' +
   'doubt whether the owner must act, ignore it. Group messages about the same ask into one request, even when they ' +
@@ -58,7 +63,7 @@ const PROMPT =
 function read(): Store {
   try {
     const raw = JSON.parse(readFileSync(FILE, 'utf8'));
-    return {requests: raw.requests ?? [], triaged: raw.triaged ?? [], ignored: raw.ignored ?? [], lastAt: raw.lastAt, ok: raw.ok, error: raw.error};
+    return {requests: raw.requests ?? [], triaged: raw.triaged ?? [], ignored: raw.ignored ?? [], forced: raw.forced ?? [], lastAt: raw.lastAt, ok: raw.ok, error: raw.error};
   } catch {
     return {requests: [], triaged: [], ignored: []};
   }
@@ -77,7 +82,7 @@ const stamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 const oneLine = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** The prompt: open requests, then the new messages, each with a short ref the model answers with. */
-export function buildPrompt(open: InboxRequest[], fresh: InboxItem[], items: Map<string, InboxItem>) {
+export function buildPrompt(open: InboxRequest[], fresh: InboxItem[], items: Map<string, InboxItem>, forced: Set<string> = new Set()) {
   const lines: string[] = ['Open requests:'];
   if (!open.length) lines.push('(none)');
   open.forEach((request, index) => {
@@ -95,13 +100,14 @@ export function buildPrompt(open: InboxRequest[], fresh: InboxItem[], items: Map
       item.text.slice(0, 1500),
     );
     if (item.context) lines.push(`(earlier in the conversation: ${oneLine(item.context, 600)})`);
+    if (forced.has(item.key)) lines.push('(The owner marked this message as a request: put it in one.)');
   });
   return lines.join('\n');
 }
 
 /** Turns the model's answer into request changes. Refs it did not mention are set aside as non-requests. */
 /** Applies the model's grouping; returns new messages that joined a request already being worked on in a thread. */
-export function applyResult(store: Store, result: any, open: InboxRequest[], fresh: InboxItem[], now = Date.now()) {
+export function applyResult(store: Store, result: any, open: InboxRequest[], fresh: InboxItem[], now = Date.now(), forced: Set<string> = new Set()) {
   const followUps: {request: InboxRequest; keys: string[]}[] = [];
   const refs = new Map(fresh.map((item, index) => [`m${index + 1}`, item]));
   const used = new Set<string>();
@@ -148,6 +154,24 @@ export function applyResult(store: Store, result: any, open: InboxRequest[], fre
       });
     }
   }
+  // A message the owner marked as a request becomes one even if the model set it aside.
+  for (const [ref, item] of refs) {
+    if (!forced.has(item.key) || used.has(ref)) continue;
+    used.add(ref);
+    store.requests.push({
+      id: randomUUID(),
+      title: oneLine(item.text, 80),
+      summary: '',
+      people: item.author ? [item.author] : [],
+      items: [item.key],
+      priority: 'normal',
+      kind: 'task',
+      status: 'open',
+      created: now,
+      updated: now,
+    });
+  }
+  store.forced = (store.forced ?? []).filter(key => !fresh.some(item => item.key === key));
   store.ignored.push(...take(result?.ignore));
   // Anything the model left out is set aside with the other non-requests, where the owner can still see it.
   for (const [ref, item] of refs) if (!used.has(ref)) store.ignored.push(item.key);
@@ -186,8 +210,9 @@ class Triage {
       const all = modules.allItems();
       const items = new Map(all.map(item => [item.key, item]));
       const handled = new Set([...store.triaged, ...store.ignored]);
+      const forced = new Set(store.forced ?? []);
       const fresh = all
-        .filter(item => !handled.has(item.key) && Date.now() - Date.parse(item.time) < WINDOW_MS)
+        .filter(item => !handled.has(item.key) && (forced.has(item.key) || Date.now() - Date.parse(item.time) < WINDOW_MS))
         .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
         .slice(-MAX_NEW);
       if (!fresh.length) return;
@@ -195,12 +220,12 @@ class Triage {
       let followUps: {request: InboxRequest; keys: string[]}[] = [];
       let created: InboxRequest[] = [];
       try {
-        const result = await ask(buildPrompt(open, fresh, items));
+        const result = await ask(buildPrompt(open, fresh, items, forced));
         // Re-read: the owner may have marked requests done while the model was working.
         store = read();
         const current = open.map(request => store.requests.find(entry => entry.id === request.id) ?? request);
         const known = new Set(store.requests.map(request => request.id));
-        followUps = applyResult(store, result, current, fresh);
+        followUps = applyResult(store, result, current, fresh, Date.now(), forced);
         created = store.requests.filter(request => !known.has(request.id));
         store.ok = true;
         store.error = undefined;
@@ -249,10 +274,21 @@ class Triage {
       .slice(0, 150);
     return {
       requests,
-      pending: all.filter(item => !handled.has(item.key) && Date.now() - Date.parse(item.time) < WINDOW_MS).length,
+      pending: all.filter(item => !handled.has(item.key) && (store.forced?.includes(item.key) || Date.now() - Date.parse(item.time) < WINDOW_MS)).length,
       ignored: store.ignored.filter(key => items.has(key)),
       triage: {running: this.running, lastAt: store.lastAt, ok: store.ok, error: store.error},
     };
+  }
+
+  /** The owner says a set-aside message is a request after all: it is grouped again, and must land in a request. */
+  promote(key: unknown) {
+    const store = read();
+    if (typeof key !== 'string' || !store.ignored.includes(key)) throw Object.assign(new Error('That message is not in Other messages.'), {status: 404});
+    store.ignored = store.ignored.filter(entry => entry !== key);
+    store.triaged = store.triaged.filter(entry => entry !== key);
+    store.forced = [...new Set([...(store.forced ?? []), key])];
+    save(store);
+    this.schedule(0);
   }
 
   /** Marks a request done (its messages read) or open again, and records a session started from it. */

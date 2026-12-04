@@ -3757,3 +3757,9 @@ img.mark {
   color: #c9f28d;
   overflow-wrap: anywhere;
 }
+
+.inbox-promote {
+  align-self: flex-start;
+  margin-top: 4px;
+  color: var(--accent);
+}

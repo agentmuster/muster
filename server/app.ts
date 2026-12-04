@@ -962,6 +962,16 @@ app.post('/api/inbox/refresh', (_req, res) => {
   res.json(inboxView());
 });
 
+// The owner moves a message from Other messages into a request; grouping starts at once.
+app.post('/api/inbox/promote', (req, res, next) => {
+  try {
+    triage.promote(req.body?.key);
+    res.json(inboxView());
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Groups messages into requests again now, for messages that have not been grouped.
 app.post('/api/inbox/regroup', (_req, res) => {
   triage.schedule(0);

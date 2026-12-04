@@ -90,7 +90,7 @@ export function requestPrefill(request: InboxRequest, messages: InboxItem[]) {
   return lines.join('\n');
 }
 
-function Message({item}: {item: InboxItem}) {
+function Message({item, promote}: {item: InboxItem; promote?: () => void}) {
   return (
     <li className="inbox-message">
       <span className="inbox-meta">
@@ -104,6 +104,11 @@ function Message({item}: {item: InboxItem}) {
         )}
       </span>
       <span className="inbox-text">{item.text}</span>
+      {promote && (
+        <button className="quiet inbox-promote" onClick={promote} title="Group this message into a request">
+          Make request
+        </button>
+      )}
     </li>
   );
 }
@@ -113,6 +118,8 @@ export function InboxList(props: {
   refresh: () => void;
   regroup: () => void;
   markRequest: (id: string, change: {status?: 'open' | 'done'}) => void;
+  /** Moves a set-aside message into a request. */
+  promote?: (key: string) => void;
   start: (request: InboxRequest, messages: InboxItem[]) => Promise<void>;
   /** prefill: the request, for a linked thread that has no messages yet. */
   openThread: (id: string, prefill?: string) => void;
@@ -279,7 +286,7 @@ export function InboxList(props: {
           </summary>
           <ul className="inbox-messages">
             {ignored.slice(0, 60).map(item => (
-              <Message key={item.key} item={item} />
+              <Message key={item.key} item={item} promote={props.promote ? () => props.promote!(item.key) : undefined} />
             ))}
           </ul>
         </details>

@@ -2913,6 +2913,7 @@ function App() {
               data={inbox}
               refresh={() => void api('/inbox/refresh', {}).then(data => setInbox(fillInbox(data))).catch(report)}
               regroup={() => void api('/inbox/regroup', {}).then(data => setInbox(fillInbox(data))).catch(report)}
+              promote={key => void api('/inbox/promote', {key}).then(data => setInbox(fillInbox(data))).catch(report)}
               markRequest={markRequest}
               start={startFromInbox}
               openThread={(id, prefill) => void openById(id, prefill)}

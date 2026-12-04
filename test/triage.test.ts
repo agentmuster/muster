@@ -61,3 +61,18 @@ test('new messages on a request that has a thread are reported as follow-ups for
   }, open as any, fresh as any, 2000);
   assert.deepEqual(followUps.map(f => [f.request.id, f.keys]), [['r1', ['teams:inbox:3']]], 'only the request with a thread');
 });
+
+test('a message the owner marks as a request is grouped again and becomes one even if the model sets it aside', () => {
+  const fresh = [item(6, 'ER and related ticket have been logged, details in the ticket', 'Priya'), item(7, 'thanks!', 'Pat')];
+  const forced = new Set(['teams:inbox:6']);
+  const prompt = buildPrompt([], fresh as any, new Map() as any, forced);
+  assert.match(prompt, /ticket have been logged, details in the ticket\n\(The owner marked this message as a request: put it in one\.\)/);
+  assert.doesNotMatch(prompt, /thanks!\n\(The owner marked/);
+  const store = {requests: [] as any[], triaged: [] as string[], ignored: [] as string[], forced: ['teams:inbox:6']};
+  applyResult(store as any, {requests: [], ignore: ['m1', 'm2']}, [], fresh as any, 3000, forced);
+  assert.equal(store.requests.length, 1);
+  assert.deepEqual(store.requests[0].items, ['teams:inbox:6']);
+  assert.deepEqual(store.requests[0].people, ['Priya']);
+  assert.deepEqual(store.ignored, ['teams:inbox:7'], 'only the thanks stays aside');
+  assert.deepEqual(store.forced, [], 'the mark is used once');
+});
