@@ -32,6 +32,10 @@ The tests use a fake Pi process, synthetic transcripts and a fake browser endpoi
 
 Integrations with other services belong in modules, not in the core app. See the Modules section of the README for the manifest and the module API.
 
+## License
+
+By opening a pull request you agree that your contribution is licensed under the project's license: FSL-1.1-MIT for the app, MIT for `packages/module-sdk`.
+
 ## Conduct
 
 Be kind and assume good intent. This project follows the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). Report problems privately through the repository's Security tab or to a maintainer listed on GitHub.

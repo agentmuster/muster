@@ -2,7 +2,7 @@
   "name": "agentmuster",
   "version": "0.1.0",
   "description": "One app for all your coding agents and their sessions: search Pi, Claude Code and Codex history, run Pi threads from your phone, and take over the browser when an agent needs you.",
-  "license": "MIT",
+  "license": "FSL-1.1-MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/agentmuster/muster.git"

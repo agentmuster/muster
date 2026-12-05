@@ -3,7 +3,7 @@
   "productName": "Muster",
   "version": "0.1.0",
   "description": "Muster in your menu bar: notifications when an agent needs you, and Muster in its own window.",
-  "license": "MIT",
+  "license": "FSL-1.1-MIT",
   "author": "Rampradeep Dodda <rampradeep.d@gmail.com>",
   "homepage": "https://agentmuster.io",
   "private": true,

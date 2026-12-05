@@ -2,7 +2,7 @@
 
 A workspace for your coding agents: their history and your work queue, in one place. Muster indexes every Claude Code, Codex and Pi session on your computer, so you and your agents can find what was decided last week and carry on from there. Teams requests, tickets and pull requests land beside them, and automations can work them for you. A coach, a second model, watches each run and brings in your skills and lessons at the right step. All of it works from your phone.
 
-[agentmuster.io](https://agentmuster.io) · [Modules](https://github.com/agentmuster/muster-modules) · MIT
+[agentmuster.io](https://agentmuster.io) · [Modules](https://github.com/agentmuster/muster-modules) · [Source available](#license)
 
 <picture>
   <source srcset="docs/images/overview.webp" media="(prefers-reduced-motion: reduce)">
@@ -89,4 +89,8 @@ Modules connect Muster to other services: Bitbucket pull requests and pipelines 
 
 ## License
 
-MIT. See `LICENSE`. To report a security problem, see `SECURITY.md`.
+Muster is source available under the [Functional Source License, MIT Future License](LICENSE) (FSL-1.1-MIT). You can use it, change it and run it at work for free, but you can't offer it, or something with the same features, as a commercial product or service. Each version becomes MIT two years after its release.
+
+Code published up to commit `9ac9c65` stays under MIT. The module SDK in `packages/module-sdk` and the modules in [muster-modules](https://github.com/agentmuster/muster-modules) stay MIT, so you can license your own modules however you like.
+
+To report a security problem, see `SECURITY.md`.
