@@ -272,6 +272,97 @@ test('a module reaches the Composio CLI only when its manifest lists the connect
   }
 });
 
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+
+test('pictures in feed items are saved as uploads: only real images, at most six, and kept when the item is edited', async () => {
+  const dir = path.join(local, 'pictures');
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, 'muster-module.json'), JSON.stringify({
+    id: 'pictures', name: 'Pictures', version: '1.0.0', apiVersion: 1, entry: './index.mjs', network: [],
+    settings: [], feeds: [{id: 'chat', title: 'Chat'}],
+  }));
+  writeFileSync(path.join(dir, 'index.mjs'), `const png = '${PNG}';
+export default {feeds: {chat: {
+  async list(ctx, state) {
+    const fake = Buffer.from('<html>not an image</html>').toString('base64');
+    if (!state) return {state: 1, items: [
+      {id: 'shot', title: 'Dana', text: 'can you help\\n\\nimage', time: '2026-12-05T00:02:00Z', images: [{data: fake}, ...Array(8).fill({data: png, mimeType: 'image/png'})]},
+      {id: 'plain', title: 'Dana', text: 'thanks', time: '2026-12-05T00:03:00Z', images: 'nope'},
+      // Large screenshots make a result of several MB: it must reach Muster whole before the module process exits.
+      {id: 'big', title: 'Dana', text: 'full-page screenshots', time: '2026-12-05T00:04:00Z', images: Array(3).fill({data: Buffer.concat([Buffer.from(png, 'base64'), Buffer.alloc(3 * 1024 * 1024)]).toString('base64')})},
+    ]};
+    return {state: 2, items: [{id: 'shot', title: 'Dana', text: 'can you help (edited)', time: '2026-12-05T00:02:00Z'}]};
+  },
+}}};`);
+  const modules = new Modules([local]);
+  modules.save('pictures', {enabled: true});
+  const manifest = modules.manifests.get('pictures')!;
+  await modules.pollFeed(manifest, manifest.feeds[0]);
+  let shot = modules.inbox().items.find(item => item.id === 'shot')!;
+  assert.equal(shot.images?.length, 6, 'the non-image is dropped and the rest capped at six');
+  for (const link of shot.images!) {
+    assert.match(link, /^\/api\/uploads\/[a-f0-9-]{36}\.png$/);
+    assert.equal(statSync(path.join(data, 'uploads', link.split('/').pop()!)).mode & 0o777, 0o600);
+  }
+  assert.equal(modules.inbox().items.find(item => item.id === 'plain')!.images, undefined);
+  const big = modules.inbox().items.find(item => item.id === 'big')!;
+  assert.equal(big.images?.length, 3, 'a result of several MB arrives whole');
+  assert(statSync(path.join(data, 'uploads', big.images![0].split('/').pop()!)).size > 3 * 1024 * 1024);
+  assert(!readFileSync(path.join(data, 'modules', 'inbox.json'), 'utf8').includes(PNG), 'image data is not kept in the Inbox file');
+  await modules.pollFeed(manifest, manifest.feeds[0]);
+  shot = modules.inbox().items.find(item => item.id === 'shot')!;
+  assert.equal(shot.text, 'can you help (edited)');
+  assert.equal(shot.images?.length, 6, 'an edit keeps the saved images');
+  modules.save('pictures', {enabled: false});
+});
+
+test('composio binary calls return the file Composio links to, fetched by Muster rather than the module', async () => {
+  const files = createServer((req, res) => {
+    if (req.url === '/shot.png') return void res.writeHead(200, {'content-type': 'application/octet-stream'}).end(Buffer.from(PNG, 'base64'));
+    res.writeHead(404).end();
+  });
+  await new Promise<void>(resolve => files.listen(0, '127.0.0.1', resolve));
+  const filesBase = `http://127.0.0.1:${(files.address() as AddressInfo).port}`;
+  const bin = path.join(root, 'bin-binary');
+  mkdirSync(bin);
+  // The fake CLI answers a hostedContents URL with a download link, and anything else with a Graph error.
+  writeFileSync(path.join(bin, 'composio'), `#!/bin/sh
+case "$2" in
+  */hostedContents/*) printf '{"status":200,"binary_data":{"url":"${filesBase}/shot.png","content_type":"image/png","size":68}}' ;;
+  *) printf '{"status":404,"error":{"code":"NotFound","message":"Item not found"}}' ;;
+esac
+`, {mode: 0o755});
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath}`;
+  try {
+    const dir = path.join(local, 'binary-feed');
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'muster-module.json'), JSON.stringify({
+      id: 'binary-feed', name: 'Binary feed', version: '1.0.0', apiVersion: 1, entry: './index.mjs', network: ['graph.microsoft.com'],
+      connectors: ['composio'], settings: [], feeds: [{id: 'inbox', title: 'Inbox'}],
+    }));
+    writeFileSync(path.join(dir, 'index.mjs'), `export default {feeds: {inbox: {
+      async list(ctx) {
+        const file = await ctx.composio('https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/h/$value', {toolkit: 'microsoft_teams', binary: true});
+        const missing = await ctx.composio('https://graph.microsoft.com/v1.0/chats/c/messages/2/hostedContents', {toolkit: 'microsoft_teams', binary: true}).then(() => 'no error', error => error.message);
+        return {items: [{id: 'x', title: 'x', text: file.contentType + ' ' + file.size + ' | ' + missing, time: '2026-12-05T00:02:00Z', images: [{data: file.data}]}]};
+      },
+    }}};`);
+    const modules = new Modules([local]);
+    modules.save('binary-feed', {enabled: true});
+    const manifest = modules.manifests.get('binary-feed')!;
+    await modules.pollFeed(manifest, manifest.feeds[0]);
+    const item = modules.inbox().items.find(entry => entry.module === 'binary-feed');
+    assert(item, JSON.stringify(modules.inbox().feeds.find(feed => feed.module === 'binary-feed')));
+    assert.equal(item!.text, `image/png ${Buffer.from(PNG, 'base64').length} | No file from graph.microsoft.com: Item not found`);
+    assert.equal(item!.images?.length, 1);
+    modules.save('binary-feed', {enabled: false});
+  } finally {
+    process.env.PATH = previousPath;
+    files.close();
+  }
+});
+
 test('modules can give the agent tools; only enabled modules offer them and reserved names are refused', async () => {
   const dir = path.join(local, 'tooly');
   mkdirSync(dir);

@@ -6,6 +6,7 @@ import path from 'node:path';
 import {writePrivate} from './account.js';
 import {redact} from './redact.js';
 import {DATA} from './security.js';
+import {saveToolImage} from './uploads.js';
 import {validTemplate, type LinkTemplate} from '../shared/pr-links.js';
 
 // Modules add integrations without changing Muster: actions the owner runs from the Actions panel (with a
@@ -66,6 +67,8 @@ export type InboxItem = {
   added: number;
   /** The thread started from it. */
   thread?: string;
+  /** Pictures in it, such as pasted screenshots, as signed-in links to saved uploads. */
+  images?: string[];
 };
 type FeedStatus = {lastAt?: number; ok?: boolean; error?: string; running?: boolean; added?: number};
 type InboxStore = {items: InboxItem[]; state: Record<string, unknown>; status: Record<string, FeedStatus>};
@@ -657,11 +660,25 @@ export class Modules {
         const itemKey = `${key}:${item.id}`;
         const old = known.get(itemKey);
         if (old) {
-          // Edited in the source: keep the owner's read state and thread link.
+          // Edited in the source: keep the owner's read state, thread link and saved images.
           Object.assign(old, item, {read: old.read || item.read === true});
+          if (!old.images?.length) {
+            const images = feedImages(raw.images);
+            if (images.length) old.images = images;
+          }
           continue;
         }
-        const entry: InboxItem = {...item, key: itemKey, module: manifest.id, feed: feed.id, source: feed.title, read: item.read === true, added: Date.now()};
+        const images = feedImages(raw.images);
+        const entry: InboxItem = {
+          ...item,
+          key: itemKey,
+          module: manifest.id,
+          feed: feed.id,
+          source: feed.title,
+          read: item.read === true,
+          added: Date.now(),
+          ...(images.length ? {images} : {}),
+        };
         store.items.push(entry);
         known.set(itemKey, entry);
         fresh.push(entry);
@@ -734,6 +751,20 @@ export class Modules {
     }
     this.saveInbox(store);
   }
+}
+
+const MAX_ITEM_IMAGES = 6;
+
+/** Saves a feed item's pictures with the chat uploads; anything that is not a PNG, JPEG, GIF or WebP is dropped. */
+function feedImages(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const links: string[] = [];
+  for (const image of raw) {
+    if (links.length >= MAX_ITEM_IMAGES) break;
+    const link = saveToolImage(image?.data);
+    if (link) links.push(link);
+  }
+  return links;
 }
 
 /** Checks a feed item's shape and trims its fields. Returns undefined for anything unusable. */

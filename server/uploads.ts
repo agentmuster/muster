@@ -87,3 +87,24 @@ export function saveToolImage(data: unknown) {
   chmodSync(file, 0o600);
   return '/api/uploads/' + name;
 }
+
+/** A saved image as a chat content part, the form queued messages and the chat use. */
+export function imagePart(link: string) {
+  const ext = link.split('.').pop() ?? '';
+  const mimeType = Object.entries(IMAGE_TYPES).find(([, value]) => value === ext)?.[0] ?? 'image/png';
+  return {type: 'image', source: {type: 'url', value: link, mimeType}};
+}
+
+/**
+ * A message with images for the agent: the text, then the images as content parts, at most as many as a typed
+ * message may carry. Pi reads them back from the saved uploads when the message runs.
+ */
+export function messageWithImages(text: string, images: string[]) {
+  const links = [...new Set(images)].filter(link => uploadPath(link.split('/').pop() ?? ''));
+  if (!links.length) return {text, parts: []};
+  const sent = links.slice(0, MAX_IMAGES);
+  const count = sent.length === 1 ? 'The image from these messages is' : `The ${sent.length} images from these messages are`;
+  const rest = links.length > sent.length ? ` ${links.length - sent.length} more are in the Inbox.` : '';
+  const full = `${text}\n\n(${count} attached. Look at them before acting: screenshots often hold the actual request.${rest})`;
+  return {text: full, parts: [{type: 'text', text: full}, ...sent.map(imagePart)]};
+}

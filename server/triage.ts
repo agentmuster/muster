@@ -158,6 +158,8 @@ export function buildPrompt(
       // The feed's "earlier in the conversation" lines carry the owner's own replies, which are not Inbox messages.
       if (item.context && adds(item.context, shown)) lines.push(`  (just before, including the owner's replies: ${oneLine(item.context, 900)})`);
       lines.push(`[${refs.get(item.key)}] ${stamp(item.time)} UTC | from ${item.author ?? 'someone'}`, item.text.slice(0, 1500));
+      // The images go to the agent that works the request; here the model only learns they exist.
+      if (item.images?.length) lines.push(`(${item.images.length === 1 ? 'An image is' : `${item.images.length} images are`} attached to this message.)`);
       if (forced.has(item.key)) lines.push('(The owner marked this message as a request: put it in one.)');
       shown.push(item);
     }

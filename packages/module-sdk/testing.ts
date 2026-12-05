@@ -7,7 +7,7 @@ export type TestContextOptions = {
   /** Answers the module's requests. Receives the URL and init the module passed. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response> | Response;
   /** Answers ctx.composio calls; leave it out for modules without the composio connector. */
-  composio?: (url: string, options: {toolkit: string; method?: string; body?: unknown}) => Promise<any> | any;
+  composio?: (url: string, options: {toolkit: string; method?: string; body?: unknown; binary?: boolean}) => Promise<any> | any;
   /** Hosts the module may contact; requests to others fail, as in Muster. Leave it out to allow any. */
   network?: string[];
 };

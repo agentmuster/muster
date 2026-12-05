@@ -44,14 +44,14 @@ export type Automation = {
   runs: Record<string, number>;
 };
 
-export type AutomationEvent = {key: string; title: string; text: string};
+export type AutomationEvent = {key: string; title: string; text: string; images?: string[]};
 
 /** What the app lets automations do with threads; set by the app so this module needs no thread internals. */
 export type Host = {
   createThread: (cwd: string, title: string, automation: {id: string; name: string}) => string;
   hasThread: (id: string) => boolean;
   /** Queues a message that runs as soon as the thread is free. */
-  send: (thread: string, text: string, options: {model?: string; thinking?: string; from: string}) => void;
+  send: (thread: string, text: string, options: {model?: string; thinking?: string; from: string; images?: string[]}) => void;
   canonicalCwd: (cwd: string) => string;
   /** The last thing the agent said in a thread, for judging a "until" condition. */
   lastReply: (thread: string) => string;
@@ -219,7 +219,7 @@ class Automations {
       const text = followUp && event
         ? `${event.text}\n\n(${instructions(automation)})`
         : [instructions(automation), automation.prompt, event?.text].filter(Boolean).join('\n\n');
-      host.send(thread!, text, {model: automation.model, thinking: automation.thinking, from: 'Automation · ' + automation.name});
+      host.send(thread!, text, {model: automation.model, thinking: automation.thinking, from: 'Automation · ' + automation.name, images: event?.images});
       automation.lastRun = Date.now();
       automation.lastThread = thread;
       automation.lastError = undefined;
@@ -235,9 +235,9 @@ class Automations {
   }
 
   /** New work in the Inbox: the Inbox automation, if there is one, starts a thread on it. Returns that thread. */
-  onRequest(request: {id: string; title: string}, text: string) {
+  onRequest(request: {id: string; title: string}, text: string, images: string[] = []) {
     const automation = this.list().find(entry => entry.enabled && entry.trigger.kind === 'request');
-    return automation ? this.fire(automation.id, {key: 'request:' + request.id, title: request.title, text}) : undefined;
+    return automation ? this.fire(automation.id, {key: 'request:' + request.id, title: request.title, text, images}) : undefined;
   }
 
   /**

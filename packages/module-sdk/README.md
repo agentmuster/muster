@@ -9,6 +9,8 @@ import {defineModule} from '@agentmuster/module-sdk';
 import {createTestContext} from '@agentmuster/module-sdk/testing';
 ```
 
+A feed item can carry pictures as `images: [{data, mimeType}]` (base64); Muster keeps up to six and gives them to the agent. `ctx.composio(url, {toolkit, binary: true})` returns a file as `{contentType, size, data}`.
+
 `createTestContext({settings, secrets, fetch, composio, network})` returns a context whose `fetch` and `composio` answer with the handlers you pass. It records every request in `ctx.requests` and refuses hosts outside `network`, as Muster does.
 
 For editor checks, point your manifest at the schema:

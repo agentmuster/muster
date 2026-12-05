@@ -3780,3 +3780,17 @@ img.mark {
   height: 16px;
   margin-right: 8px;
 }
+.inbox-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.inbox-images img {
+  display: block;
+  max-width: 120px;
+  max-height: 80px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  object-fit: cover;
+}

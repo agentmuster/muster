@@ -46,7 +46,9 @@ Each call runs in its own process with a small environment: no Muster credential
 
 **Pull-request providers** declare link templates, such as `bitbucket.org` and `/{owner}/{repo}/pull-requests/{number}`. Links the assistant posts that match one appear in the session's **Files → Pull requests** tab. Tapping such a link in the chat opens that PR there with its diff loading; Cmd- or Ctrl-click goes to the code host instead, and each PR card has an **Open on bitbucket.org** link (or whichever host it lives on). Muster owns the review: **Review diff** shows the provider's snapshot file by file, and **I've reviewed this diff** records your sign-off against the exact source commit, target commit and diff, which Muster fingerprints itself. The provider's merge action must carry the `reviewed-pr` policy, so Muster refuses its preview and its run, from any screen, unless you reviewed that exact revision and the PR belongs to that module. A push after your review means reviewing again.
 
-A module that lists `"connectors": ["composio"]` gets `ctx.composio(url, {toolkit})`, which calls an app's API through the Composio CLI signed in on this desktop, so no token passes through Muster. The URL's host must still be in the module's `network` list.
+A module that lists `"connectors": ["composio"]` gets `ctx.composio(url, {toolkit})`, which calls an app's API through the Composio CLI signed in on this desktop, so no token passes through Muster. The URL's host must still be in the module's `network` list. With `binary: true` the answer is a file, such as an image Graph serves, returned as `{contentType, size, data}` with `data` in base64; Muster fetches Composio's download link itself, so its storage host needs no `network` entry.
+
+A feed item can carry `images: [{data}]` (base64), such as screenshots pasted into a message. Muster keeps up to six PNG, JPEG, GIF or WebP images of at most 10 MB each, shows them in the Inbox, and gives them to the agent with the request.
 
 ## Writing a module
 

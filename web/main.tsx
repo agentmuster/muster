@@ -8,7 +8,7 @@ import './style.css';
 import {appendDictation, Dictation, recognitionConstructor, type DictationState} from './dictation';
 import {ActionsPanel, ModulesSettings, type ModuleInfo} from './modules';
 import {McpConnections} from './mcp-panel';
-import {InboxList, fillInbox, newRequests, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
+import {InboxList, fillInbox, newRequests, requestImages, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
 import {matchPrLink, sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {fencePasted, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
@@ -539,18 +539,50 @@ function ModelPicker(props: {
  * Fills the chat box once, without sending, so the owner can edit the request first. It is kept until the box is
  * filled: a chat that loads slowly or is reloaded gets it when its box appears.
  */
-function Prefill({text, done}: {text: string; done: () => void}) {
+/**
+ * Pastes saved images into the chat box as attachments, the way the owner pasting them would. Returns how many
+ * were attached; a browser that cannot build a paste event attaches none.
+ */
+async function pasteImages(box: HTMLTextAreaElement, links: string[]) {
+  const files: File[] = [];
+  for (const link of links) {
+    const response = await fetch(link, {credentials: 'same-origin'});
+    if (!response.ok) continue;
+    const blob = await response.blob();
+    files.push(new File([blob], link.split('/').pop() || 'image.png', {type: blob.type || 'image/png'}));
+  }
+  if (!files.length) return 0;
+  const transfer = new DataTransfer();
+  for (const file of files) transfer.items.add(file);
+  const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+  if (!event.clipboardData?.files.length) return 0;
+  box.dispatchEvent(event);
+  return files.length;
+}
+
+function Prefill({text, images = [], done}: {text: string; images?: string[]; done: () => void}) {
   useEffect(() => {
     const timer = setInterval(() => {
       const box = document.querySelector<HTMLTextAreaElement>('.copilotKitInput textarea');
       if (!box) return;
       clearInterval(timer);
-      if (!box.value) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
+      const fill = (value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, value);
         box.dispatchEvent(new Event('input', {bubbles: true}));
         box.focus();
+      };
+      if (box.value) return done();
+      if (!images.length) {
+        fill(text);
+        return done();
       }
-      done();
+      void pasteImages(box, images)
+        .catch(() => 0)
+        .then(attached => {
+          const missing = images.length - attached;
+          fill(missing ? `${text}(${missing === 1 ? 'An image' : `${missing} images`} from these messages could not be attached here. Open them from the request in the Inbox.)\n` : text);
+          done();
+        });
     }, 100);
     return () => clearInterval(timer);
   }, [text]);
@@ -2106,7 +2138,7 @@ function App() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [notify, setNotify] = useState(() => typeof Notification !== 'undefined' && Notification.permission === 'granted');
   // Text waiting to go into a thread's chat box, for that thread only.
-  const [prefill, setPrefillFor] = useState<{thread: string; text: string} | null>(null);
+  const [prefill, setPrefillFor] = useState<{thread: string; text: string; images?: string[]} | null>(null);
   const [lightbox, setLightbox] = useState('');
   // null: Files panel closed; '' : the list; an id: that file's preview.
   const [filesOpen, setFilesOpen] = useState<string | null>(null);
@@ -2349,7 +2381,7 @@ function App() {
     try {
       const created = await api('/threads', {cwd, sources: [], automatic: false});
       setInbox(fillInbox(await api('/inbox/requests/' + request.id, {thread: created.id})));
-      openThread(created, requestPrefill(request, messages));
+      openThread(created, requestPrefill(request, messages), requestImages(messages));
     } catch (e) {
       report(e);
     }
@@ -2385,8 +2417,8 @@ function App() {
   // The thread being opened from the list or a notice; the workspace shows a loading mark until it arrives.
   const [opening, setOpening] = useState('');
   const openingRef = useRef('');
-  const openById = async (id: string, prefill = '') => {
-    if (prefill) setPrefillFor({thread: id, text: prefill});
+  const openById = async (id: string, prefill = '', images: string[] = []) => {
+    if (prefill) setPrefillFor({thread: id, text: prefill, images});
     if (id === current.current?.id && !openingRef.current) {
       setMobile(false);
       return;
@@ -2673,8 +2705,8 @@ function App() {
   };
 
   /** Opens a thread and puts the finder's request in the chat box, ready to send. */
-  const openThread = (created: Thread, prefill = '') => {
-    setPrefillFor(prefill ? {thread: created.id, text: prefill} : null);
+  const openThread = (created: Thread, prefill = '', images: string[] = []) => {
+    setPrefillFor(prefill ? {thread: created.id, text: prefill, images} : null);
     setThread(created);
     setMobile(false);
     setTab('threads');
@@ -2939,7 +2971,7 @@ function App() {
                   .then(data => setInbox(fillInbox(data)))
                   .catch(report)
               }
-              openThread={(id, prefill) => void openById(id, prefill)}
+              openThread={(id, prefill, images) => void openById(id, prefill, images)}
               openLearnings={() => setPanel('learnings')}
             />
           ) : tab === 'history' ? (
@@ -3283,7 +3315,7 @@ function App() {
                 properties={runProperties}
                 enableInspector={false}
               >
-                {prefill?.thread === thread.id && <Prefill text={prefill.text} done={() => setPrefillFor(null)} />}
+                {prefill?.thread === thread.id && <Prefill text={prefill.text} images={prefill.images} done={() => setPrefillFor(null)} />}
                 <ChatLoading expected={thread.messages.length > 0} />
                 <QueueContext.Provider
                   value={{

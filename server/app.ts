@@ -39,7 +39,7 @@ import {terminals} from './terminal.js';
 import {PersistedRunner} from './runner.js';
 import {THINKING_LEVELS, clearModelCache, compactionFor, listModels, piDefaults, runOptions, setCompactionThreshold} from './pi-config.js';
 import {cancelFinder, getFinder, startFinder} from './finder.js';
-import {readUserContent, uploadPath} from './uploads.js';
+import {messageWithImages, readUserContent, uploadPath} from './uploads.js';
 import {browserAction, cdp, takeover, viewerSocket} from './browser.js';
 import {redact} from './redact.js';
 import {processAlive} from './process-tree.js';
@@ -883,7 +883,7 @@ automations.host = {
   },
   hasThread: id => jobs.threads.has(id),
   send: (thread, text, options) => {
-    jobs.enqueue(thread, {text, parts: []}, {model: options.model, thinking: options.thinking}, {}, {from: options.from});
+    jobs.enqueue(thread, messageWithImages(text, options.images ?? []), {model: options.model, thinking: options.thinking}, {}, {from: options.from});
   },
   canonicalCwd: cwd => canonicalCwd(cwd || workspaceRoots[0]),
   lastReply: id => {
@@ -896,6 +896,8 @@ automations.host = {
 automations.start();
 jobs.onRunEnded = thread => void automations.afterRun(thread.id);
 
+const imagesOf = (items: InboxItem[]) => items.flatMap(item => item.images ?? []);
+
 /** A request as the agent should see it: the ask, then the messages behind it. */
 function requestText(request: {title: string; summary: string; people: string[]}, items: InboxItem[]) {
   const messages = items
@@ -906,7 +908,7 @@ function requestText(request: {title: string; summary: string; people: string[]}
 
 // New work in the Inbox starts the Inbox automation, if there is one; its thread becomes the request's thread.
 function automate(request: InboxRequest, items: InboxItem[]) {
-  const thread = automations.onRequest(request, requestText(request, items));
+  const thread = automations.onRequest(request, requestText(request, items), imagesOf(items));
   if (!thread || !jobs.threads.has(thread)) return undefined;
   triage.mark(request.id, {thread});
   jobs.linkRequest(thread, {id: request.id, title: request.title, people: request.people, source: items[0]?.source || 'Inbox'});
@@ -950,7 +952,7 @@ triage.onFollowUp = (request, items) => {
     .join('\n\n');
   // In the owner's own thread, the agent is told who sent this and how far it may go.
   const note = inbox ? `\n\n(Sent here by the automation "${inbox.name}" because it continues this thread's work. ${instructions(inbox)})` : '';
-  jobs.enqueue(request.thread, {text: text + note, parts: []}, {}, {}, {from, hold: !automated});
+  jobs.enqueue(request.thread, messageWithImages(text + note, imagesOf(items)), {}, {}, {from, hold: !automated});
 };
 
 app.get('/api/automations', (_req, res) => {

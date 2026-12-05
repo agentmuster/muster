@@ -395,6 +395,30 @@ test('images in a chat message are checked, saved, sent to Pi, and kept as links
   assert(!JSON.stringify(saved).includes(png), 'image data is not stored in the thread file');
 });
 
+test('Inbox images go to the agent with a queued message, capped at what a typed message may carry', async () => {
+  const {messageWithImages, saveToolImage} = await import('../server/uploads.js');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const links = Array.from({length: 9}, () => saveToolImage(png)!);
+  assert.deepEqual(messageWithImages('No images', ['/api/uploads/missing.png']), {text: 'No images', parts: []}, 'missing uploads are skipped');
+  const many = messageWithImages('Request from Dana', links);
+  assert.equal(many.parts.filter(part => part.type === 'image').length, 8);
+  assert.match(many.text, /The 8 images from these messages are attached\..* 1 more are in the Inbox\.\)$/);
+
+  const commandFile = path.join(dir, 'inbox-image-command.json');
+  process.env.FAKE_PI_COMMAND_FILE = commandFile;
+  process.env.FAKE_PI_SCENARIO = 'ok';
+  const manager = new Jobs(noContext);
+  const thread = manager.create(dir, [], false);
+  manager.enqueue(thread.id, messageWithImages('can you help\n\nimage', [links[0]]), {}, {}, {from: 'Teams · Sam'});
+  assert(await waitFor(() => existsSync(commandFile)), 'the queued message ran');
+  await waitFor(() => !manager.working(thread.id));
+  delete process.env.FAKE_PI_COMMAND_FILE;
+  const command = JSON.parse(readFileSync(commandFile, 'utf8'));
+  assert.equal(command.images.length, 1);
+  assert.equal(command.images[0].data, png);
+  assert.match(command.message, /^can you help\n\nimage\n\n\(The image from these messages is attached\./);
+});
+
 test('a full context is compacted and the message retried once; usage is recorded after runs', async () => {
   const {thread} = await runScenario('overflow');
   assert.equal(thread.run?.status, 'completed', thread.run?.error);

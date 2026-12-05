@@ -5,7 +5,12 @@ import {pathToFileURL} from 'node:url';
 import type {ModuleContext, MusterModule} from './module-api.js';
 
 const write = (message: unknown) => process.stdout.write(JSON.stringify(message) + '\n');
+/** Writes the last message and exits once it has left the pipe; a large result (images) would otherwise be cut off. */
+const finish = (message: unknown, code: number) => {
+  process.stdout.write(JSON.stringify(message) + '\n', () => process.exit(code));
+};
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 let raw = '';
 process.stdin.setEncoding('utf8');
@@ -44,42 +49,62 @@ try {
 
   const loaded = await import(pathToFileURL(request.entry).href);
   const module: MusterModule = loaded.default ?? loaded;
-  let result: unknown;
+  finish({type: 'result', data: (await call(module, request, ctx)) ?? null}, 0);
+} catch (error: any) {
+  finish({type: 'error', message: error?.message ?? String(error)}, 1);
+}
+
+/** Runs the requested feed, provider method, tool or action of a module. */
+async function call(module: MusterModule, request: any, ctx: ModuleContext): Promise<unknown> {
   if (request.method === 'feed') {
     const feed = module.feeds?.[request.feed];
     if (!feed) throw new Error(`The module has no feed "${request.feed}".`);
-    write({type: 'result', data: await feed.list(ctx, request.state ?? null)});
-    process.exit(0);
+    return feed.list(ctx, request.state ?? null);
   }
   if (request.method === 'provider') {
     const provider = (module.providers as Record<string, any> | undefined)?.[request.provider];
     const method = provider?.[request.action];
     if (typeof method !== 'function') throw new Error(`The module has no ${request.provider}.${request.action}.`);
-    write({type: 'result', data: await method.call(provider, ctx, request.input ?? {})});
-    process.exit(0);
+    return method.call(provider, ctx, request.input ?? {});
   }
   if (request.method === 'tool') {
     const tool = module.tools?.[request.action];
     if (typeof tool !== 'function') throw new Error(`The module has no tool "${request.action}".`);
-    write({type: 'result', data: await tool(ctx, request.input ?? {})});
-    process.exit(0);
+    return tool(ctx, request.input ?? {});
   }
   const action = module.actions?.[request.action];
   if (!action) throw new Error(`The module has no action "${request.action}".`);
-
-  if (request.method === 'fields') result = action.fields ? await action.fields(ctx) : [];
-  else if (request.method === 'preview') result = await action.preview(ctx, request.input ?? {});
-  else if (request.method === 'run') result = await action.run(ctx, request.input ?? {}, progress => write({type: 'progress', data: progress}));
-  else throw new Error('Unknown method');
-  write({type: 'result', data: result ?? null});
-  process.exit(0);
-} catch (error: any) {
-  write({type: 'error', message: error?.message ?? String(error)});
-  process.exit(1);
+  if (request.method === 'fields') return action.fields ? action.fields(ctx) : [];
+  if (request.method === 'preview') return action.preview(ctx, request.input ?? {});
+  if (request.method === 'run') return action.run(ctx, request.input ?? {}, progress => write({type: 'progress', data: progress}));
+  throw new Error('Unknown method');
 }
 
-/** Runs `composio proxy` and returns the API's JSON answer. */
-async function composio(url: string, options: {toolkit: string; method?: string; body?: unknown}, allowed: Set<string>) {
+/**
+ * Runs `composio proxy` and returns the API's JSON answer. With binary, the answer is a file: Composio hands back a
+ * short-lived download link, which is fetched here (not by the module), so its storage host needs no manifest entry.
+ */
+async function composio(url: string, options: {toolkit: string; method?: string; body?: unknown; binary?: boolean}, allowed: Set<string>) {
+  const answer = await composioCall(url, options, allowed);
+  if (!options.binary) return answer;
+  const link = answer?.binary_data?.url;
+  if (typeof link !== 'string') {
+    const reason = answer?.error?.message ?? answer?.error?.code ?? (answer?.status ? `status ${answer.status}` : 'no file in the answer');
+    throw new Error(`No file from ${new URL(url).host}: ${String(reason).slice(0, 200)}`);
+  }
+  const target = new URL(link);
+  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && LOOPBACK.has(target.hostname))) throw new Error('Composio gave a non-https file link.');
+  const response = await fetch(target, {signal: AbortSignal.timeout(60_000)});
+  if (!response.ok) throw new Error(`Downloading the file failed with ${response.status}.`);
+  const declared = Number(response.headers.get('content-length') ?? answer.binary_data.size ?? 0);
+  if (declared > MAX_FILE_BYTES) throw new Error('The file is larger than 25 MB.');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > MAX_FILE_BYTES) throw new Error('The file is larger than 25 MB.');
+  const contentType = String(answer.binary_data.content_type ?? response.headers.get('content-type') ?? 'application/octet-stream');
+  return {contentType, size: bytes.length, data: bytes.toString('base64')};
+}
+
+async function composioCall(url: string, options: {toolkit: string; method?: string; body?: unknown}, allowed: Set<string>) {
   const host = new URL(url).host.toLowerCase();
   if (!allowed.has(host)) throw new Error(`This module may not contact ${host}. Add it to the manifest's network list.`);
   if (!/^[a-z0-9_-]{1,60}$/.test(options.toolkit)) throw new Error('Invalid Composio toolkit name.');

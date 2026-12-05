@@ -33,9 +33,20 @@ export type ModuleContext = {
   log(...args: unknown[]): void;
   /**
    * Calls an app's API through the Composio CLI signed in on this desktop, for modules whose manifest lists
-   * "composio" in connectors. The URL's host must still be in the manifest's network list.
+   * "composio" in connectors. The URL's host must still be in the manifest's network list. With binary: true the
+   * answer is a file, such as an image Microsoft Graph serves, returned as a ComposioFile.
    */
-  composio?(url: string, options: {toolkit: string; method?: string; body?: unknown}): Promise<any>;
+  composio?(url: string, options: {toolkit: string; method?: string; body?: unknown; binary?: boolean}): Promise<any>;
+};
+
+/** A file fetched with composio(url, {binary: true}). */
+export type ComposioFile = {contentType: string; size: number; data: string};
+
+/** A picture in an Inbox item, such as a screenshot pasted into a message or a ticket. */
+export type FeedImage = {
+  /** The image bytes, base64. Muster keeps PNG, JPEG, GIF and WebP up to 10 MB. */
+  data: string;
+  mimeType?: string;
 };
 
 /** One item in the Inbox, such as a Teams message. */
@@ -55,6 +66,8 @@ export type FeedItem = {
   group?: string;
   /** Already read in the source app. */
   read?: boolean;
+  /** Pictures in the item. Muster keeps up to 6 and gives them to the agent with the message. */
+  images?: FeedImage[];
 };
 
 export type FeedResult = {

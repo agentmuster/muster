@@ -7,7 +7,7 @@ import path from 'node:path';
 process.env.MUSTER_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'muster-automations-'));
 const {automations, checkedTrigger, due, instructions} = await import('../server/automations.js');
 
-const sent: {thread: string; text: string; from: string}[] = [];
+const sent: {thread: string; text: string; from: string; images?: string[]}[] = [];
 let threads = 0;
 const live = new Set<string>();
 const titles = new Map<string, string>();
@@ -19,7 +19,7 @@ automations.host = {
     return id;
   },
   hasThread: id => live.has(id),
-  send: (thread, text, options) => void sent.push({thread, text, from: options.from}),
+  send: (thread, text, options) => void sent.push({thread, text, from: options.from, images: options.images}),
   canonicalCwd: cwd => cwd || '/w',
   lastReply: () => '',
   busy: () => false,
@@ -53,12 +53,13 @@ test('the Inbox automation gives each request its own thread; there is only one 
   assert.equal(automations.list().find(entry => entry.id === a.id)!.threads, 'item', 'thread choice follows the trigger');
   assert.throws(() => automations.save({name: 'Second', prompt: 'Also.', trigger: {kind: 'request'}}), /already an Inbox automation/);
   sent.length = 0;
-  const first = automations.onRequest({id: 'r1', title: 'Fix the export'}, 'Dana: the export drops accounts');
+  const first = automations.onRequest({id: 'r1', title: 'Fix the export'}, 'Dana: the export drops accounts', ['/api/uploads/shot.png']);
   const second = automations.onRequest({id: 'r2', title: 'Approve PR 12'}, 'Sam: PR 12 please');
   assert(first && second && first !== second, 'one thread per request');
   assert.equal(titles.get(first!), 'Fix the export', 'named after the request, not the automation');
   assert.match(sent[0].text, /automation "Inbox"[\s\S]*Work it\.[\s\S]*the export drops accounts/);
   assert.equal(sent[0].from, 'Automation · Inbox');
+  assert.deepEqual(sent[0].images, ['/api/uploads/shot.png'], 'the request\'s images go with it');
   automations.save({...automations.list().find(entry => entry.id === a.id), enabled: false});
   assert.equal(automations.onRequest({id: 'r3', title: 'Lunch?'}, ''), undefined, 'a paused automation starts nothing');
   automations.remove(a.id);

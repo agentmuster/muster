@@ -17,6 +17,8 @@ export type InboxItem = {
   context?: string;
   read: boolean;
   thread?: string;
+  /** Pictures in the message, such as pasted screenshots, as links to saved uploads. */
+  images?: string[];
 };
 export type InboxRequest = {
   id: string;
@@ -78,6 +80,9 @@ const quote = (text: string) => text.split('\n').map(line => '> ' + line).join('
 const where = (item: InboxItem) => (item.place && item.place !== 'Direct message' ? item.place : 'direct message');
 
 /** What goes in the message box when a session starts from a request: the ask, then the messages behind it. */
+/** The pictures of a request's messages, to attach when a session starts from it. */
+export const requestImages = (messages: InboxItem[]) => [...new Set(messages.flatMap(item => item.images ?? []))];
+
 export function requestPrefill(request: InboxRequest, messages: InboxItem[]) {
   const source = messages[0]?.source ?? 'Inbox';
   const lines = [`Request from ${request.people.join(', ') || 'a colleague'} via ${source}: ${request.title}`];
@@ -106,6 +111,15 @@ function Message({item, promote}: {item: InboxItem; promote?: () => void}) {
         )}
       </span>
       <span className="inbox-text">{item.text}</span>
+      {!!item.images?.length && (
+        <span className="inbox-images">
+          {item.images.map(src => (
+            <a key={src} href={src} target="_blank" rel="noopener" title="Open the image">
+              <img src={src} alt="Image in the message" loading="lazy" />
+            </a>
+          ))}
+        </span>
+      )}
       {promote && (
         <button className="quiet inbox-promote" onClick={promote} title="Group this message into a request">
           Make request
@@ -126,7 +140,7 @@ export function InboxList(props: {
   /** Hands a request with no thread to the Inbox automation. */
   automate?: (request: InboxRequest) => Promise<void>;
   /** prefill: the request, for a linked thread that has no messages yet. */
-  openThread: (id: string, prefill?: string) => void;
+  openThread: (id: string, prefill?: string, images?: string[]) => void;
   openLearnings?: () => void;
 }) {
   const {data} = props;
@@ -240,7 +254,11 @@ export function InboxList(props: {
                 <>
                   <button
                     className="quiet"
-                    onClick={() => props.openThread(request.thread!, request.threadState?.empty ? requestPrefill(request, messages) : undefined)}
+                    onClick={() =>
+                      request.threadState?.empty
+                        ? props.openThread(request.thread!, requestPrefill(request, messages), requestImages(messages))
+                        : props.openThread(request.thread!)
+                    }
                   >
                     Open session
                   </button>
