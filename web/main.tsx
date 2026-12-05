@@ -396,6 +396,10 @@ function ChatMessage(props: any) {
   const Images = props.ImageRenderer ?? ImageRenderer;
 
   if (message.role === 'user') {
+    const saved = queueing.savedImages?.get(message.id);
+    if (saved && !(Array.isArray(message.content) && message.content.some((part: any) => part?.type === 'image'))) {
+      message = {...message, content: saved};
+    }
     message = withFreshImageLinks(message);
     const segments = splitPasted(textOf(message.content));
     if (!segments.some(segment => segment.kind === 'snippet')) {
@@ -626,6 +630,10 @@ const QueueContext = createContext<{
   panel?: React.ReactNode;
   /** Slash commands this thread's Pi accepts, for the / menu. */
   commands?: SlashCommand[];
+  /** Shows an error above the chat. */
+  report?: (error: unknown) => void;
+  /** Saved content of user messages with images, by id. A message sent into a running reply streams as text only. */
+  savedImages?: Map<string, any[]>;
 }>({
   busy: false,
   enqueue: async () => {},
@@ -690,6 +698,19 @@ function SlashMenu(props: {items: SlashCommand[]; active: number; pick: (c: Slas
 }
 
 /** Images waiting in CopilotKit's attachment queue, as AG-UI image parts; the queue is then cleared. */
+/**
+ * Waits until every attached image has finished loading. CopilotKit shows a placeholder while it reads a file; an
+ * image taken before then would be dropped. Returns false if one is still loading after the time limit.
+ */
+async function attachmentsReady(timeoutMs = 60_000) {
+  const end = Date.now() + timeoutMs;
+  while (document.querySelector('.copilotKitAttachmentQueuePreviewPlaceholder, .copilotKitAttachmentQueueOverlay')) {
+    if (Date.now() > end) return false;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return true;
+}
+
 function takeAttachments() {
   const images = [...document.querySelectorAll<HTMLImageElement>('.copilotKitAttachmentQueueItem img')]
     .map(img => /^data:([^;]+);base64,(.+)$/.exec(img.getAttribute('src') || ''))
@@ -785,6 +806,13 @@ function ChatInput(props: {
   const message = () => [text.trim(), ...snippets.map(snippet => fencePasted(snippet.text))].filter(Boolean).join('\n\n');
   const send = async () => {
     if (!canSend) return;
+    if (document.querySelector('.copilotKitAttachmentQueuePreviewPlaceholder, .copilotKitAttachmentQueueOverlay')) {
+      // A pasted image is still loading: wait for it rather than sending without it.
+      setSaving(true);
+      const ready = await attachmentsReady();
+      setSaving(false);
+      if (!ready) return void queueing.report?.(new Error('An image is still loading. Try sending again in a moment.'));
+    }
     if (!busy) {
       void props.onSend(message());
       setText('');
@@ -1021,14 +1049,24 @@ function QueuePanel(props: {
       {open && (
         <ol>
           {queue.map((item, index) => {
-            const images = item.parts.filter(part => part.type === 'image').length;
+            const images = item.parts
+              .filter(part => part.type === 'image' && typeof part.source?.value === 'string' && part.source.value.startsWith('/api/uploads/'))
+              .map(part => part.source.value as string);
             return (
               <li key={item.id}>
                 <span className="queue-text" title={item.text}>
                   {item.from && <small className="queue-from">From {item.from} · </small>}
-                  {item.text.replace(/\s+/g, ' ') || 'Image only'}
-                  {images > 0 && <small> · {images} image{images > 1 ? 's' : ''}</small>}
+                  {item.text.replace(/\s+/g, ' ') || (images.length ? '' : 'Image only')}
                 </span>
+                {images.length > 0 && (
+                  <span className="queue-images">
+                    {images.map(src => (
+                      <a key={src} href={src} target="_blank" rel="noopener" title="Open the image">
+                        <img src={src} alt="Queued image" loading="lazy" />
+                      </a>
+                    ))}
+                  </span>
+                )}
                 {item.steering ? (
                   <small className="queue-steering">Sent · the agent reads it after its current step</small>
                 ) : (
@@ -2550,6 +2588,9 @@ function App() {
       if (event.type === 'SERVER_RUN') reloadRef.current();
       // Muster added a note after the reply, such as a lesson learned from the owner's message.
       if (event.type === 'NOTE') reloadRef.current();
+      // A message sent into the running reply carried images, which the stream does not: fetch the saved thread,
+      // whose copy of the message has them.
+      if (event.type === 'MESSAGES') void refresh();
       if (event.type === 'RUN_STARTED') {
         setActivity('');
         void refresh();
@@ -2627,6 +2668,15 @@ function App() {
   const prProviders: PrProvider[] = moduleList.filter(m => m.providers?.pullRequests).map(m => ({module: m.id, links: m.providers!.pullRequests!.links}));
   prProviders_.current = prProviders;
   const prCount = thread ? sessionPrLinks(thread.messages, prProviders).length : 0;
+  const savedImages = useMemo(() => {
+    const map = new Map<string, any[]>();
+    for (const message of thread?.messages ?? []) {
+      if (message.role === 'user' && Array.isArray(message.content) && message.content.some((part: any) => part?.type === 'image')) {
+        map.set(message.id, message.content);
+      }
+    }
+    return map;
+  }, [thread?.messages]);
   const chipModel = model || models?.defaults.model || 'Pi default';
   const chipTitle = `Model: ${chipModel} · thinking ${thinking || models?.defaults.thinking || 'default'}. Click to change.`;
   useEffect(() => {
@@ -3320,6 +3370,8 @@ function App() {
                 <QueueContext.Provider
                   value={{
                     ...queueing,
+                    report,
+                    savedImages,
                     commands,
                     panel: (
                       <>

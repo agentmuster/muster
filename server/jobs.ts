@@ -1871,8 +1871,9 @@ export class Jobs {
     this.event(live, {type: 'TEXT_MESSAGE_START', messageId, role: 'user'});
     this.event(live, {type: 'TEXT_MESSAGE_CONTENT', messageId, delta: item.text.trim() || steerText(item)});
     this.event(live, {type: 'TEXT_MESSAGE_END', messageId});
+    // The stream carries text only: open chats fetch the thread and show the images from this saved copy.
+    if (imageParts.length) this.threadBus(thread.id).emit('event', {type: 'MESSAGES'});
     live.dirty = true;
-    // Streamed bubbles carry text only; a reload after the run shows the images.
     this.queueChanged(thread, imageParts.length ? {steered: true} : {});
   }
 

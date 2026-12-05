@@ -1078,6 +1078,19 @@ button.context-meter:hover {
 .queue-text small {
   color: var(--muted);
 }
+.queue-images {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.queue-images img {
+  display: block;
+  width: 44px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
 .queue-panel .icon-button {
   width: 30px;
   height: 30px;

@@ -513,6 +513,18 @@ test('send now steers a running thread and force-starts a waiting one', async ()
   assert(started, 'the chat gets the message as a user bubble');
   assert.equal(events.find(event => event.type === 'TEXT_MESSAGE_CONTENT' && event.messageId === started.messageId).delta, 'change of plan');
 
+  // The stream carries text only: a steered image is saved under the bubble's id, and open chats are told to fetch it.
+  const told: any[] = [];
+  manager.threadBus(thread.id).on('event', event => told.push(event));
+  const image = {type: 'image', source: {type: 'url', value: '/api/uploads/shot.png', mimeType: 'image/png'}};
+  const pictured = manager.enqueue(thread.id, {text: 'see this', parts: [{type: 'text', text: 'see this'}, image]});
+  await manager.sendNow(thread.id, pictured.id);
+  assert(await waitFor(() => thread.queue!.length === 0), 'image message delivered');
+  const bubble = events.findLast(event => event.type === 'TEXT_MESSAGE_START' && event.role === 'user');
+  assert.equal(thread.messages.at(-1).id, bubble.messageId);
+  assert.deepEqual(thread.messages.at(-1).content[1], image);
+  assert(told.some(event => event.type === 'MESSAGES'), 'open chats refetch the thread');
+
   // A steer Pi never delivers stays queued and runs next as an ordinary message.
   const lost = manager.enqueue(thread.id, {text: 'never delivered', parts: []});
   await manager.sendNow(thread.id, lost.id);
