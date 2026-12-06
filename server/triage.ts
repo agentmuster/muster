@@ -35,7 +35,16 @@ export type InboxRequest = {
   created: number;
   updated: number;
   thread?: string;
+  /** Still being debated: nothing starts on it until someone decides or the owner starts it. */
+  stage?: 'forming';
+  /** Why the latest messages joined it, such as "Same ticket TIC400123 and requester". */
+  reason?: string;
+  /** How each message was read: settled, a detail, or still being discussed. */
+  states?: Record<string, FollowUpState>;
 };
+export type FollowUpState = 'decided' | 'detail' | 'discussion';
+/** New messages on work already under way, and how to deliver them. */
+export type FollowUp = {request: InboxRequest; keys: string[]; state: FollowUpState; scope: boolean; reason: string};
 type Store = {
   requests: InboxRequest[];
   /** Item keys the model has seen, so each message is grouped once. */
@@ -61,7 +70,17 @@ export const PROMPT =
   'context. Judge each new message within its whole conversation, never on its own: a short reply such as "Correct", ' +
   '"yes" or a number answers whatever came before it. A new message that continues an open request goes into that ' +
   'request, even a short one, when it tells whoever works on it anything: an answer, a confirmation, a correction, a ' +
-  'detail, a file. Only pure thanks or sign-offs on it go in ignore. A new message that continues work one of the ' +
+  'detail, a file. Only pure thanks or sign-offs on it go in ignore. Say how settled the new messages are: decided ' +
+  'when someone agreed, confirmed, approved or assigned what to do (ticket updates and meeting action items usually ' +
+  'are), detail when they add a fact, file or answer without changing what to do, and discussion when people are ' +
+  'still floating ideas or weighing options. A message that only suggests something nobody agreed to is discussion, ' +
+  'not a requirement. A new request that is still being debated is discussion too, so no work starts on it yet. ' +
+  'When new messages on one request differ in how settled they are, give each kind its own entry with the same ' +
+  'request ref, so an open question is never sent as a decision; ideas that a later message in the batch settles ' +
+  'go with that decision. ' +
+  'For messages joining work already under way, set changes_scope when they change or contradict what is being done. ' +
+  'Give a short reason for each: what ties messages to the request or thread they join (same ticket, PR, requester, ' +
+  'conversation or topic), or what a new request asks. A new message that continues work one of the ' +
   'agent threads is already doing goes into a new request with thread set to that T-ref. Group messages about the same ask into one request, even when they ' +
   'are spread over several messages or people, and attach messages that only add detail to it. When a new message ' +
   'continues an open request, add it to that request (and rewrite its title and summary if the ask changed) instead ' +
@@ -127,6 +146,7 @@ export function buildPrompt(
     lines.push(
       `[R${index + 1}] ${request.title} | ${request.summary} | from ${request.people.join(', ') || 'unknown'}` +
         (request.thread ? ' | an agent thread is on it' : '') +
+        (request.stage === 'forming' ? ' | still being discussed' : '') +
         (last ? ` | latest: ${last.author ?? 'someone'}: ${oneLine(last.text, 300)}` : ''),
     );
   });
@@ -178,7 +198,7 @@ export function applyResult(
   forced: Set<string> = new Set(),
   threads: WorkThread[] = [],
 ) {
-  const followUps: {request: InboxRequest; keys: string[]}[] = [];
+  const followUps: FollowUp[] = [];
   const refs = new Map(fresh.map((item, index) => [`m${index + 1}`, item]));
   const used = new Set<string>();
   const take = (list: unknown) =>
@@ -187,6 +207,8 @@ export function applyResult(
       .filter(ref => refs.has(ref) && !used.has(ref) && used.add(ref))
       .map(ref => refs.get(ref)!.key);
   const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+  // One request can get several entries, one per kind of message; the first settled one names it.
+  const renamed = new Set<string>();
   for (const raw of Array.isArray(result?.requests) ? result.requests : []) {
     const keys = take(raw?.items);
     const existing = /^R\d+$/.test(String(raw?.request)) ? open[Number(String(raw.request).slice(1)) - 1] : undefined;
@@ -198,13 +220,28 @@ export function applyResult(
       priority: ['high', 'normal', 'low'].includes(raw?.priority) ? raw.priority : 'normal',
       kind: ['task', 'question', 'decision', 'review'].includes(raw?.kind) ? raw.kind : 'task',
     } as const;
+    // An unlabelled answer counts as a detail, so it is never held back by mistake.
+    const state: FollowUpState = ['decided', 'detail', 'discussion'].includes(raw?.state) ? raw.state : 'detail';
+    const reason = clean(raw?.reason, 140);
+    const scope = raw?.changes_scope === true;
+    const label = (request: InboxRequest, keys: string[]) => {
+      request.states = {...request.states, ...Object.fromEntries(keys.map(key => [key, state]))};
+      // An open question never renames the work or replaces the reason it is shown with.
+      if (reason && (state !== 'discussion' || !request.reason)) request.reason = reason;
+    };
     if (existing) {
       if (!keys.length) continue;
       const added = keys.filter(key => !existing.items.includes(key));
       existing.items = [...existing.items, ...added];
-      if (existing.thread && added.length) followUps.push({request: existing, keys: added});
-      if (fields.title) existing.title = fields.title;
-      if (fields.summary) existing.summary = fields.summary;
+      label(existing, added);
+      // Once someone decides, a request that was being discussed is ready for work.
+      if (existing.stage === 'forming' && state === 'decided') delete existing.stage;
+      if (existing.thread && added.length) followUps.push({request: existing, keys: added, state, scope, reason});
+      if (state !== 'discussion' && !renamed.has(existing.id)) {
+        renamed.add(existing.id);
+        if (fields.title) existing.title = fields.title;
+        if (fields.summary) existing.summary = fields.summary;
+      }
       if (fields.people.length) existing.people = [...new Set([...existing.people, ...fields.people])];
       existing.priority = fields.priority;
       existing.updated = now;
@@ -224,9 +261,11 @@ export function applyResult(
         created: now,
         updated: now,
         ...(thread ? {thread} : {}),
+        ...(!thread && state === 'discussion' ? {stage: 'forming' as const} : {}),
       };
+      label(request, keys);
       store.requests.push(request);
-      if (thread) followUps.push({request, keys});
+      if (thread) followUps.push({request, keys, state, scope, reason});
     }
   }
   // A message the owner marked as a request becomes one even if the model set it aside.
@@ -254,6 +293,16 @@ export function applyResult(
   return followUps;
 }
 
+/**
+ * Requests an automation may start on after a grouping: new ones, and ones that were being discussed until now.
+ * What is still being debated waits for a decision or the owner.
+ */
+export function startable(requests: InboxRequest[], known: Set<string>, forming: Set<string>) {
+  return requests.filter(
+    request => !request.thread && request.stage !== 'forming' && request.status === 'open' && (!known.has(request.id) || forming.has(request.id)),
+  );
+}
+
 /** Runs the model once with the submit_requests tool and returns what it submitted. */
 const ask = (prompt: string) =>
   askWithTool({prompt, system: PROMPT, extension: 'server/triage-extension.ts', tool: 'submit_requests', timeoutMs: TIMEOUT_MS});
@@ -261,7 +310,7 @@ const ask = (prompt: string) =>
 class Triage {
   running = false;
   /** Called with new messages on a request that already has a thread. */
-  onFollowUp?: (request: InboxRequest, items: InboxItem[]) => void;
+  onFollowUp?: (request: InboxRequest, items: InboxItem[], how: Omit<FollowUp, 'request' | 'keys'>) => void;
   /** Called with each request the grouping created that no agent thread has yet. */
   onNewRequest?: (request: InboxRequest, items: InboxItem[]) => void;
   /** Agent threads at work that are not tied to an open request, newest first. */
@@ -301,7 +350,7 @@ class Triage {
       } catch {
         // Without the thread list, conversations can still join requests.
       }
-      let followUps: {request: InboxRequest; keys: string[]}[] = [];
+      let followUps: FollowUp[] = [];
       let created: InboxRequest[] = [];
       try {
         const result = await ask(buildPrompt(open, fresh, items, forced, threads));
@@ -309,8 +358,9 @@ class Triage {
         store = read();
         const current = open.map(request => store.requests.find(entry => entry.id === request.id) ?? request);
         const known = new Set(store.requests.map(request => request.id));
+        const forming = new Set(current.filter(request => request.stage === 'forming').map(request => request.id));
         followUps = applyResult(store, result, current, fresh, Date.now(), forced, threads);
-        created = store.requests.filter(request => !known.has(request.id) && !request.thread);
+        created = startable(store.requests, known, forming);
         store.ok = true;
         store.error = undefined;
       } catch (error: any) {
@@ -327,9 +377,9 @@ class Triage {
           // An automation that could not start leaves the request in the Inbox.
         }
       }
-      for (const {request, keys} of followUps) {
+      for (const {request, keys, ...how} of followUps) {
         try {
-          this.onFollowUp?.(request, keys.map(key => items.get(key)!).filter(Boolean));
+          this.onFollowUp?.(request, keys.map(key => items.get(key)!).filter(Boolean), how);
         } catch {
           // A thread that is gone or full keeps the message in the Inbox only.
         }
@@ -381,7 +431,11 @@ class Triage {
     const request = store.requests.find(entry => entry.id === id);
     if (!request) throw Object.assign(new Error('No such request.'), {status: 404});
     if (change.status === 'done' || change.status === 'open') request.status = change.status;
-    if (typeof change.thread === 'string' && /^[0-9a-f-]{36}$/.test(change.thread)) request.thread = change.thread;
+    if (typeof change.thread === 'string' && /^[0-9a-f-]{36}$/.test(change.thread)) {
+      request.thread = change.thread;
+      // The owner started it: it is no longer waiting for a decision.
+      delete request.stage;
+    }
     request.updated = Date.now();
     save(store);
     if (change.status === 'done' || typeof change.thread === 'string') modules.markInbox({keys: request.items, read: true});

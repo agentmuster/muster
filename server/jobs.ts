@@ -250,6 +250,15 @@ export type QueueItem = {
   created: number;
   /** Sent into the running reply with "send now"; shown in the chat once Pi hands it to the model. */
   steering?: boolean;
+  /**
+   * Waits for the owner instead of running in turn: still being discussed, a change of scope, or sent here with no
+   * automation to act on it. Held messages never block the ones behind them.
+   */
+  held?: 'discussion' | 'scope' | 'owner';
+  /** Why it is here or held, shown with it, such as "Same ticket TIC400123". */
+  note?: string;
+  /** Follow-ups of one request waiting together go to the agent as one message. */
+  group?: string;
 };
 export const MAX_QUEUE = 20;
 
@@ -638,7 +647,7 @@ export class Jobs {
     }
     if (!thread.run || !ACTIVE.includes(thread.run.status)) return;
     // The run was cut short; do not start its queued follow-ups until the owner looks.
-    if (thread.queue?.length) thread.queueHeld = true;
+    if (thread.queue?.some(item => !item.held)) thread.queueHeld = true;
     const pid = thread.run.pid;
     let error = 'Server restarted while this job was active. Its Pi process was no longer running. Resume explicitly.';
     if (pid && processAlive(pid) && commandLine(pid).includes(thread.id)) {
@@ -699,6 +708,12 @@ export class Jobs {
     if (thread.queueHeld && thread.queue?.length) {
       const from = thread.queue[0].from;
       return {kind: 'queue', label: from ? 'New message from ' + from : 'Queued messages are on hold', at: thread.queue[0].created};
+    }
+    // A change of scope or a message nobody acts on waits for the owner; a discussion only waits to be decided.
+    const waiting = thread.queue?.find(item => item.held === 'scope' || item.held === 'owner');
+    if (waiting) {
+      const label = waiting.held === 'scope' ? 'Changes the scope' : 'New message';
+      return {kind: 'queue', label: label + (waiting.from ? ' from ' + waiting.from : ''), at: waiting.created};
     }
     // Only runs that finished since the owner last looked; compaction and size checks do not count.
     if (!run?.ended || run.task || run.ended <= (thread.seenAt ?? 0)) return undefined;
@@ -1573,7 +1588,7 @@ export class Jobs {
     );
     // Steered messages Pi never delivered stay queued and run next as ordinary messages.
     for (const item of thread.queue ?? []) delete item.steering;
-    if (error && thread.queue?.length && !live.options.task) {
+    if (error && thread.queue?.some(item => !item.held) && !live.options.task) {
       thread.queueHeld = true;
       this.queueChanged(thread);
     }
@@ -1852,17 +1867,31 @@ export class Jobs {
     content: {text: string; parts: any[]},
     options: {model?: string; thinking?: string} = {},
     extra = {},
-    source: {from?: string; hold?: boolean} = {},
+    source: {from?: string; hold?: boolean; held?: QueueItem['held']; note?: string; group?: string} = {},
   ) {
     const thread = this.get(id);
     const queue = (thread.queue ??= []);
-    if (queue.length >= MAX_QUEUE) throw new Error(`At most ${MAX_QUEUE} messages can wait in the queue.`);
     if (!content.text.trim() && !content.parts.some(part => part.type === 'image')) throw new Error('Nothing to queue.');
+    // A follow-up of a request whose earlier follow-up is still waiting joins it, so the agent gets one message.
+    const waiting = source.group ? queue.find(item => item.group === source.group && item.held === source.held && !item.steering) : undefined;
+    if (waiting) {
+      waiting.text = (waiting.text + '\n\n' + content.text).slice(0, 30_000);
+      const images = [...waiting.parts, ...content.parts].filter(part => part.type === 'image');
+      waiting.parts = images.length ? [{type: 'text', text: waiting.text}, ...images] : [];
+      if (source.note) waiting.note = source.note.slice(0, 300);
+      this.save(thread);
+      this.queueChanged(thread, extra);
+      return waiting;
+    }
+    if (queue.length >= MAX_QUEUE) throw new Error(`At most ${MAX_QUEUE} messages can wait in the queue.`);
     const item: QueueItem = {id: randomUUID(), text: content.text.slice(0, 30_000), parts: content.parts, created: Date.now()};
     if (options.model) item.model = options.model;
     if (options.thinking) item.thinking = options.thinking;
     if (source.from) item.from = source.from.slice(0, 120);
-    // A held message waits for the owner to send it; nothing runs on its own.
+    if (source.held) item.held = source.held;
+    if (source.note) item.note = source.note.slice(0, 300);
+    if (source.group) item.group = source.group;
+    // A held queue waits for the owner to send it; nothing runs on its own.
     if (source.hold) thread.queueHeld = true;
     queue.push(item);
     this.save(thread);
@@ -1947,9 +1976,9 @@ export class Jobs {
   processQueues() {
     if (takeover.paused) return;
     for (const thread of this.threads.values()) {
-      const item = thread.queue?.[0];
+      const item = thread.queue?.find(entry => !entry.held);
       if (!item || thread.queueHeld || this.working(thread.id)) continue;
-      thread.queue!.shift();
+      thread.queue = thread.queue!.filter(entry => entry !== item);
       this.save(thread);
       this.queueChanged(thread);
       this.startQueued(thread, item).catch(error => {
@@ -1993,6 +2022,7 @@ export class Jobs {
     }
     thread.queue = thread.queue!.filter(candidate => candidate.id !== itemId);
     thread.queueHeld = false;
+    delete item.held;
     try {
       await this.startQueued(thread, item);
     } catch (error) {

@@ -55,7 +55,20 @@ const DiffView = lazy(() => import('./diff-view'));
 const TerminalPanel = lazy(() => import('./terminal').then(module => ({default: module.TerminalPanel})));
 type Attention = {kind: 'help' | 'question' | 'queue' | 'reply' | 'stopped'; label: string; at: number};
 type Notice = {id: string; thread: string; title: string; attention: Attention};
-type QueuedMessage = {id: string; text: string; parts: any[]; model?: string; created: number; steering?: boolean; from?: string};
+type QueuedMessage = {
+  id: string;
+  text: string;
+  parts: any[];
+  model?: string;
+  created: number;
+  steering?: boolean;
+  from?: string;
+  /** Waiting for the owner: still being discussed, a change of scope, or nobody set to act on it. */
+  held?: 'discussion' | 'scope' | 'owner';
+  /** Why it is here, such as "Same ticket TIC400123". */
+  note?: string;
+};
+const HELD_LABEL = {discussion: 'Being discussed', scope: 'Changes the scope', owner: 'Waiting for you'};
 type Run = {id: string; status: string; activity: string; error?: string; truncated?: boolean; task?: 'compact' | 'stats'};
 type Thread = {
   /** The automation that started the thread. */
@@ -1033,12 +1046,18 @@ function QueuePanel(props: {
       setBusy('');
     }
   };
+  const held = queue.filter(item => item.held);
+  const allHeld = held.length === queue.length;
   return (
-    <div className={'queue-panel' + (props.thread.queueHeld ? ' held' : '')}>
+    <div className={'queue-panel' + (props.thread.queueHeld || allHeld ? ' held' : '')}>
       <button className="queue-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         <span className="queue-count">{queue.length}</span>
         <span>
-          {props.thread.queueHeld && queue[0]?.from
+          {allHeld
+            ? held.every(item => item.held === 'discussion')
+              ? `Being discussed · held back from the agent. Send with ⚡ once it's decided, or remove`
+              : 'Waiting for you · send to the agent with ⚡, or remove'
+            : props.thread.queueHeld && queue[0]?.from
             ? `New message from ${queue[0].from} · send it to the agent with ⚡, or remove it`
             : props.thread.queueHeld
             ? 'Queued messages are on hold after an interrupted or failed run'
@@ -1055,10 +1074,16 @@ function QueuePanel(props: {
               .filter(part => part.type === 'image' && typeof part.source?.value === 'string' && part.source.value.startsWith('/api/uploads/'))
               .map(part => part.source.value as string);
             return (
-              <li key={item.id}>
+              <li key={item.id} className={item.held ? 'held ' + item.held : undefined}>
                 <span className="queue-text" title={item.text}>
+                  {item.held && <small className={'queue-held ' + item.held}>{HELD_LABEL[item.held]} · </small>}
                   {item.from && <small className="queue-from">From {item.from} · </small>}
-                  {item.text.replace(/\s+/g, ' ') || (images.length ? '' : 'Image only')}
+                  {item.held ? (
+                    <span className="queue-message">{item.text.replace(/\s+/g, ' ')}</span>
+                  ) : (
+                    item.text.replace(/\s+/g, ' ') || (images.length ? '' : 'Image only')
+                  )}
+                  {item.note && <small className="queue-note">{item.note}</small>}
                 </span>
                 {images.length > 0 && (
                   <span className="queue-images">

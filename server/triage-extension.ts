@@ -26,8 +26,23 @@ export default function (pi: any) {
               kind: {type: 'string', enum: ['task', 'question', 'decision', 'review']},
               items: {type: 'array', items: {type: 'string'}, description: 'm-refs of the new messages in it'},
               thread: {type: 'string', description: 'For a new request only: T-ref of the agent thread whose work it continues'},
+              reason: {
+                type: 'string',
+                description:
+                  'Under 90 characters: why these messages are here. For an open request or thread, what ties them to it ' +
+                  '(same ticket, PR, requester, conversation or topic); for a new request, what the owner is asked to do',
+              },
+              state: {
+                type: 'string',
+                enum: ['decided', 'detail', 'discussion'],
+                description:
+                  'decided: someone settled what to do (agreed, confirmed, approved, assigned, an action item). detail: a ' +
+                  'fact, file or answer that does not change what to do. discussion: ideas, options or open questions people ' +
+                  'are still debating',
+              },
+              changes_scope: {type: 'boolean', description: 'For messages joining work already under way: true if they change or contradict what is being done, beyond a small addition'},
             },
-            required: ['request', 'title', 'summary', 'people', 'priority', 'kind', 'items'],
+            required: ['request', 'title', 'summary', 'people', 'priority', 'kind', 'items', 'reason', 'state'],
             additionalProperties: false,
           },
         },

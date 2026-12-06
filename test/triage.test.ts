@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.MUSTER_DATA_DIR = path.join(mkdtempSync(path.join(os.tmpdir(), 'muster-triage-')), '.local', 'data');
-const {applyResult, buildPrompt} = await import('../server/triage.js');
+const {applyResult, buildPrompt, startable} = await import('../server/triage.js');
 
 const item = (n: number, text: string, author = 'Dana') => ({
   key: `teams:inbox:${n}`, module: 'teams', feed: 'inbox', source: 'Teams', id: String(n), title: author, text, author,
@@ -113,4 +113,54 @@ test('a message the owner marks as a request is grouped again and becomes one ev
   assert.deepEqual(store.requests[0].people, ['Priya']);
   assert.deepEqual(store.ignored, ['teams:inbox:7'], 'only the thanks stays aside');
   assert.deepEqual(store.forced, [], 'the mark is used once');
+});
+
+test('follow-ups say how settled they are and why they joined; a debate on new work leaves it forming until decided', () => {
+  const thread = '11111111-2222-3333-4444-555555555555';
+  const open = [
+    {id: 'r1', title: 'Add the region column to the Acme export', summary: '', people: ['Dana'], items: ['teams:inbox:1'], priority: 'normal', kind: 'task', status: 'open', created: 0, updated: 0, thread},
+  ];
+  const store = {requests: [...open], triaged: [] as string[], ignored: [] as string[]};
+  const fresh = [item(2, 'what if we kept the old column too?', 'Sam'), item(3, 'confirmed: drop the old column', 'Dana'), item(4, 'should the new dashboard be weekly or daily?', 'Priya')];
+  const followUps = applyResult(store as any, {
+    requests: [
+      {request: 'R1', title: 'Discuss keeping the old column', summary: '', people: ['Sam'], priority: 'normal', kind: 'task', items: ['m1'], reason: 'Same export, same chat', state: 'discussion'},
+      {request: 'R1', title: 'Add the region column', summary: '', people: ['Dana'], priority: 'normal', kind: 'task', items: ['m2'], reason: 'Dana confirms the column change', state: 'decided', changes_scope: true},
+      {request: 'new', title: 'Choose the dashboard schedule', summary: 'Weekly or daily', people: ['Priya'], priority: 'low', kind: 'decision', items: ['m3'], reason: 'Priya asks about the schedule', state: 'discussion'},
+    ],
+    ignore: [],
+  }, open as any, fresh as any, 2000);
+  assert.deepEqual(followUps.map(f => [f.keys, f.state, f.scope, f.reason]), [
+    [['teams:inbox:2'], 'discussion', false, 'Same export, same chat'],
+    [['teams:inbox:3'], 'decided', true, 'Dana confirms the column change'],
+  ]);
+  const r1 = store.requests[0] as any;
+  assert.equal(r1.title, 'Add the region column', 'named by the decision, not the open question');
+  assert.deepEqual(r1.states, {'teams:inbox:2': 'discussion', 'teams:inbox:3': 'decided'});
+  assert.equal(r1.reason, 'Dana confirms the column change');
+  const forming = store.requests[1] as any;
+  assert.equal(forming.stage, 'forming');
+  assert.match(buildPrompt([forming], [], new Map()), /Choose the dashboard schedule .*still being discussed/);
+  // Nothing starts on it while it is debated.
+  assert.deepEqual(startable(store.requests as any, new Set(['r1']), new Set()), []);
+
+  // A later decision makes it ready, and only then may work start.
+  const known = new Set(store.requests.map((r: any) => r.id));
+  applyResult(store as any, {
+    requests: [{request: 'R1', title: 'Run the dashboard daily', summary: '', people: ['Priya'], priority: 'low', kind: 'decision', items: ['m1'], reason: 'Priya settles it', state: 'decided'}],
+    ignore: [],
+  }, [forming], [item(5, 'ok, daily it is', 'Priya')] as any, 3000);
+  assert.equal(forming.stage, undefined);
+  assert.deepEqual(startable(store.requests as any, known, new Set([forming.id])).map((r: any) => r.title), ['Run the dashboard daily']);
+});
+
+test('an unlabelled follow-up counts as a detail, so it is never held back by mistake', () => {
+  const thread = '11111111-2222-3333-4444-555555555555';
+  const open = [{id: 'r1', title: 'Fix TIC400123', summary: '', people: ['Dana'], items: ['teams:inbox:1'], priority: 'normal', kind: 'task', status: 'open', created: 0, updated: 0, thread}];
+  const store = {requests: [...open], triaged: [] as string[], ignored: [] as string[]};
+  const followUps = applyResult(store as any, {
+    requests: [{request: 'R1', title: 'Fix TIC400123', summary: '', people: ['Dana'], priority: 'normal', kind: 'task', items: ['m1']}],
+    ignore: [],
+  }, open as any, [item(2, 'logs are in the shared folder')] as any, 2000);
+  assert.deepEqual(followUps.map(f => [f.state, f.scope]), [['detail', false]]);
 });

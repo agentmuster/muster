@@ -743,3 +743,39 @@ test('a follow-up from the Inbox waits on hold, named after its sender', async (
   assert.equal(listed.request?.title, 'Fix the export');
   assert.equal(listed.queue?.[0].from, 'Teams · Dana Reyes');
 });
+
+test('held follow-ups wait for the owner without blocking the queue, and follow-ups of one request merge', async () => {
+  process.env.FAKE_PI_SCENARIO = 'hang';
+  const manager = new Jobs(noContext);
+  const thread = manager.create(dir, [], false);
+  const live = await manager.start(thread.id, 'add the region column');
+  manager.enqueue(thread.id, {text: 'Sam: what if we kept the old column?', parts: []}, {}, {}, {from: 'Teams · Sam', held: 'discussion', note: 'Same export, same chat', group: 'r1'});
+  manager.enqueue(thread.id, {text: 'Dana: the file is in the shared folder', parts: []}, {}, {}, {from: 'Teams · Dana Reyes', group: 'r1'});
+  manager.enqueue(thread.id, {text: 'Dana: and it covers November', parts: []}, {}, {}, {from: 'Teams · Dana Reyes', group: 'r1'});
+  assert.deepEqual(thread.queue!.map(item => [item.held ?? '', item.text]), [
+    ['discussion', 'Sam: what if we kept the old column?'],
+    ['', 'Dana: the file is in the shared folder\n\nDana: and it covers November'],
+  ]);
+  assert.equal(thread.queue![0].note, 'Same export, same chat');
+  // A discussion is not something the owner must act on yet.
+  assert.equal(manager.list().find(entry => entry.id === thread.id)!.attention, undefined);
+
+  process.env.FAKE_PI_SCENARIO = 'ok';
+  manager.stop(thread.id);
+  await settled(live);
+  manager.releaseQueue(thread.id);
+  assert(await waitFor(() => !manager.live.has(thread.id) && thread.queue!.length === 1, 8000), 'the merged follow-up ran past the held one');
+  assert.equal(thread.queue![0].held, 'discussion');
+  await sleep(100);
+  assert.equal(manager.working(thread.id), undefined, 'the held message never starts on its own');
+
+  // A change of scope is the owner's call, and says so.
+  manager.enqueue(thread.id, {text: 'Dana: drop the old column after all', parts: []}, {}, {}, {from: 'Teams · Dana Reyes', held: 'scope', note: 'Contradicts the plan', group: 'r1'});
+  assert.equal(manager.list().find(entry => entry.id === thread.id)!.attention?.label, 'Changes the scope from Teams · Dana Reyes');
+
+  // Sending a held message runs it.
+  await manager.sendNow(thread.id, thread.queue![0].id);
+  assert(await waitFor(() => !manager.live.has(thread.id) && thread.queue!.length === 1, 8000), 'the sent message ran');
+  const prompts = thread.messages.filter((m: any) => m.role === 'user').map((m: any) => m.content);
+  assert.equal(prompts.at(-1), 'Sam: what if we kept the old column?');
+});

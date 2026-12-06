@@ -30,6 +30,11 @@ export type InboxRequest = {
   kind: string;
   status: 'open' | 'done';
   thread?: string;
+  /** Still being debated: no agent starts on it until someone decides or the owner starts it. */
+  stage?: 'forming';
+  /** Why the latest messages joined it. */
+  reason?: string;
+  states?: Record<string, 'decided' | 'detail' | 'discussion'>;
   /** What the request's thread is doing: running, waiting on the owner, or idle. */
   threadState?: {state: 'running' | 'waiting' | 'idle'; label?: string; empty?: boolean};
   latest: number;
@@ -97,12 +102,19 @@ export function requestPrefill(request: InboxRequest, messages: InboxItem[]) {
   return lines.join('\n');
 }
 
-function Message({item, promote}: {item: InboxItem; promote?: () => void}) {
+const STATE_LABEL = {decided: 'Decided', detail: 'Detail', discussion: 'Discussion'};
+
+function Message({item, promote, state}: {item: InboxItem; promote?: () => void; state?: keyof typeof STATE_LABEL}) {
   return (
     <li className="inbox-message">
       <span className="inbox-meta">
         <strong>{item.author ?? 'Someone'}</strong>
         <span>{where(item)}</span>
+        {state && (
+          <span className={'message-state ' + state} title={state === 'discussion' ? 'Held back from the agent until it is decided' : undefined}>
+            {STATE_LABEL[state]}
+          </span>
+        )}
         <span className="inbox-time">{when(item.time)}</span>
         {item.url && (
           <a href={item.url} target="_blank" rel="noopener" title={`Open in ${item.source}`}>
@@ -230,7 +242,13 @@ export function InboxList(props: {
           >
             <span className="inbox-meta">
               {request.priority === 'high' && <span className="priority">Urgent</span>}
-              <span className="kind">{request.kind}</span>
+              {request.stage === 'forming' && request.status === 'open' ? (
+                <span className="forming" title="People are still discussing this. No agent starts until someone decides, or you start it.">
+                  Being discussed
+                </span>
+              ) : (
+                <span className="kind">{request.kind}</span>
+              )}
               <span className="people">{request.people.join(', ')}</span>
               <span className="inbox-time">{when(request.latest)}</span>
             </span>
@@ -239,13 +257,14 @@ export function InboxList(props: {
               {request.title}
             </strong>
             {request.summary && <p className="request-summary">{request.summary}</p>}
+            {request.reason && <p className="request-reason">{request.reason}</p>}
             <button className="quiet request-toggle" aria-expanded={expanded} onClick={() => setOpen(expanded ? '' : request.id)}>
               {messages.length} {messages.length === 1 ? 'message' : 'messages'} {expanded ? '▴' : '▾'}
             </button>
             {expanded && (
               <ul className="inbox-messages">
                 {messages.map(item => (
-                  <Message key={item.key} item={item} />
+                  <Message key={item.key} item={item} state={request.states?.[item.key]} />
                 ))}
               </ul>
             )}
