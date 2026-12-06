@@ -41,7 +41,12 @@ export type {Field, Preview, Progress} from '../packages/module-sdk/index.ts';
 import type {Field, Preview, Progress} from '../packages/module-sdk/index.ts';
 
 export type ActionInfo = {id: string; title: string; description?: string; confirm: 'always' | 'never'; policy?: string};
-export type FeedInfo = {id: string; title: string; every: number};
+/** What a feed's items are, for the icon on threads started from them. */
+export type FeedKind = 'chat' | 'email' | 'meeting' | 'ticket';
+const FEED_KINDS: FeedKind[] = ['chat', 'email', 'meeting', 'ticket'];
+/** Official modules published before feeds declared a kind. */
+const KNOWN_KINDS: Record<string, FeedKind> = {'microsoft-teams': 'chat', 'outlook-mail': 'email', fathom: 'meeting'};
+export type FeedInfo = {id: string; title: string; every: number; kind?: FeedKind};
 export type ToolInfo = {name: string; description: string; parameters: Record<string, unknown>};
 /** A Muster feature the module provides, such as reviewing and merging pull requests. */
 export type Providers = {pullRequests?: {links: LinkTemplate[]; mergeAction: string}};
@@ -175,6 +180,7 @@ export function loadManifest(dir: string): Manifest | undefined {
       title: f.title,
       // Minutes between checks; at least one.
       every: Math.max(1, Number.isFinite(f.every) ? Number(f.every) : 5),
+      kind: FEED_KINDS.includes(f.kind) ? f.kind : KNOWN_KINDS[raw.id],
     })),
     connectors: raw.connectors ?? [],
     tools: (raw.tools ?? []).map((t: any) => ({name: t.name, description: t.description.slice(0, 2000), parameters: t.parameters})),
@@ -278,6 +284,11 @@ export class Modules {
       values[field.key] = saved[field.key] ?? field.default ?? '';
     }
     return values;
+  }
+
+  /** What the items of a module's feed are, when it says. */
+  feedKind(module: string, feed: string) {
+    return this.manifests.get(module)?.feeds.find(entry => entry.id === feed)?.kind;
   }
 
   enabled(id: string) {

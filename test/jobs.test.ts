@@ -520,7 +520,7 @@ test('send now steers a running thread and force-starts a waiting one', async ()
   const pictured = manager.enqueue(thread.id, {text: 'see this', parts: [{type: 'text', text: 'see this'}, image]});
   await manager.sendNow(thread.id, pictured.id);
   assert(await waitFor(() => thread.queue!.length === 0), 'image message delivered');
-  const bubble = events.findLast(event => event.type === 'TEXT_MESSAGE_START' && event.role === 'user');
+  const bubble = [...events].reverse().find(event => event.type === 'TEXT_MESSAGE_START' && event.role === 'user');
   assert.equal(thread.messages.at(-1).id, bubble.messageId);
   assert.deepEqual(thread.messages.at(-1).content[1], image);
   assert(told.some(event => event.type === 'MESSAGES'), 'open chats refetch the thread');

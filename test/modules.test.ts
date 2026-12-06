@@ -235,6 +235,22 @@ test('feeds fill the Inbox: new items arrive unread, repeats merge, and the sour
   modules.save('feedy', {enabled: false});
 });
 
+test('a feed says what its items are, so threads from it get a matching icon', () => {
+  const add = (id: string, feeds: any[]) => {
+    const dir = path.join(local, id);
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'muster-module.json'), JSON.stringify({id, name: id, version: '1.0.0', apiVersion: 1, entry: './index.mjs', network: [], settings: [], feeds}));
+    writeFileSync(path.join(dir, 'index.mjs'), 'export default {feeds: {}};');
+  };
+  add('mail-kind', [{id: 'inbox', title: 'Mail', kind: 'email'}, {id: 'odd', title: 'Odd', kind: 'fax'}]);
+  add('fathom', [{id: 'meetings', title: 'Fathom'}]);
+  const modules = new Modules([local]);
+  assert.equal(modules.feedKind('mail-kind', 'inbox'), 'email');
+  assert.equal(modules.feedKind('mail-kind', 'odd'), undefined, 'unknown kinds are dropped');
+  assert.equal(modules.feedKind('fathom', 'meetings'), 'meeting', 'official modules from before the field are known');
+  assert.equal(modules.feedKind('missing', 'inbox'), undefined);
+});
+
 test('a module reaches the Composio CLI only when its manifest lists the connector, and only for allowed hosts', async () => {
   const bin = path.join(root, 'bin');
   mkdirSync(bin);

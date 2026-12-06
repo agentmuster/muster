@@ -228,7 +228,8 @@ export type Thread = {
   /** Set when a run failed, was stopped or was interrupted with messages queued; they wait for the owner. */
   queueHeld?: boolean;
   /** The Inbox request this thread works on. */
-  request?: {id: string; title: string; people: string[]; source: string};
+  /** The Inbox request it works on; kind is what its first message was, such as chat or email. */
+  request?: {id: string; title: string; people: string[]; source: string; kind?: string};
   /** The automation that started this thread. */
   automation?: {id: string; name: string};
   /** Pi session file handling: resume an original file, or fork it on the first run. */

@@ -906,12 +906,19 @@ function requestText(request: {title: string; summary: string; people: string[]}
   return `Request from ${request.people.join(', ') || 'the Inbox'}: ${request.title}\n\n${request.summary}\n\nMessages:\n\n${messages}`;
 }
 
+/** What a thread keeps about the request it works on: where it came from sets the icon beside its title. */
+function requestLink(request: InboxRequest, items: InboxItem[]) {
+  const first = items[0];
+  const kind = first ? modules.feedKind(first.module, first.feed) : undefined;
+  return {id: request.id, title: request.title, people: request.people, source: first?.source || 'Inbox', ...(kind ? {kind} : {})};
+}
+
 // New work in the Inbox starts the Inbox automation, if there is one; its thread becomes the request's thread.
 function automate(request: InboxRequest, items: InboxItem[]) {
   const thread = automations.onRequest(request, requestText(request, items), imagesOf(items));
   if (!thread || !jobs.threads.has(thread)) return undefined;
   triage.mark(request.id, {thread});
-  jobs.linkRequest(thread, {id: request.id, title: request.title, people: request.people, source: items[0]?.source || 'Inbox'});
+  jobs.linkRequest(thread, requestLink(request, items));
   return thread;
 }
 triage.onNewRequest = (request, items) => void automate(request, items);
@@ -943,7 +950,7 @@ triage.onFollowUp = (request, items) => {
   const inbox = own ? undefined : automations.list().find(entry => entry.enabled && entry.trigger.kind === 'request');
   const automated = !!own || !!inbox;
   if (!jobs.threads.get(request.thread)?.request) {
-    jobs.linkRequest(request.thread, {id: request.id, title: request.title, people: request.people, source: items[0].source});
+    jobs.linkRequest(request.thread, requestLink(request, items));
   }
   const first = items[0];
   const from = `${first.source} · ${first.author || first.title}`;
@@ -1036,8 +1043,7 @@ app.post('/api/inbox/requests/:id', (req, res, next) => {
     const request = triage.mark(String(req.params.id), req.body ?? {});
     const thread = typeof req.body?.thread === 'string' ? req.body.thread : '';
     if (thread && jobs.threads.has(thread)) {
-      const first = modules.allItems().find(item => request.items.includes(item.key));
-      jobs.linkRequest(thread, {id: request.id, title: request.title, people: request.people, source: first?.source || 'Inbox'});
+      jobs.linkRequest(thread, requestLink(request, modules.allItems().filter(item => request.items.includes(item.key))));
     }
     res.json(inboxView());
   } catch (error) {

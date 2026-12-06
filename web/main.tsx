@@ -61,7 +61,7 @@ type Thread = {
   /** The automation that started the thread. */
   automation?: {id: string; name: string};
   /** The Inbox request the thread works on. */
-  request?: {id: string; title: string; people: string[]; source: string};
+  request?: {id: string; title: string; people: string[]; source: string; kind?: string};
   background?: ThreadBackground;
   question?: PendingQuestion;
   id: string;
@@ -1874,16 +1874,48 @@ const ACTIVE = ['running', 'preparing', 'paused'];
 const threadTitle = (t: Pick<Thread, 'title' | 'automation' | 'request'>) =>
   t.request && t.automation && t.title.startsWith(t.automation.name + ': ') ? t.title.slice(t.automation.name.length + 2) : t.title;
 
-/** Marks a thread that works on an Inbox request. */
+/** The icon for each kind of Inbox source; anything else gets the Inbox tray. */
+const SOURCE_ICONS: Record<string, React.ReactNode> = {
+  chat: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
+  email: (
+    <>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m22 7-10 6L2 7" />
+    </>
+  ),
+  meeting: (
+    <>
+      <path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11" />
+      <rect x="2" y="6" width="14" height="12" rx="2" />
+    </>
+  ),
+  ticket: (
+    <>
+      <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+      <path d="M13 5v2M13 11v2M13 17v2" />
+    </>
+  ),
+  inbox: (
+    <>
+      <path d="M22 12h-6l-2 3h-4l-2-3H2" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </>
+  ),
+};
+/** Threads linked before requests recorded their kind: tell it from the source's name. */
+const SOURCE_KINDS: Record<string, string> = {teams: 'chat', outlook: 'email', gmail: 'email', email: 'email', fathom: 'meeting', tickets: 'ticket'};
+
+/** Marks a thread that works on an Inbox request, with an icon for where the request came from. */
 function InboxMark(props: {thread: Pick<Thread, 'automation' | 'request'>}) {
   const {request, automation} = props.thread;
   if (!request) return null;
-  const label = `From the Inbox: ${request.source}${request.people.length ? ', ' + request.people.join(', ') : ''}${automation ? ` · started by ${automation.name}` : ''}`;
+  const kind = request.kind ?? SOURCE_KINDS[request.source.toLowerCase()];
+  const icon = (kind && SOURCE_ICONS[kind]) || SOURCE_ICONS.inbox;
+  const label = `From ${request.source}${request.people.length ? ': ' + request.people.join(', ') : ''}${automation ? ` · started by ${automation.name}` : ''}`;
   return (
     <svg className="inbox-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label={label}>
       <title>{label}</title>
-      <path d="M22 12h-6l-2 3h-4l-2-3H2" />
-      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+      {icon}
     </svg>
   );
 }
