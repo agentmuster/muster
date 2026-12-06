@@ -15,6 +15,7 @@ import {pastedTitle, splitTitle} from '../shared/pasted.js';
 import {ACTIVE_FILE as LESSONS_FILE} from './lessons.js';
 import {coachSettings} from './coach.js';
 import {projectOf, threadProjects, threadProjectsSoon} from './projects.js';
+import {ticketRefs} from '../shared/ticket-refs.js';
 import {commandLine, killTree, processAlive, signalTree} from './process-tree.js';
 import {PI_BIN, acceptsMcpConfig, mcpOverrideFile, piDefaults, runOptions} from './pi-config.js';
 import {modules} from './modules.js';
@@ -666,8 +667,23 @@ export class Jobs {
       .map(full => {
         const {messages, events, context, output, baselines, ...thread} = full;
         const attention = this.attention(thread as Thread);
-        return {...thread, messageCount: messages.length, projects: threadProjectsSoon(full), ...(attention ? {attention} : {})};
+        const tickets = this.tickets(full);
+        return {...thread, messageCount: messages.length, projects: threadProjectsSoon(full), ...(tickets.length ? {tickets} : {}), ...(attention ? {attention} : {})};
       });
+  }
+
+  private ticketCache = new Map<string, {key: string; refs: string[]}>();
+  /** The ticket numbers a thread is about: in its title, its Inbox request or the owner's first two messages. */
+  tickets(thread: Thread) {
+    const asks = thread.messages.filter(message => message.role === 'user').slice(0, 2);
+    const key = `${thread.title}|${thread.request?.title ?? ''}|${asks.map(message => message.id).join(',')}`;
+    const cached = this.ticketCache.get(thread.id);
+    if (cached?.key === key) return cached.refs;
+    const text = (content: unknown) =>
+      typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => (part?.type === 'text' ? part.text : '')).join('\n') : '';
+    const refs = ticketRefs([thread.title, thread.request?.title, ...asks.map(message => text(message.content).slice(0, 20_000))]);
+    this.ticketCache.set(thread.id, {key, refs});
+    return refs;
   }
 
   /** What, if anything, the thread needs from the owner. */

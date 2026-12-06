@@ -85,6 +85,8 @@ type Thread = {
   attention?: Attention;
   /** The projects the thread works in, its folder's first. */
   projects?: {key: string; name: string}[];
+  /** Ticket numbers it is about, such as TIC400123. */
+  tickets?: string[];
   seenAt?: number;
   queueHeld?: boolean;
   files?: SharedFile[];
@@ -3115,6 +3117,12 @@ function App() {
                     {threadTitle(t)}
                   </strong>
                   <span>
+                    {t.tickets?.length ? (
+                      <i className="ticket-tag" title={t.tickets.join(', ')}>
+                        {t.tickets[0]}
+                        {t.tickets.length > 1 ? ` +${t.tickets.length - 1}` : ''}
+                      </i>
+                    ) : null}
                     {attention ? (
                       <b className="attention-label">{attention.label}</b>
                     ) : running ? (

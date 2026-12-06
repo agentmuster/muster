@@ -494,6 +494,19 @@ test('a queue survives a restart, held until the owner resumes it', async () => 
   manager.stop(thread.id);
 });
 
+test('the thread list carries the ticket numbers a thread is about', () => {
+  const manager = new Jobs(noContext);
+  const thread = manager.create(dir, [], false);
+  thread.title = 'Fix the export for Acme';
+  thread.messages.push({id: 'u1', role: 'user', content: [{type: 'text', text: 'TIC400123 is failing again'}]});
+  thread.messages.push({id: 'u2', role: 'user', content: 'thanks'});
+  thread.messages.push({id: 'u3', role: 'user', content: 'also see TIC400999'});
+  thread.messages.push({id: 'a1', role: 'assistant', content: 'Related: TIC400555'});
+  assert.deepEqual(manager.list().find(entry => entry.id === thread.id)!.tickets, ['TIC400123'], 'only the title, request and first two asks count');
+  thread.request = {id: 'r', title: 'PROJ-1482 nightly export', people: [], source: 'Jira'};
+  assert.deepEqual(manager.list().find(entry => entry.id === thread.id)!.tickets, ['PROJ-1482', 'TIC400123']);
+});
+
 test('send now steers a running thread and force-starts a waiting one', async () => {
   process.env.FAKE_PI_SCENARIO = 'hang';
   const manager = new Jobs(noContext);

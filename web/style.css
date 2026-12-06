@@ -3764,6 +3764,18 @@ img.mark {
   border-radius: 8px;
   padding: 6px 8px;
 }
+.ticket-tag {
+  font-style: normal;
+  font-family: 'SF Mono', Menlo, monospace;
+  font-size: 10px;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: #2b281d;
+  border: 1px solid #5a4f33;
+  color: #efd9a8;
+  white-space: nowrap;
+}
 .project-tag {
   font-style: normal;
   font-size: 11px;

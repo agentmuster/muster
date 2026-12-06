@@ -25,3 +25,10 @@ test('split threads are marked at the end of the title', () => {
   assert.equal(splitTitle('Split · Fix the export'), 'Fix the export (Split)');
   assert.equal(splitTitle('Fix the export (Split)'), 'Fix the export (Split)', 'splitting a split does not stack');
 });
+
+test('ticket numbers are read from text, without standards, hashes or repeats', async () => {
+  const {ticketRefs} = await import('../shared/ticket-refs.ts');
+  assert.deepEqual(ticketRefs(['Fix TIC400123 and PROJ-1482', 'UTF-8, SHA-256, ISO-8601, GPT-4 and RFC-7231', 'again TIC400123']), ['TIC400123', 'PROJ-1482']);
+  assert.deepEqual(ticketRefs(['ACME-1 ACME-2 ACME-3 ACME-4']), ['ACME-1', 'ACME-2', 'ACME-3'], 'at most three');
+  assert.deepEqual(ticketRefs(['plain words, version 1.2, see #241', undefined]), []);
+});
