@@ -2999,23 +2999,11 @@ function App() {
       )}
 
       <aside className={'sidebar ' + (mobile ? 'visible' : '')}>
-        <div className="section-head">
-          <span className="eyebrow">LOCAL WORKSPACE</span>
-          <span className="badge">Pi engine</span>
-        </div>
-        <h2>Pick up the context.</h2>
-        <p className="muted">
-          Pi, Claude Code and Codex history.
-          <br />
-          New work runs through Pi.
-        </p>
-        <label className="search-label" htmlFor="search">
-          Search history
-        </label>
         <input
           id="search"
           className="search"
-          placeholder="Ticket, repository, or area…"
+          aria-label="Search Pi, Claude Code and Codex history"
+          placeholder="Search history…"
           value={search}
           onChange={e => {
             setSearch(e.target.value);

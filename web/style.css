@@ -3875,3 +3875,11 @@ img.mark {
   border: 1px solid var(--border);
   object-fit: cover;
 }
+
+/* The sidebar starts with the search box; no heading above it. */
+.sidebar {
+  padding-top: 16px;
+}
+.sidebar .tabs {
+  margin-top: 10px;
+}
