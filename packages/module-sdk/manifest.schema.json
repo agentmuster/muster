@@ -29,6 +29,19 @@
         }
       }
     },
+    "oauth": {
+      "type": "object",
+      "description": "Sign-in to the module's service with OAuth 2 authorization codes. Muster shows a Connect button, keeps and refreshes the tokens, and adds the access token to the module's requests to apiHosts; the module never sees it. A \"clientId\" setting overrides clientId, and a \"clientSecret\" secret setting is sent to tokenUrl with HTTP Basic auth.",
+      "required": ["label", "authorizeUrl", "tokenUrl", "apiHosts"],
+      "properties": {
+        "label": {"type": "string", "description": "What the owner signs in to, such as \"Acme CRM\"."},
+        "authorizeUrl": {"type": "string", "format": "uri"},
+        "tokenUrl": {"type": "string", "format": "uri", "description": "Its host must be in network."},
+        "scopes": {"type": "string"},
+        "clientId": {"type": "string"},
+        "apiHosts": {"type": "array", "items": {"type": "string"}, "description": "Hosts that get the access token; each must be in network."}
+      }
+    },
     "feeds": {
       "type": "array",
       "items": {

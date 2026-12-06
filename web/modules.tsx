@@ -32,6 +32,8 @@ export type ModuleInfo = {
   tools?: string[];
   connectors?: string[];
   install?: InstallInfo;
+  /** The module's sign-in to its service, when it has one. */
+  oauth?: {label: string; connected: boolean; connectedAt?: number; account?: string};
 };
 export type ModuleRun = {
   id: string;
@@ -187,6 +189,24 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
       setStatus(s => ({...s, [module.id]: error.message}));
     }
   };
+  /** Connecting goes to the service's sign-in page in this tab; it sends the owner back to Muster afterwards. */
+  const connect = async (module: ModuleInfo, on: boolean) => {
+    try {
+      if (on) {
+        const draft = drafts[module.id];
+        // Save a client ID typed but not saved yet, which the sign-in needs.
+        if (draft && Object.keys(draft.values).length) await props.api(`/modules/${module.id}/settings`, {enabled: module.enabled, values: draft.values, secrets: draft.secrets});
+        const {url} = await props.api(`/modules/${module.id}/oauth/start`, {});
+        window.location.assign(url);
+      } else {
+        if (!confirm(`Disconnect ${module.name} from ${module.oauth?.label}? It stops working until you connect again.`)) return;
+        const data = await props.api(`/modules/${module.id}/oauth/disconnect`, {});
+        replaced(data.modules);
+      }
+    } catch (error: any) {
+      setStatus(s => ({...s, [module.id]: error.message}));
+    }
+  };
   const replaced = (list: ModuleInfo[]) => {
     setModules(list);
     props.changed(list);
@@ -312,6 +332,30 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
                 </button>
               </header>
               {module.description && <p className="muted">{module.description}</p>}
+              {module.oauth && (
+                <div className={'module-connect' + (module.oauth.connected ? ' connected' : '')}>
+                  {module.oauth.connected ? (
+                    <>
+                      <span>
+                        <b>Connected to {module.oauth.label}</b>
+                        {module.oauth.connectedAt && (
+                          <small className="muted"> since {new Date(module.oauth.connectedAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}</small>
+                        )}
+                      </span>
+                      <button className="quiet" onClick={() => void connect(module, false)}>
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="muted">Sign in to {module.oauth.label} so {module.name} can read it for you.</span>
+                      <button className="primary" onClick={() => void connect(module, true)}>
+                        Connect {module.oauth.label}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {module.settings.map(field => (
                 <FieldInput
                   key={field.key}

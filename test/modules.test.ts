@@ -410,3 +410,75 @@ test('modules can give the agent tools; only enabled modules offer them and rese
   assert(!log.includes('echo: hi'), 'tool output is not logged');
   modules.save('tooly', {enabled: false});
 });
+
+test('a module with a sign-in: Muster runs it, keeps the tokens, refreshes them and adds them to the module\'s requests', async () => {
+  const seen: {path: string; auth?: string; body: string}[] = [];
+  const service = createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => (raw += chunk));
+    req.on('end', () => {
+      seen.push({path: req.url ?? '', auth: req.headers.authorization, body: raw});
+      res.setHeader('content-type', 'application/json');
+      const form = new URLSearchParams(raw);
+      if (req.url === '/token') {
+        if (req.headers.authorization !== 'Basic ' + Buffer.from('client-1:shh').toString('base64')) return void res.writeHead(401).end('{"error":"invalid_client"}');
+        if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'code-1') {
+          // Expires in a minute, so the next call refreshes it first.
+          return void res.end(JSON.stringify({access_token: 'tok-1', refresh_token: 'ref-1', expires_in: 60, user_id: 'user-7'}));
+        }
+        if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'ref-1') {
+          return void res.end(JSON.stringify({access_token: 'tok-2', refresh_token: 'ref-2', expires_in: 86400}));
+        }
+        return void res.writeHead(400).end('{"error":"invalid_grant"}');
+      }
+      res.end(JSON.stringify({auth: req.headers.authorization ?? null}));
+    });
+  });
+  await new Promise<void>(resolve => service.listen(0, '127.0.0.1', resolve));
+  const host = `127.0.0.1:${(service.address() as AddressInfo).port}`;
+  const dir = path.join(local, 'signy');
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, 'muster-module.json'), JSON.stringify({
+    id: 'signy', name: 'Signy', version: '1.0.0', apiVersion: 1, entry: './index.mjs', network: [host],
+    settings: [{key: 'clientSecret', label: 'Client secret', type: 'secret'}],
+    oauth: {label: 'Acme', authorizeUrl: `http://${host}/authorize`, tokenUrl: `http://${host}/token`, scopes: 'entity:read', clientId: 'client-1', apiHosts: [host]},
+    tools: [{name: 'signy_me', description: 'Who the module is signed in as.', parameters: {type: 'object', properties: {}}}],
+  }));
+  writeFileSync(path.join(dir, 'index.mjs'), `export default {tools: {
+    async signy_me(ctx) {
+      const answer = await (await ctx.fetch('http://${host}/me')).json();
+      return JSON.stringify({...answer, secret: ctx.secret('__oauth') ?? null});
+    },
+  }};`);
+  const modules = new Modules([local]);
+  modules.save('signy', {enabled: true, secrets: {clientSecret: 'shh'}});
+  const listed = () => modules.list().find(m => m.id === 'signy')!;
+  assert.deepEqual(listed().missing, ['Connect Acme'], 'not usable until connected');
+  assert(!modules.agentTools().some(tool => tool.name === 'signy_me'));
+
+  const {url} = modules.startSignIn('signy', 'https://muster.example');
+  const sent = new URL(url);
+  assert.equal(sent.searchParams.get('client_id'), 'client-1');
+  assert.equal(sent.searchParams.get('redirect_uri'), 'https://muster.example/api/module-oauth/callback');
+  assert.equal(sent.searchParams.get('scope'), 'entity:read');
+  const state = sent.searchParams.get('state')!;
+  await assert.rejects(modules.finishSignIn('forged', 'code-1'), /expired/);
+  await modules.finishSignIn(state, 'code-1');
+  assert.equal(new URLSearchParams(seen.at(-1)!.body).get('redirect_uri'), 'https://muster.example/api/module-oauth/callback');
+  await assert.rejects(modules.finishSignIn(state, 'code-1'), /expired/, 'a state works once');
+  assert.deepEqual(listed().missing, []);
+  assert.equal(listed().oauth?.connected, true);
+  assert.equal(listed().oauth?.account, 'user-7');
+  assert(!JSON.stringify(modules.list()).includes('tok-1'), 'tokens never leave the server');
+
+  const answer = JSON.parse(await modules.callTool('signy_me', {}));
+  assert.equal(answer.auth, 'Bearer tok-2', 'refreshed before the call, then added to the request');
+  assert.equal(answer.secret, null, 'the module cannot read the tokens');
+  assert.equal(JSON.parse(await modules.callTool('signy_me', {})).auth, 'Bearer tok-2', 'no refresh while the token is fresh');
+  assert.equal(seen.filter(entry => entry.path === '/token').length, 2);
+
+  modules.disconnect('signy');
+  assert.deepEqual(listed().missing, ['Connect Acme']);
+  modules.save('signy', {enabled: false});
+  service.close();
+});

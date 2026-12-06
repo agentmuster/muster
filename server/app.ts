@@ -21,6 +21,7 @@ import {
   secureRequest,
   sessionCookie,
   socketOriginFor,
+  originFor,
 } from './security.js';
 import {canonicalCwd, jobs, LocalPiAgent, python, workspaceRoots} from './jobs.js';
 import {ACTIVE_CONTENT} from './files.js';
@@ -116,6 +117,25 @@ app.post('/api/login', async (req, res, next) => {
     res.json({ok: true});
   } catch (error) {
     next(error);
+  }
+});
+
+// A module's service sends the owner back here after they sign in to it. The session cookie is SameSite=Strict, so
+// it is not sent on this cross-site return; the one-time state from startSignIn is what ties it to the owner.
+app.get('/api/module-oauth/callback', async (req, res) => {
+  const page = (title: string, text: string) =>
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta http-equiv="refresh" content="2;url=/"><title>${title}</title>` +
+    `<body style="font-family:-apple-system,sans-serif;background:#101216;color:#e4e7ec;display:grid;place-items:center;min-height:90vh">` +
+    `<div style="max-width:420px;text-align:center"><h2>${title}</h2><p style="color:#969da9">${text}</p>` +
+    `<p><a href="/" style="color:#c9f28d">Back to Muster</a></p></div></body>`;
+  const escape = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  try {
+    if (req.query.error) throw new Error(`The sign-in was not completed (${String(req.query.error).slice(0, 100)}).`);
+    const manifest = await modules.finishSignIn(req.query.state, req.query.code);
+    res.type('html').send(page('Connected', escape(`${manifest.name} is connected to ${manifest.oauth!.label}.`)));
+  } catch (error: any) {
+    res.status(400).type('html').send(page('Not connected', escape(String(error?.message ?? error))));
   }
 });
 
@@ -710,6 +730,24 @@ app.post('/api/modules/install', async (req, res, next) => {
 app.post('/api/modules/:id/remove', async (req, res, next) => {
   try {
     await installer.remove(String(req.params.id));
+    res.json({modules: moduleList()});
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Connecting a module to its service: Muster sends the owner to sign in, then keeps and refreshes the tokens.
+app.post('/api/modules/:id/oauth/start', (req, res, next) => {
+  try {
+    res.json(modules.startSignIn(String(req.params.id), originFor(String(req.headers.host ?? ''))));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/modules/:id/oauth/disconnect', (req, res, next) => {
+  try {
+    modules.disconnect(String(req.params.id));
     res.json({modules: moduleList()});
   } catch (error) {
     next(error);

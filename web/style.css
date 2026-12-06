@@ -1950,6 +1950,22 @@ img.mark {
 .module-card > header small {
   overflow-wrap: anywhere;
 }
+.module-connect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid #3a4a2c;
+  border-radius: 10px;
+  background: #161b14;
+  font-size: 13px;
+}
+.module-connect.connected b {
+  color: var(--accent);
+  font-weight: 600;
+}
 .toggle {
   display: inline-flex;
   align-items: center;

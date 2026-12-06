@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {createHash, randomUUID} from 'node:crypto';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,6 +78,21 @@ export type InboxItem = {
 type FeedStatus = {lastAt?: number; ok?: boolean; error?: string; running?: boolean; added?: number};
 type InboxStore = {items: InboxItem[]; state: Record<string, unknown>; status: Record<string, FeedStatus>};
 
+/**
+ * Sign-in to the service a module talks to, with OAuth 2 authorization codes. Muster runs the sign-in, keeps the
+ * tokens, refreshes them and adds the access token to the module's requests to apiHosts; the module never sees it.
+ */
+export type OAuthInfo = {
+  /** What the owner signs in to, such as "Acme CRM". */
+  label: string;
+  authorizeUrl: string;
+  tokenUrl: string;
+  scopes?: string;
+  /** The OAuth client; a "clientId" setting overrides it, and a "clientSecret" secret setting is sent with it. */
+  clientId?: string;
+  apiHosts: string[];
+};
+
 export type Manifest = {
   id: string;
   name: string;
@@ -92,8 +107,15 @@ export type Manifest = {
   tools: ToolInfo[];
   connectors: string[];
   providers: Providers;
+  oauth?: OAuthInfo;
   dir: string;
 };
+
+/** Tokens from a module's sign-in, kept with its secrets under this key and never shown or passed on as a secret. */
+const OAUTH_KEY = '__oauth';
+type OAuthTokens = {access: string; refresh?: string; expiresAt?: number; connectedAt: number; account?: string};
+const OAUTH_CALLBACK = '/api/module-oauth/callback';
+const SIGN_IN_TTL_MS = 10 * 60_000;
 
 export type ModuleRun = {
   id: string;
@@ -161,7 +183,7 @@ export function loadManifest(dir: string): Manifest | undefined {
                             t.parameters?.type === 'object',
                         )
                       ? 'invalid tools (lowercase snake_case names, a description, object parameters)'
-                      : providerProblem(raw);
+                      : providerProblem(raw) || oauthProblem(raw);
   if (problem) {
     console.warn(`Skipping module in ${dir}: ${problem}`);
     return undefined;
@@ -187,6 +209,18 @@ export function loadManifest(dir: string): Manifest | undefined {
     providers: raw.providers?.pullRequests
       ? {pullRequests: {links: raw.providers.pullRequests.links.map((l: any) => ({host: l.host, path: l.path})), mergeAction: raw.providers.pullRequests.mergeAction}}
       : {},
+    ...(raw.oauth
+      ? {
+          oauth: {
+            label: String(raw.oauth.label),
+            authorizeUrl: raw.oauth.authorizeUrl,
+            tokenUrl: raw.oauth.tokenUrl,
+            scopes: typeof raw.oauth.scopes === 'string' ? raw.oauth.scopes : undefined,
+            clientId: typeof raw.oauth.clientId === 'string' ? raw.oauth.clientId : undefined,
+            apiHosts: raw.oauth.apiHosts.map((host: string) => host.toLowerCase()),
+          },
+        }
+      : {}),
     actions: (raw.actions ?? []).map((a: any) => ({
       id: a.id,
       title: a.title,
@@ -197,6 +231,31 @@ export function loadManifest(dir: string): Manifest | undefined {
     })),
     dir,
   };
+}
+
+/** An https URL, or http on loopback for development. */
+const signInUrl = (value: unknown) => {
+  try {
+    const url = new URL(String(value));
+    return url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname));
+  } catch {
+    return false;
+  }
+};
+
+/** Why a manifest's sign-in is invalid, or '' if it is fine. Tokens only go to hosts the module may contact anyway. */
+function oauthProblem(raw: any) {
+  const o = raw.oauth;
+  if (o === undefined) return '';
+  const network = new Set((raw.network ?? []).map((host: string) => String(host).toLowerCase()));
+  if (!o || typeof o.label !== 'string' || !o.label.trim() || !signInUrl(o.authorizeUrl) || !signInUrl(o.tokenUrl)) {
+    return 'invalid oauth (a label, and https authorizeUrl and tokenUrl)';
+  }
+  if (!Array.isArray(o.apiHosts) || !o.apiHosts.length || !o.apiHosts.every((host: unknown) => typeof host === 'string' && network.has(host.toLowerCase()))) {
+    return 'oauth apiHosts must be listed in network';
+  }
+  if (!network.has(new URL(o.tokenUrl).host.toLowerCase())) return 'the oauth tokenUrl host must be listed in network';
+  return '';
 }
 
 /** Why a manifest's providers are invalid, or '' if they are fine. A merge action must be gated by the owner's review. */
@@ -299,7 +358,7 @@ export class Modules {
   list() {
     const secrets = this.secrets();
     return [...this.manifests.values()].map(manifest => {
-      const missing = manifest.settings.filter(field => field.required && !this.hasValue(manifest, field, secrets)).map(f => f.label);
+      const missing = this.missing(manifest, secrets);
       return {
         id: manifest.id,
         name: manifest.name,
@@ -318,8 +377,134 @@ export class Modules {
         providers: manifest.providers,
         connectors: manifest.connectors,
         network: allowedHosts(manifest, this.values(manifest)),
+        ...(manifest.oauth ? {oauth: this.oauthView(manifest)} : {}),
       };
     });
+  }
+
+  private oauthView(manifest: Manifest) {
+    const tokens = this.oauthTokens(manifest.id);
+    return {label: manifest.oauth!.label, connected: !!tokens, ...(tokens ? {connectedAt: tokens.connectedAt, account: tokens.account} : {})};
+  }
+
+  /** What a module still needs before it can run: required settings, and its sign-in. */
+  private missing(manifest: Manifest, secrets = this.secrets()) {
+    const missing = manifest.settings.filter(field => field.required && !this.hasValue(manifest, field, secrets)).map(f => f.label);
+    if (manifest.oauth && !secrets[manifest.id]?.[OAUTH_KEY]) missing.push(`Connect ${manifest.oauth.label}`);
+    return missing;
+  }
+
+  // Sign-in: the owner connects a module to its service in the browser; Muster keeps and refreshes the tokens.
+
+  private signIns = new Map<string, {module: string; redirect: string; at: number}>();
+
+  private oauthTokens(id: string): OAuthTokens | undefined {
+    const raw = this.secrets()[id]?.[OAUTH_KEY];
+    if (!raw) return undefined;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private saveOAuth(id: string, tokens: OAuthTokens | undefined) {
+    const secrets = this.secrets();
+    const mine = {...(secrets[id] ?? {})};
+    if (tokens) mine[OAUTH_KEY] = JSON.stringify(tokens);
+    else delete mine[OAUTH_KEY];
+    secrets[id] = mine;
+    writePrivate(SECRETS_FILE, JSON.stringify(secrets, null, 2));
+  }
+
+  private oauthClient(manifest: Manifest) {
+    const oauth = manifest.oauth;
+    if (!oauth) throw new Error(`${manifest.name} has no sign-in.`);
+    const id = String(this.values(manifest).clientId || oauth.clientId || '').trim();
+    if (!id) throw new Error(`Add the ${oauth.label} client ID in ${manifest.name}'s settings first.`);
+    const secret = manifest.settings.some(field => field.key === 'clientSecret' && field.type === 'secret')
+      ? this.secrets()[manifest.id]?.clientSecret
+      : undefined;
+    return {oauth, id, secret};
+  }
+
+  /** Where to send the owner to sign in. origin is the Muster address they are using, which the service sends them back to. */
+  startSignIn(id: string, origin: string) {
+    const manifest = this.get(id);
+    const {oauth, id: clientId} = this.oauthClient(manifest);
+    for (const [state, entry] of this.signIns) if (Date.now() - entry.at > SIGN_IN_TTL_MS) this.signIns.delete(state);
+    const state = randomBytes(24).toString('base64url');
+    const redirect = new URL(OAUTH_CALLBACK, origin).toString();
+    this.signIns.set(state, {module: id, redirect, at: Date.now()});
+    const url = new URL(oauth.authorizeUrl);
+    url.searchParams.set('client_id', clientId);
+    url.searchParams.set('redirect_uri', redirect);
+    url.searchParams.set('response_type', 'code');
+    if (oauth.scopes) url.searchParams.set('scope', oauth.scopes);
+    url.searchParams.set('state', state);
+    return {url: url.toString()};
+  }
+
+  /** The service sent the owner back: swap the code for tokens. The state proves this Muster started the sign-in. */
+  async finishSignIn(state: unknown, code: unknown) {
+    const entry = typeof state === 'string' ? this.signIns.get(state) : undefined;
+    if (!entry || Date.now() - entry.at > SIGN_IN_TTL_MS) throw new Error('This sign-in has expired. Start it again from Muster.');
+    this.signIns.delete(state as string);
+    if (typeof code !== 'string' || !code) throw new Error('The sign-in was cancelled.');
+    const manifest = this.get(entry.module);
+    const answer = await this.tokenRequest(manifest, {grant_type: 'authorization_code', code, redirect_uri: entry.redirect});
+    this.saveOAuth(manifest.id, {...answer, connectedAt: Date.now()});
+    return manifest;
+  }
+
+  private async tokenRequest(manifest: Manifest, form: Record<string, string>) {
+    const {oauth, id, secret} = this.oauthClient(manifest);
+    const body = new URLSearchParams(form);
+    const headers: Record<string, string> = {'content-type': 'application/x-www-form-urlencoded', accept: 'application/json'};
+    if (secret) headers.authorization = 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64');
+    else body.set('client_id', id);
+    const response = await fetch(oauth.tokenUrl, {method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(30_000)});
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || typeof data.access_token !== 'string') {
+      throw new Error(`${oauth.label} refused the sign-in (${response.status}${data.error ? ': ' + String(data.error_description ?? data.error).slice(0, 200) : ''}).`);
+    }
+    const expires = Number(data.expires_in);
+    return {
+      access: data.access_token as string,
+      refresh: typeof data.refresh_token === 'string' ? data.refresh_token : form.refresh_token,
+      expiresAt: Number.isFinite(expires) && expires > 0 ? Date.now() + expires * 1000 : undefined,
+      account: data.user_id ? String(data.user_id).slice(0, 200) : undefined,
+    };
+  }
+
+  private refreshing = new Map<string, Promise<OAuthTokens | undefined>>();
+  /** A current access token, refreshed when it is about to expire. Undefined when the module is not connected. */
+  private async accessToken(manifest: Manifest) {
+    const tokens = this.oauthTokens(manifest.id);
+    if (!tokens || !tokens.expiresAt || tokens.expiresAt - Date.now() > 2 * 60_000) return tokens?.access;
+    if (!tokens.refresh) return tokens.access;
+    let pending = this.refreshing.get(manifest.id);
+    if (!pending) {
+      pending = this.tokenRequest(manifest, {grant_type: 'refresh_token', refresh_token: tokens.refresh})
+        .then(answer => {
+          const next = {...tokens, ...answer, account: answer.account ?? tokens.account};
+          this.saveOAuth(manifest.id, next);
+          return next;
+        })
+        .catch(error => {
+          // A refresh the service refuses will not work next time either: the owner has to connect again.
+          if (/refused/.test(String(error?.message))) this.saveOAuth(manifest.id, undefined);
+          throw new Error(`${manifest.oauth!.label} sign-in expired. Connect again in Settings → Modules → ${manifest.name}.`);
+        })
+        .finally(() => this.refreshing.delete(manifest.id));
+      this.refreshing.set(manifest.id, pending);
+    }
+    return (await pending)?.access;
+  }
+
+  disconnect(id: string) {
+    this.get(id);
+    this.saveOAuth(id, undefined);
   }
 
   private hasValue(manifest: Manifest, field: Field, secrets = this.secrets()) {
@@ -363,13 +548,13 @@ export class Modules {
     if (!this.enabled(id)) throw new Error(`${manifest.name} is turned off. Turn it on in Settings → Modules.`);
     const info = manifest.actions.find(a => a.id === action);
     if (!info) throw Object.assign(new Error('No such action.'), {status: 404});
-    const missing = manifest.settings.filter(field => field.required && !this.hasValue(manifest, field));
-    if (missing.length) throw new Error(`${manifest.name} needs settings first: ${missing.map(f => f.label).join(', ')}.`);
+    const missing = this.missing(manifest);
+    if (missing.length) throw new Error(`${manifest.name} needs settings first: ${missing.join(', ')}.`);
     return {manifest, info};
   }
 
   /** Runs one method of a module action in a fresh child process. Progress lines go to onProgress. */
-  private call(
+  private async call(
     manifest: Manifest,
     method: string,
     action: string,
@@ -379,15 +564,19 @@ export class Modules {
     extra: Record<string, unknown> = {},
   ) {
     const values = this.values(manifest);
+    const {[OAUTH_KEY]: _tokens, ...secrets} = this.secrets()[manifest.id] ?? {};
+    // The sign-in's access token is added to requests to the service by the module's process, not handed to its code.
+    const token = manifest.oauth ? await this.accessToken(manifest) : undefined;
     const request = {
       entry: manifest.entry,
       method,
       action,
       input,
       settings: values,
-      secrets: this.secrets()[manifest.id] ?? {},
+      secrets,
       network: allowedHosts(manifest, values),
       connectors: manifest.connectors,
+      ...(token ? {oauth: {token, hosts: manifest.oauth!.apiHosts}} : {}),
       ...extra,
     };
     return new Promise<any>((resolve, reject) => {
@@ -557,7 +746,7 @@ export class Modules {
         name: manifest.name,
         links: manifest.providers.pullRequests!.links,
         mergeAction: manifest.providers.pullRequests!.mergeAction,
-        configured: this.enabled(manifest.id) && !manifest.settings.some(field => field.required && !this.hasValue(manifest, field)),
+        configured: this.enabled(manifest.id) && !this.missing(manifest).length,
       }));
   }
 
@@ -566,8 +755,8 @@ export class Modules {
     const manifest = this.get(id);
     if (!manifest.providers[provider]) throw new Error(`${manifest.name} does not provide ${provider}.`);
     if (!this.enabled(id)) throw new Error(`${manifest.name} is turned off. Turn it on in Settings → Modules.`);
-    const missing = manifest.settings.filter(field => field.required && !this.hasValue(manifest, field));
-    if (missing.length) throw new Error(`${manifest.name} needs settings first: ${missing.map(f => f.label).join(', ')}.`);
+    const missing = this.missing(manifest);
+    if (missing.length) throw new Error(`${manifest.name} needs settings first: ${missing.join(', ')}.`);
     return this.call(manifest, 'provider', method, input, undefined, TOOL_TIMEOUT_MS, {provider});
   }
 
@@ -579,7 +768,7 @@ export class Modules {
     const taken = new Set<string>();
     for (const manifest of this.manifests.values()) {
       if (!this.enabled(manifest.id)) continue;
-      if (manifest.settings.some(field => field.required && !this.hasValue(manifest, field))) continue;
+      if (this.missing(manifest).length) continue;
       for (const tool of manifest.tools) {
         if (taken.has(tool.name)) continue;
         taken.add(tool.name);
@@ -641,7 +830,7 @@ export class Modules {
     const feeds: {manifest: Manifest; feed: FeedInfo; key: string}[] = [];
     for (const manifest of this.manifests.values()) {
       if (!this.enabled(manifest.id)) continue;
-      if (manifest.settings.some(field => field.required && !this.hasValue(manifest, field))) continue;
+      if (this.missing(manifest).length) continue;
       for (const feed of manifest.feeds) feeds.push({manifest, feed, key: `${manifest.id}:${feed.id}`});
     }
     return feeds;

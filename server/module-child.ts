@@ -19,6 +19,10 @@ for await (const chunk of process.stdin) raw += chunk;
 try {
   const request = JSON.parse(raw);
   const allowed = new Set<string>(request.network ?? []);
+  // Requests to the module's service carry its sign-in, unless the module sets its own Authorization header.
+  const signedIn = new Set<string>(request.oauth?.hosts ?? []);
+  const bearer = typeof request.oauth?.token === 'string' ? request.oauth.token : '';
+  delete request.oauth;
   const secrets: Record<string, string> = request.secrets ?? {};
 
   const ctx: ModuleContext = {
@@ -34,7 +38,9 @@ try {
         if (target.protocol !== 'https:' && !(target.protocol === 'http:' && LOOPBACK.has(target.hostname))) {
           throw new Error('Modules may only use https.');
         }
-        const response = await fetch(target, {...init, redirect: 'manual', signal: init?.signal ?? AbortSignal.timeout(30_000)});
+        const headers = new Headers(init?.headers);
+        if (bearer && signedIn.has(host) && !headers.has('authorization')) headers.set('authorization', 'Bearer ' + bearer);
+        const response = await fetch(target, {...init, headers, redirect: 'manual', signal: init?.signal ?? AbortSignal.timeout(30_000)});
         const location = response.headers.get('location');
         if (response.status < 300 || response.status >= 400 || !location) return response;
         target = new URL(location, target);
