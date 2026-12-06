@@ -297,10 +297,19 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
                     {module.tools?.length ? ` · agent tools: ${module.tools.join(', ')}` : ''}
                   </small>
                 </div>
-                <label className="check module-toggle">
-                  <input type="checkbox" checked={module.enabled} onChange={e => void save(module, e.target.checked)} />
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={module.enabled}
+                  aria-label={`${module.name} ${module.enabled ? 'on' : 'off'}`}
+                  className={'toggle' + (module.enabled ? ' on' : '')}
+                  onClick={() => void save(module, !module.enabled)}
+                >
+                  <span className="toggle-track" aria-hidden="true">
+                    <span className="toggle-knob" />
+                  </span>
                   {module.enabled ? 'On' : 'Off'}
-                </label>
+                </button>
               </header>
               {module.description && <p className="muted">{module.description}</p>}
               {module.settings.map(field => (
