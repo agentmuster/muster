@@ -27,6 +27,11 @@ export type ModuleContext = {
   settings: Record<string, any>;
   /** A secret setting, such as an API token. Never log it or return it. */
   secret(key: string): string | undefined;
+  /**
+   * For a module with an "oauth" sign-in: the account the owner connected as, when the service said in its token
+   * answer (user_id), such as their user ID there. Undefined otherwise.
+   */
+  account?: string;
   /** fetch, limited to the hosts in the manifest's network list and in URLs in the module's settings. */
   fetch(url: string, init?: RequestInit): Promise<Response>;
   /** Writes to Muster's log, not to the owner. */

@@ -22,12 +22,14 @@ try {
   // Requests to the module's service carry its sign-in, unless the module sets its own Authorization header.
   const signedIn = new Set<string>(request.oauth?.hosts ?? []);
   const bearer = typeof request.oauth?.token === 'string' ? request.oauth.token : '';
+  const account = typeof request.oauth?.account === 'string' ? request.oauth.account : undefined;
   delete request.oauth;
   const secrets: Record<string, string> = request.secrets ?? {};
 
   const ctx: ModuleContext = {
     settings: request.settings ?? {},
     secret: (key: string) => secrets[key],
+    account,
     /** fetch limited to the hosts the manifest and the module's settings name; https except on loopback. */
     async fetch(url: string, init?: RequestInit) {
       let target = new URL(url);

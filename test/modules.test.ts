@@ -447,7 +447,7 @@ test('a module with a sign-in: Muster runs it, keeps the tokens, refreshes them 
   writeFileSync(path.join(dir, 'index.mjs'), `export default {tools: {
     async signy_me(ctx) {
       const answer = await (await ctx.fetch('http://${host}/me')).json();
-      return JSON.stringify({...answer, secret: ctx.secret('__oauth') ?? null});
+      return JSON.stringify({...answer, secret: ctx.secret('__oauth') ?? null, account: ctx.account ?? null});
     },
   }};`);
   const modules = new Modules([local]);
@@ -474,6 +474,7 @@ test('a module with a sign-in: Muster runs it, keeps the tokens, refreshes them 
   const answer = JSON.parse(await modules.callTool('signy_me', {}));
   assert.equal(answer.auth, 'Bearer tok-2', 'refreshed before the call, then added to the request');
   assert.equal(answer.secret, null, 'the module cannot read the tokens');
+  assert.equal(answer.account, 'user-7', 'but it knows who connected');
   assert.equal(JSON.parse(await modules.callTool('signy_me', {})).auth, 'Bearer tok-2', 'no refresh while the token is fresh');
   assert.equal(seen.filter(entry => entry.path === '/token').length, 2);
 

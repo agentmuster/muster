@@ -4,6 +4,8 @@ import type {ModuleContext} from './index.ts';
 export type TestContextOptions = {
   settings?: Record<string, any>;
   secrets?: Record<string, string>;
+  /** The account a module with a sign-in is connected as. */
+  account?: string;
   /** Answers the module's requests. Receives the URL and init the module passed. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response> | Response;
   /** Answers ctx.composio calls; leave it out for modules without the composio connector. */
@@ -25,6 +27,7 @@ export function createTestContext(options: TestContextOptions = {}): TestContext
   const ctx: TestContext = {
     settings: options.settings ?? {},
     secret: key => options.secrets?.[key],
+    account: options.account,
     async fetch(url, init) {
       const host = new URL(url).host.toLowerCase();
       if (allowed && !allowed.has(host)) throw new Error(`This module may not contact ${host}. Add it to the manifest's network list.`);

@@ -576,7 +576,7 @@ export class Modules {
       secrets,
       network: allowedHosts(manifest, values),
       connectors: manifest.connectors,
-      ...(token ? {oauth: {token, hosts: manifest.oauth!.apiHosts}} : {}),
+      ...(token ? {oauth: {token, hosts: manifest.oauth!.apiHosts, account: this.oauthTokens(manifest.id)?.account}} : {}),
       ...extra,
     };
     return new Promise<any>((resolve, reject) => {
