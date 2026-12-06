@@ -29,6 +29,8 @@ import {MODULES_HOME, modules, type InboxItem} from './modules.js';
 import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
 import {triage, type InboxRequest} from './triage.js';
 import {lessons} from './lessons.js';
+import {skillWatch} from './skill-watch.js';
+import {skillCatalog} from './skills-catalog.js';
 import {automations, instructions} from './automations.js';
 import {coach, coachModel, coachSettings, saveCoachSettings} from './coach.js';
 import {ledger} from './coach-ledger.js';
@@ -870,6 +872,28 @@ app.post('/api/coach', async (req, res) => {
   res.json({...coachSettings(), active: await coachModel(models), models: models.map(model => model.id), ...coachReport()});
 });
 
+app.get('/api/skills/proposals', (_req, res) => {
+  res.json(skillWatch.list());
+});
+
+app.post('/api/skills/proposals/improve', (req, res, next) => {
+  try {
+    const thread = skillWatch.improve(String(req.body?.key ?? ''));
+    res.json({...skillWatch.list(), thread});
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/skills/proposals/dismiss', (req, res, next) => {
+  try {
+    skillWatch.dismiss(String(req.body?.key ?? ''));
+    res.json(skillWatch.list());
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get('/api/lessons', (_req, res) => {
   res.json(lessons.list());
 });
@@ -932,7 +956,32 @@ automations.host = {
   busy: id => !!jobs.working(id) || !!jobs.threads.get(id)?.queue?.length,
 };
 automations.start();
-jobs.onRunEnded = thread => void automations.afterRun(thread.id);
+jobs.onRunEnded = thread => {
+  void automations.afterRun(thread.id);
+  skillWatch.observe(thread.id);
+};
+
+// Toolsmith: watches how runs went and proposes skill improvements; an approved one becomes an agent thread. It reads
+// sessions like the learning run does, so it follows the same consent.
+skillWatch.host = {
+  enabled: () => lessons.list().learning === 'on',
+  thread: id => jobs.threads.get(id),
+  skills: () => skillCatalog(workspaceRoots),
+  startThread: (cwd, title, text) => {
+    try {
+      canonicalCwd(cwd);
+    } catch {
+      throw Object.assign(new Error(`The skill's folder ${cwd} is outside Muster's workspace folders, so an agent can't work there.`), {status: 400});
+    }
+    const thread = jobs.create(cwd, [], false);
+    thread.title = title;
+    jobs.save(thread);
+    jobs.enqueue(thread.id, messageWithImages(text, []), {}, {}, {from: 'Toolsmith'});
+    return thread.id;
+  },
+  threadExists: id => jobs.threads.has(id),
+  defaultCwd: () => workspaceRoots[0],
+};
 
 const imagesOf = (items: InboxItem[]) => items.flatMap(item => item.images ?? []);
 

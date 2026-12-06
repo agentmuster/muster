@@ -3476,7 +3476,15 @@ function App() {
         />
       )}
       {panel === 'learnings' && (
-        <LearningsPanel api={api} close={() => setPanel('')} changed={data => setInbox(current => (current ? {...current, lessonsFresh: data.fresh} : current))} />
+        <LearningsPanel
+          api={api}
+          close={() => setPanel('')}
+          changed={data => setInbox(current => (current ? {...current, lessonsFresh: data.fresh} : current))}
+          openThread={id => {
+            setPanel('');
+            void openById(id);
+          }}
+        />
       )}
       {panel === 'mcp' && <McpConnections api={api} close={() => setPanel('')} />}
       {panel === 'modules' && (
