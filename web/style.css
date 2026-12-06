@@ -3883,3 +3883,22 @@ img.mark {
 .sidebar .tabs {
   margin-top: 10px;
 }
+/* The thread and history lists scroll only up and down: long words such as pasted keys or paths wrap, and a
+   swipe that reaches the end of the list stops there instead of scrolling the page behind it. */
+.session-list {
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.thread-card,
+.source-card {
+  min-width: 0;
+  max-width: 100%;
+}
+.thread-card strong,
+.thread-card span {
+  overflow-wrap: anywhere;
+}
+.sidebar {
+  overscroll-behavior: contain;
+}
