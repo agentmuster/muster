@@ -2,7 +2,7 @@
 
 The work hub for developers who work through agents. Muster reads your Teams chats, email, meetings and tickets, and runs your coding agents with a crew around them. The Dispatcher turns messages into work threads, the Coach keeps each run on your rules, and the Toolsmith fixes the skills and scripts agents keep tripping over. All three learn from the Claude Code, Codex and Pi sessions already on your computer. You answer the agent's questions and merge its pull requests, from your phone.
 
-[agentmuster.io](https://agentmuster.io) · [See how it works](https://agentmuster.io/story) · [Modules](https://github.com/agentmuster/muster-modules) · [Source available](#license)
+[agentmuster.io](https://agentmuster.io) · [Modules](https://github.com/agentmuster/muster-modules) · [Source available](#license)
 
 <picture>
   <source srcset="docs/images/overview.webp" media="(prefers-reduced-motion: reduce)">
@@ -11,7 +11,7 @@ The work hub for developers who work through agents. Muster reads your Teams cha
 
 ## The crew
 
-The Dispatcher decides what the work is. The Coach keeps the agent on track while it works. The Toolsmith makes the next run cheaper. [Watch one request go from ticket to merge](https://agentmuster.io/story).
+The Dispatcher decides what the work is. The Coach keeps the agent on track while it works. The Toolsmith makes the next run cheaper.
 
 ### Dispatcher: before the job
 
