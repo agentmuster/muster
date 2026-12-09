@@ -4,6 +4,14 @@ The work hub for developers who work through agents. Muster reads your Teams cha
 
 [agentmuster.io](https://agentmuster.io) · [Modules](https://github.com/agentmuster/muster-modules) · [Source available](#license)
 
+## Install
+
+```sh
+curl -fsSL https://agentmuster.io/install.sh | bash
+```
+
+You need macOS (Linux is untested), git, Node 22.23+, Python 3.9+ and [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) signed in to a model provider. The installer checks for them and tells you what's missing; it doesn't install them itself. It sets Muster up in `~/.muster`, starts it at login and prints the address and where your password is. Run it again to update. [More install options](docs/install.md).
+
 <picture>
   <source srcset="docs/images/overview.webp" media="(prefers-reduced-motion: reduce)">
   <img src="docs/images/overview.svg" alt="Muster at the center of four parts. History and learnings: search every Pi, Claude Code and Codex session, and your corrections become lessons. Event Inbox and autonomous work: Teams messages, tickets and pull requests become requests that automations work on their own. Remote control and modules: drive the browser and merge pull requests from your phone, and add modules. Coach and learning loop: a dedicated model feeds skills and lessons to the working model at the right step, then scores whether they were followed.">
@@ -46,14 +54,6 @@ Agents repeat the same work and trip over the same gaps in your skills. The Tool
 - **Coming next: tested commands.** The Toolsmith will turn those repeated chains into commands, test each one by replaying the sessions it came from, and offer it for your approval before agents use it. The coach will then point an agent to the command when it starts doing the work by hand.
 
 Proposals are under **⋮ → Learnings**, and the Toolsmith reads runs only while daily learning is on.
-
-## Install
-
-```sh
-curl -fsSL https://agentmuster.io/install.sh | bash
-```
-
-You need macOS (Linux is untested), git, Node 22.23+, Python 3.9+ and [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) signed in to a model provider. The installer checks for them and tells you what's missing; it doesn't install them itself. It sets Muster up in `~/.muster`, starts it at login and prints the address and where your password is. Run it again to update. [More install options](docs/install.md).
 
 ## Use it from your phone
 
