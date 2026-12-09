@@ -10,7 +10,7 @@ import {ActionsPanel, ModulesSettings, type ModuleInfo} from './modules';
 import {McpConnections} from './mcp-panel';
 import {InboxList, fillInbox, newRequests, requestImages, requestPrefill, type InboxData, type InboxItem, type InboxRequest} from './inbox';
 import {matchPrLink, sessionPrLinks, type PrProvider} from '../shared/pr-links';
-import {fencePasted, pastedTagsToFences} from '../shared/pasted';
+import {fencePasted, MAX_MESSAGE_CHARS, MESSAGE_TOO_LONG, pastedTagsToFences} from '../shared/pasted';
 import {QuestionCard, type PendingQuestion} from './question';
 import {LearnOffer, LearningsPanel} from './lessons';
 import {AutomationsPanel} from './automations';
@@ -821,6 +821,8 @@ function ChatInput(props: {
   const message = () => [text.trim(), ...snippets.map(snippet => fencePasted(snippet.text))].filter(Boolean).join('\n\n');
   const send = async () => {
     if (!canSend) return;
+    const prompt = message();
+    if (prompt.length > MAX_MESSAGE_CHARS) return void queueing.report?.(new Error(MESSAGE_TOO_LONG));
     if (document.querySelector('.copilotKitAttachmentQueuePreviewPlaceholder, .copilotKitAttachmentQueueOverlay')) {
       // A pasted image is still loading: wait for it rather than sending without it.
       setSaving(true);
@@ -829,19 +831,24 @@ function ChatInput(props: {
       if (!ready) return void queueing.report?.(new Error('An image is still loading. Try sending again in a moment.'));
     }
     if (!busy) {
-      void props.onSend(message());
+      void props.onSend(prompt).catch(error => queueing.report?.(error));
       setText('');
       setSnippets([]);
       box.current?.focus();
       return;
     }
     const {images, clear} = takeAttachments();
+    if (images.length !== document.querySelectorAll('.copilotKitAttachmentQueueItem').length) {
+      return void queueing.report?.(new Error('An image is not ready. Remove it and attach it again. Your message has not been sent.'));
+    }
     setSaving(true);
     try {
-      await queueing.enqueue(message(), images);
+      await queueing.enqueue(prompt, images);
       setText('');
       setSnippets([]);
       clear();
+    } catch {
+      // enqueue reports the error. Leave the draft and its attachments in place.
     } finally {
       setSaving(false);
       box.current?.focus();

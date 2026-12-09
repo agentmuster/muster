@@ -419,6 +419,34 @@ test('Inbox images go to the agent with a queued message, capped at what a typed
   assert.match(command.message, /^can you help\n\nimage\n\n\(The image from these messages is attached\./);
 });
 
+test('long pastes reach Pi intact both directly and through the queue with an image', async () => {
+  const {fencePasted, MAX_MESSAGE_CHARS} = await import('../shared/pasted.js');
+  const {readUserContent} = await import('../server/uploads.js');
+  const text = 'Check the last line.\n\n' + fencePasted(('X'.repeat(79) + '\n').repeat(460) + 'document ends here');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const content = readUserContent([{type: 'text', text}, {type: 'image', source: {type: 'data', mimeType: 'image/png', value: png}}]);
+  const manager = new Jobs(noContext);
+  const thread = manager.create(dir, [], false);
+  const commandFile = path.join(dir, 'paste-command.json');
+  process.env.FAKE_PI_COMMAND_FILE = commandFile;
+  process.env.FAKE_PI_SCENARIO = 'ok';
+  try {
+    await settled(await manager.start(thread.id, text, undefined, content));
+    assert.equal(JSON.parse(readFileSync(commandFile, 'utf8')).message, text);
+    const queued = 'Queued: ' + text;
+    manager.enqueue(thread.id, {...content, text: queued, parts: [{type: 'text', text: queued}, ...content.parts.slice(1)]});
+    assert(await waitFor(() => !thread.queue?.length && !manager.working(thread.id)));
+    const command = JSON.parse(readFileSync(commandFile, 'utf8'));
+    assert.equal(command.message, queued);
+    assert.equal(command.images[0].data, png);
+    const over = 'X'.repeat(MAX_MESSAGE_CHARS + 1);
+    await assert.rejects(manager.start(thread.id, over), /Split the text/);
+    assert.throws(() => manager.enqueue(thread.id, {text: over, parts: []}), /Split the text/);
+  } finally {
+    delete process.env.FAKE_PI_COMMAND_FILE;
+  }
+});
+
 test('a full context is compacted and the message retried once; usage is recorded after runs', async () => {
   const {thread} = await runScenario('overflow');
   assert.equal(thread.run?.status, 'completed', thread.run?.error);

@@ -11,7 +11,7 @@ import {writePrivate} from './account.js';
 import {DATA} from './security.js';
 import {takeover} from './browser.js';
 import {redact} from './redact.js';
-import {pastedTitle, splitTitle} from '../shared/pasted.js';
+import {MAX_MESSAGE_CHARS, MESSAGE_TOO_LONG, pastedTitle, splitTitle} from '../shared/pasted.js';
 import {ACTIVE_FILE as LESSONS_FILE} from './lessons.js';
 import {coachSettings} from './coach.js';
 import {projectOf, threadProjects, threadProjectsSoon} from './projects.js';
@@ -860,6 +860,7 @@ export class Jobs {
     // given Pi session file at a time.
     const sessionKey = thread.piSession?.mode === 'continue' ? 'session:' + thread.piSession.path : '';
     if (sessionKey && this.locks.has(sessionKey)) throw new BusyError('This session file already has an active job.', 'session');
+    if (!options.task && prompt.length > MAX_MESSAGE_CHARS) throw new Error(MESSAGE_TOO_LONG);
     if (!options.task && prompt.trim()) {
       try {
         this.onOwnerPrompt?.(prompt, thread, lastReply(thread));
@@ -871,7 +872,7 @@ export class Jobs {
     const parts = options.parts ?? [];
     const task = options.task;
     if (!prompt.trim() && images.length) prompt = 'See the attached image' + (images.length > 1 ? 's.' : '.');
-    if (!task && (!prompt.trim() || prompt.length > 30_000)) throw new Error('Task must contain 1–30,000 characters');
+    if (!task && !prompt.trim()) throw new Error('The message is empty.');
     if (task && !this.hasPiSession(thread)) throw new Error('This thread has no Pi conversation yet.');
     thread.cwd = canonicalCwd(thread.cwd);
     if (sessionKey) this.locks.set(sessionKey, id);
@@ -942,10 +943,12 @@ export class Jobs {
   private async prepareContext(live: Live, prompt: string) {
     const thread = live.thread;
     let sources = thread.sources;
+    // Only history lookup uses an excerpt. Pi receives the full message over stdin.
+    const query = prompt.slice(0, 8000);
     if (thread.automatic && sources.length === 0) {
-      sources = pickSources((await this.retriever.search(prompt)).results);
+      sources = pickSources((await this.retriever.search(query)).results);
     }
-    const context = await this.retriever.context(sources, prompt);
+    const context = await this.retriever.context(sources, query);
     // A run stopped during preparation must not overwrite what the next run will use.
     if (live.done) return;
     thread.sources = sources;
@@ -1871,11 +1874,12 @@ export class Jobs {
   ) {
     const thread = this.get(id);
     const queue = (thread.queue ??= []);
+    if (content.text.length > MAX_MESSAGE_CHARS) throw new Error(MESSAGE_TOO_LONG);
     if (!content.text.trim() && !content.parts.some(part => part.type === 'image')) throw new Error('Nothing to queue.');
     // A follow-up of a request whose earlier follow-up is still waiting joins it, so the agent gets one message.
     const waiting = source.group ? queue.find(item => item.group === source.group && item.held === source.held && !item.steering) : undefined;
-    if (waiting) {
-      waiting.text = (waiting.text + '\n\n' + content.text).slice(0, 30_000);
+    if (waiting && waiting.text.length + 2 + content.text.length <= MAX_MESSAGE_CHARS) {
+      waiting.text += '\n\n' + content.text;
       const images = [...waiting.parts, ...content.parts].filter(part => part.type === 'image');
       waiting.parts = images.length ? [{type: 'text', text: waiting.text}, ...images] : [];
       if (source.note) waiting.note = source.note.slice(0, 300);
@@ -1884,7 +1888,7 @@ export class Jobs {
       return waiting;
     }
     if (queue.length >= MAX_QUEUE) throw new Error(`At most ${MAX_QUEUE} messages can wait in the queue.`);
-    const item: QueueItem = {id: randomUUID(), text: content.text.slice(0, 30_000), parts: content.parts, created: Date.now()};
+    const item: QueueItem = {id: randomUUID(), text: content.text, parts: content.parts, created: Date.now()};
     if (options.model) item.model = options.model;
     if (options.thinking) item.thinking = options.thinking;
     if (source.from) item.from = source.from.slice(0, 120);
