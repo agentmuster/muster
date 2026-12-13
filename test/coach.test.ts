@@ -157,8 +157,12 @@ test('reviews come after a few steps and some time, or after a minute of any act
   assert(!reviewDue(0, 600_000), 'nothing new, nothing to review');
 });
 
-test('the model: gpt-6.2-astra when Pi has it, else gpt-5.6-terra', async () => {
-  assert.equal(await coachModel([{id: 'openai-codex/gpt-5.6-terra', model: 'gpt-5.6-terra'}, {id: 'openai-codex/gpt-6.2-astra', model: 'gpt-6.2-astra'}]), 'openai-codex/gpt-6.2-astra');
+test('the model: gpt-6.3-astra when Pi has it, else gpt-6.2-astra, else gpt-5.6-terra', async () => {
+  const terra = {id: 'openai-codex/gpt-5.6-terra', model: 'gpt-5.6-terra'};
+  const astra62 = {id: 'openai-codex/gpt-6.2-astra', model: 'gpt-6.2-astra'};
+  const astra63 = {id: 'openai-codex/gpt-6.3-astra', model: 'gpt-6.3-astra'};
+  assert.equal(await coachModel([terra, astra62, astra63]), 'openai-codex/gpt-6.3-astra');
+  assert.equal(await coachModel([terra, astra62]), 'openai-codex/gpt-6.2-astra');
   assert.equal(await coachModel([{id: 'openai-codex/gpt-5.6-terra', model: 'gpt-5.6-terra'}]), 'openai-codex/gpt-5.6-terra');
 });
 

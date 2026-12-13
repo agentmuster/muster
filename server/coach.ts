@@ -20,8 +20,8 @@ import {catalogText, projectKey, rulesFor, skillCatalog, workingProjects, type P
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const FILE = path.join(DATA, 'coach.json');
-const WANTED_MODEL = 'gpt-6.2-astra';
-const FALLBACK_MODEL = 'gpt-5.6-terra';
+/** The coach's models in order of preference; the first one Pi has is used. */
+const MODELS = ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-5.6-terra'];
 /** A look before a flagged call: the model decides in about 3 seconds with thinking off. */
 export const GATE_MS = 6000;
 /** Reviews never hold up the agent, so they think hard; a look before a call has seconds. */
@@ -53,13 +53,17 @@ export function saveCoachSettings(change: Partial<CoachSettings>) {
   return next;
 }
 
-/** The model the coach runs on: the owner's choice, else gpt-6.2-astra when Pi has it, else gpt-5.6-terra. */
+/** The model the coach runs on: the owner's choice, else the first of MODELS that Pi has, else Pi's default. */
 export async function coachModel(models?: {id: string; model: string}[]) {
   const settings = coachSettings();
   if (settings.model) return settings.model;
   const list = models ?? (await listModels().catch(() => []));
   const pick = (name: string) => list.find(m => m.model === name && m.id.startsWith('openai-codex/'))?.id ?? list.find(m => m.model === name)?.id;
-  return pick(WANTED_MODEL) ?? pick(FALLBACK_MODEL) ?? piDefaults().model ?? '';
+  for (const name of MODELS) {
+    const id = pick(name);
+    if (id) return id;
+  }
+  return piDefaults().model ?? '';
 }
 
 const ROLE =

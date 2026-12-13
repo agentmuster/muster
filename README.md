@@ -42,7 +42,7 @@ The coach also learns. Corrections you send in Muster, and the ones in your Clau
 
 ![The learning loop: you correct the agent, it becomes a lesson, the coach uses it, and every note is scored](docs/images/learning-loop.webp)
 
-The coach runs on `gpt-6.2-astra` when your Pi has it, otherwise `gpt-5.6-terra`; pick another or turn it off in Learnings. It covers agents Muster runs, not yet their subagents. [The coach and lessons in detail](docs/guide.md).
+The coach runs on `gpt-6.3-astra` when your Pi has it, then `gpt-6.2-astra`, then `gpt-5.6-terra`; pick another or turn it off in Learnings. It covers agents Muster runs, not yet their subagents. [The coach and lessons in detail](docs/guide.md).
 
 ### Toolsmith: between jobs
 
