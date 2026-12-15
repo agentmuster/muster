@@ -275,6 +275,22 @@ function render() {
 app.whenReady().then(() => {
   app.dock?.hide();
   mountWorkspace();
+  ipcMain.handle('muster:switch-mode', async (event, sample) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+      typeof sample !== 'boolean' || sample === previewMode) return;
+    const url = new URL(event.senderFrame.url);
+    if (url.origin !== where.url || url.pathname !== '/__muster/') return;
+    const result = await dialog.showMessageBox(window, {
+      message: sample ? 'Switch to sample data?' : 'Leave sample data?',
+      detail: 'Muster will reopen. Unsaved drafts in this window will be discarded. Running jobs stay on the local service.',
+      buttons: ['Reopen Muster', 'Cancel'], cancelId:1, defaultId:1,
+    });
+    if(result.response!==0)return;
+    const args = process.argv.slice(1).filter(arg => arg !== '--preview');
+    if(sample)args.push('--preview');
+    app.relaunch({args});
+    app.quit();
+  });
   ipcMain.handle('muster:choose-directory', async (event) => {
     // A viewer, file preview, or secondary window must never trigger a native picker.
     if (preview || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)

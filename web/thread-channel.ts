@@ -4,7 +4,7 @@ type Api = (url: string, body?: unknown) => Promise<any>;
 export type QueueAction = {type: 'send' | 'remove'; id: string} | {type: 'release'};
 
 /** Each selection owns one stream. A late poll must never put a delivered item back in the queue. */
-export function threadChannel<T extends QueueState & {id: string}>(id: string, api: Api) {
+export function threadChannel<T extends QueueState & {id: string}>(id: string, api: Api, offline = false) {
   const path = '/threads/' + encodeURIComponent(id);
   let revision = 0;
   let latest: QueueState = {};
@@ -19,14 +19,17 @@ export function threadChannel<T extends QueueState & {id: string}>(id: string, a
     return at === revision ? thread : {...thread, ...latest};
   }
 
-  function subscribe(
-    onQueue: (state: QueueState) => void,
-    onEvent: (event: any) => void,
-    reload: () => void,
-  ) {
+  function subscribe(onQueue: (state: QueueState) => void, onEvent: (event: any) => void, reload: () => void) {
+    if (offline) {
+      refresh = reload;
+      return () => {
+        refresh = undefined;
+        request++;
+      };
+    }
     const stream = new EventSource('/api' + path + '/events');
     refresh = reload;
-    stream.onmessage = message => {
+    stream.onmessage = (message) => {
       const event = JSON.parse(message.data);
       // Older services omit the queue on reconnect. Read the thread in that case.
       if (event.type === 'QUEUE' || event.type === 'snapshot') {

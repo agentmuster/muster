@@ -1,10 +1,8 @@
 # Wave 2 action inventory
 
-Checked on 15 December 2026 against the Mac workspace at `5aae161`. The reference is the running web build with a disposable home, synthetic history and fake Pi. The walkthrough covered sign-in, home, history, the app and thread menus, a running queue, slash commands, management dialogs, terminal opt-in and a 390 px viewport. Conditional controls, errors, keyboard handlers and integration flows were also traced in source. No provider, external action or real approval was used.
+Updated 15 December 2026. The original baseline was the first Mac workspace at `5aae161`. The follow-up audit at `24d2b9d` found 54 separate implementations and 42 gaps. Both entry points now render [Workspace](../web/workspace.tsx), including the same live CopilotKit conversation. Mac panels use [Inspector](../web/inspector.tsx).
 
-Each row names the control or expected outcome to test. **Separate** means distinct implementations. **Shared** means shared code exists, with end-to-end parity still to verify. **Gap** means the Mac split view still needs the action. **Platform** marks a difference that still needs validation. **Exercised** refers only to the [synthetic checks](#queue) described below. “Web window” means Open original workspace. Keep that fallback until gaps and platform decisions have been verified.
-
-**Review at `24d2b9d`.** Of 246 rows, 10 are Exercised, 126 Shared, 54 Separate, 42 Gap and 14 Platform. These categories describe implementation and evidence for each row. They cannot be used to calculate a completion percentage. See the [handoff review](MUSTER_WAVE_2_HANDOFF.md#implementation-log) for additional checks and reproductions.
+**Evidence.** Of 246 rows, 25 are Exercised, 210 are Shared and 11 are Platform. Exercised means observed in automated interactions on both clients, including synthetic scenarios. Shared means code is reachable from both clients and still needs a per-action acceptance check. Platform means different host behavior or permission requirements. These counts do not establish 100% parity. See [queue and creator checks](../scripts/smoke-queue.mjs).
 
 ## App and navigation
 
@@ -12,23 +10,23 @@ Each row names the control or expected outcome to test. **Separate** means disti
 | --- | --- | --- | --- | --- | --- | --- |
 | Sign in | Login page | Host session exchange | — | Wrong password then valid cookie | Platform | Desktop key stays in host |
 | Sign out | App menu | Web window | — | Revoke session or exit Access | Platform | Host signs in automatically |
-| Reopen deep link | Thread URL | Window and tray | — | Load correct ID once | Separate | — |
-| Go back | Browser history | Back | — | Restore prior thread | Separate | — |
-| Go forward | Browser history | Forward | — | Restore next thread even if Back resolves later | Separate | Web returned to the stale thread on both revisions |
-| Toggle sidebar | Mobile header | ⌘B | — | Keep selection on narrow screens | Separate | — |
-| Open Threads | Header or sidebar | Sidebar | — | Check Needs you, Running and Recent order | Separate | — |
-| Filter by project | Header or sidebar | Sidebar | — | Persist choice and recover removed project | Separate | — |
-| Filter No project | Header or sidebar | Web window | — | Unassigned only | Gap | — |
-| Open thread | Header or sidebar | Sidebar | — | Verify project, run and attention labels | Separate | — |
-| Read ticket tags | Header or sidebar | Web window | — | Multiple tickets | Gap | — |
-| Mark seen | Header or sidebar | Sidebar | — | Viewing clears reply but keeps waiting question | Separate | — |
+| Reopen deep link | Thread URL | Window and tray | Workspace | Load correct ID once | Exercised | — |
+| Go back | Browser history | Back | Workspace | Restore prior thread | Exercised | — |
+| Go forward | Browser history | Forward | Workspace | Restore next thread even if Back resolves later | Exercised | — |
+| Toggle sidebar | Mobile header | ⌘B | Workspace | Keep selection on narrow screens | Shared | — |
+| Open Threads | Header or sidebar | Sidebar | Workspace | Check Needs you, Running and Recent order | Shared | — |
+| Filter by project | Header or sidebar | Sidebar | Workspace | Persist choice and recover removed project | Shared | — |
+| Filter No project | Header or sidebar | Header or sidebar | Workspace | Unassigned only | Shared | — |
+| Open thread | Header or sidebar | Sidebar | Workspace | Verify project, run and attention labels | Exercised | — |
+| Read ticket tags | Header or sidebar | Header or sidebar | Workspace | Multiple tickets | Shared | — |
+| Mark seen | Header or sidebar | Sidebar | Workspace | Viewing clears reply but keeps waiting question | Shared | — |
 | Open alert | Header or sidebar | Native notification | — | Open once with correct count | Platform | OS permissions |
 | Dismiss alert | Header or sidebar | Notification Center | — | Remove only this alert | Platform | — |
 | Enable notifications | App menu | Tray | — | Permission denied and retry | Platform | — |
 | Disable notifications | App menu | Tray | — | Suppress next alert | Platform | — |
-| Refresh index | Sidebar footer | Footer | — | Show progress or actionable failure | Separate | — |
-| Reload app | App menu | Web window | — | Refresh build and model list | Gap | Mac reload alone does not clear model cache |
-| Dismiss error | Header or sidebar | Error banner | — | Recover without losing work | Separate | — |
+| Refresh index | Sidebar footer | Footer | Workspace | Show progress or actionable failure | Shared | — |
+| Reload app | App menu | App menu | Workspace | Refresh build and model list | Shared | — |
+| Dismiss error | Header or sidebar | Error banner | Workspace | Recover without losing work | Shared | — |
 | Install PWA | Browser install menu | App bundle | — | Manifest and Home Screen | Platform | Web installation only |
 | Recover after offline | Offline page | Service retry | — | No private cached response | Platform | Service worker on web |
 
@@ -36,60 +34,60 @@ Each row names the control or expected outcome to test. **Separate** means disti
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| New session | Header or thread options | ⌘N | — | Clear active selection | Separate | — |
+| New session | Header or thread options | ⌘N | FinderPanel / Workspace | Clear active selection | Shared | — |
 | Choose working directory | Home or History | Folder picker | — | Reject outside workspace | Platform | Native picker on Mac |
-| Start without history | Home or History | New thread or History | — | Create one thread with no sources | Separate | — |
-| Start with selected sources | Home or History | New thread or History | — | Check sources in first prompt | Separate | — |
-| Find sessions | Home or History | New thread or History | — | Show provider notice and progress | Separate | — |
-| Submit finder by keyboard | Home or History | New thread | — | ⌘ or Ctrl+Enter | Separate | — |
-| Cancel search | Home or History | New thread or History | — | Stop progress and retain task | Separate | — |
-| Retry finder | Home or History | New thread or History | — | Error then one successful run | Separate | — |
-| Inspect recommendation | Home or History | New thread or History | — | Review reasoning and recent-edit warning | Separate | — |
-| Search history | Sidebar search | ⌘K | — | Match by engine and keyword | Separate | — |
-| Open source preview | Home or History | New thread or History | — | Check transcript, role and path | Separate | — |
-| Close preview | Home or History | New thread or History | — | Return to results | Separate | — |
-| Continue | Home or History | New thread or History | — | Eligible Pi writes original only | Separate | — |
-| Split | Home or History | New thread or History | — | Fork Pi or import Claude Code or Codex | Separate | — |
-| New with context | Home or History | New thread or History | — | Original remains unchanged | Separate | — |
-| Add source | Home or History | New thread or History | — | Six-source limit | Separate | — |
-| Remove source | Home or History | New thread or History | — | Retain other selections | Separate | — |
+| Start without history | Home or History | New thread or History | FinderPanel / Workspace | Create one thread with no sources | Shared | — |
+| Start with selected sources | Home or History | New thread or History | FinderPanel / Workspace | Check sources in first prompt | Exercised | — |
+| Find sessions | Home or History | New thread or History | FinderPanel / Workspace | Show provider notice and progress | Shared | — |
+| Submit finder by keyboard | Home or History | New thread | FinderPanel / Workspace | ⌘ or Ctrl+Enter | Shared | — |
+| Cancel search | Home or History | New thread or History | FinderPanel / Workspace | Stop progress and retain task | Shared | — |
+| Retry finder | Home or History | New thread or History | FinderPanel / Workspace | Error then one successful run | Shared | — |
+| Inspect recommendation | Home or History | New thread or History | FinderPanel / Workspace | Review reasoning and recent-edit warning | Shared | — |
+| Search history | Sidebar search | ⌘K | FinderPanel / Workspace | Match by engine and keyword | Exercised | — |
+| Open source preview | Home or History | New thread or History | FinderPanel / Workspace | Check transcript, role and path | Shared | — |
+| Close preview | Home or History | New thread or History | FinderPanel / Workspace | Return to results | Shared | — |
+| Continue | Home or History | New thread or History | FinderPanel / Workspace | Eligible Pi writes original only | Shared | — |
+| Split | Home or History | New thread or History | FinderPanel / Workspace | Fork Pi or import Claude Code or Codex | Shared | — |
+| New with context | Home or History | New thread or History | FinderPanel / Workspace | Original remains unchanged | Shared | — |
+| Add source | Home or History | New thread or History | FinderPanel / Workspace | Six-source limit | Exercised | — |
+| Remove source | Home or History | New thread or History | FinderPanel / Workspace | Retain other selections | Shared | — |
 
 ## Conversation and composer
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Change model | Thread | Conversation | — | Check unavailable saved model | Separate | — |
-| Change thinking level | Thread | Conversation | — | Respect model capabilities | Separate | — |
-| Read rich reply | Thread | Conversation | — | Markdown, code and table | Separate | — |
-| Copy reply | Thread | Web window | — | Copy exact text | Gap | — |
-| Copy code block | Thread | Web window | — | Preserve newlines | Gap | — |
-| Open chat image | Thread | Conversation | — | Full-size local image | Separate | — |
-| Close image | Thread | Conversation | — | Return to reply | Separate | — |
-| Expand thinking | Thread | Web window | — | Inspect saved reasoning | Gap | — |
-| Show thinking | Thread | Web window | — | Persist visibility | Gap | — |
-| Show tool calls | Thread | Web window | — | Persist visibility | Gap | — |
-| Expand tool result | Thread | Activity | — | Inspect saved result | Separate | — |
-| Read Coach card | Thread | Web window | — | Paused call visible when tools hidden | Gap | — |
-| Read learning card | Thread | Web window | — | Distinguish from agent text | Gap | — |
-| Inspect saved output | Thread | Web window | — | Reconnect and compare | Gap | — |
-| Stop reply | Thread | Conversation | — | Stop job from header or composer | Separate | — |
-| Retry reply | Thread | Web window | — | Confirm branch without undoing edits | Gap | — |
-| Reload messages | Thread | Web window | — | Preserve unsent text | Gap | — |
-| Send message | Thread | Conversation | — | Enter once, ignore IME composition | Separate | — |
-| Insert newline | Thread | Conversation | — | Shift+Enter | Separate | — |
-| Browse slash commands | Thread | Slash button | — | Filter by prefix | Gap | Only inserts slash |
-| Navigate commands | Thread | Web window | — | Arrow keys wrap | Gap | — |
-| Select command | Thread | Web window | — | Tap, Enter or Tab | Gap | — |
-| Dismiss commands | Thread | Web window | — | Escape keeps text | Gap | — |
-| Attach image | Thread | Conversation | — | Accept supported type and reject invalid file | Separate | — |
-| Paste image | Thread | Conversation | — | Clipboard image only | Separate | — |
-| Drop image | Thread | Web window | — | Multiple files | Gap | — |
-| Remove attachment | Thread | Conversation | — | Other images remain | Separate | — |
-| Paste long text | Thread | Web window | — | Create chip and preserve payload | Gap | — |
-| Preview paste | Thread | Web window | — | Read all lines | Gap | — |
-| Copy paste | Thread | Web window | — | Preserve whitespace | Gap | — |
-| Remove paste | Thread | Web window | — | Keep typed text | Gap | — |
-| Start dictation | Thread | OS dictation pending | — | Permission and unavailable states | Platform | Verify on device |
+| Change model | Thread | Conversation | ChatMessage / ChatInput | Check unavailable saved model | Shared | — |
+| Change thinking level | Thread | Conversation | ChatMessage / ChatInput | Respect model capabilities | Shared | — |
+| Read rich reply | Thread | Conversation | ChatMessage / ChatInput | Markdown, code and table | Shared | — |
+| Copy reply | Thread | Thread | ChatMessage / ChatInput | Copy exact text | Shared | — |
+| Copy code block | Thread | Thread | ChatMessage / ChatInput | Preserve newlines | Shared | — |
+| Open chat image | Thread | Conversation | ChatMessage / ChatInput | Full-size local image | Shared | — |
+| Close image | Thread | Conversation | ChatMessage / ChatInput | Return to reply | Shared | — |
+| Expand thinking | Thread | Thread | ChatMessage / ChatInput | Inspect saved reasoning | Shared | — |
+| Show thinking | Thread | Thread | ChatMessage / ChatInput | Persist visibility | Shared | — |
+| Show tool calls | Thread | Thread | ChatMessage / ChatInput | Persist visibility | Shared | — |
+| Expand tool result | Thread | Activity | ChatMessage / ChatInput | Inspect saved result | Shared | — |
+| Read Coach card | Thread | Thread | ChatMessage / ChatInput | Paused call visible when tools hidden | Shared | — |
+| Read learning card | Thread | Thread | ChatMessage / ChatInput | Distinguish from agent text | Shared | — |
+| Inspect saved output | Thread | Thread | ChatMessage / ChatInput | Reconnect and compare | Shared | — |
+| Stop reply | Thread | Conversation | ChatMessage / ChatInput | Stop job from header or composer | Exercised | — |
+| Retry reply | Thread | Thread | ChatMessage / ChatInput | Confirm branch without undoing edits | Shared | — |
+| Reload messages | Thread | Thread | ChatMessage / ChatInput | Preserve unsent text | Shared | — |
+| Send message | Thread | Conversation | ChatMessage / ChatInput | Enter once, ignore IME composition | Exercised | — |
+| Insert newline | Thread | Conversation | ChatMessage / ChatInput | Shift+Enter | Shared | — |
+| Browse slash commands | Thread | Composer | ChatMessage / ChatInput | Filter by prefix | Shared | — |
+| Navigate commands | Thread | Thread | ChatMessage / ChatInput | Arrow keys wrap | Shared | — |
+| Select command | Thread | Thread | ChatMessage / ChatInput | Tap, Enter or Tab | Shared | — |
+| Dismiss commands | Thread | Thread | ChatMessage / ChatInput | Escape keeps text | Shared | — |
+| Attach image | Thread | Conversation | ChatMessage / ChatInput | Accept supported type and reject invalid file | Exercised | — |
+| Paste image | Thread | Conversation | ChatMessage / ChatInput | Clipboard image only | Shared | — |
+| Drop image | Thread | Thread | ChatMessage / ChatInput | Multiple files | Shared | — |
+| Remove attachment | Thread | Conversation | ChatMessage / ChatInput | Other images remain | Exercised | — |
+| Paste long text | Thread | Thread | ChatMessage / ChatInput | Create chip and preserve payload | Shared | — |
+| Preview paste | Thread | Thread | ChatMessage / ChatInput | Read all lines | Shared | — |
+| Copy paste | Thread | Thread | ChatMessage / ChatInput | Preserve whitespace | Shared | — |
+| Remove paste | Thread | Thread | ChatMessage / ChatInput | Keep typed text | Shared | — |
+| Start dictation | Thread | Composer | — | Permission and unavailable states | Platform | Verify on device |
 | Stop dictation | Thread | OS dictation pending | — | Final words inserted once | Platform | — |
 | Answer select | Thread | Conversation | QuestionCard | One option | Shared | — |
 | Confirm question | Thread | Conversation | QuestionCard | Yes | Shared | — |
@@ -125,23 +123,23 @@ Run [the queue smoke test](../scripts/smoke-queue.mjs) with `npm run smoke:queue
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Read usage | Thread header or Files | Composer | — | Show percent when available | Separate | — |
-| Inspect context details | Thread header or Files | Web window | — | Tokens, capacity and unknown state | Gap | — |
-| Compact now | Thread header or Files | Web window | — | Disable while busy | Gap | — |
-| Set auto-compact | Thread header or Files | Web window | — | Persist by model and respect folder override | Gap | — |
-| Reset threshold | Thread header or Files | Web window | — | Pi default restored | Gap | — |
-| View sources | Thread header or Files | Web window | — | Disabled before first retrieval | Gap | — |
-| Inspect cited excerpt | Thread header or Files | Web window | — | Open matching session | Gap | — |
-| Open file from chat | Thread header or Files | Web window | — | Link only listed path | Gap | — |
-| List changes | Thread header or Files | Changes | — | Verify counts | Separate | — |
-| List artifacts | Thread header or Files | Inspector | — | Separate reports from code | Gap | — |
-| Inspect diff | Thread header or Files | Changes | — | Binary or missing baseline | Separate | Mac patch renderer |
-| Toggle whole file | Thread header or Files | Web window | — | Expand diff context | Gap | — |
-| Preview file | Thread header or Files | Web window | — | Safe text, image, PDF or sandboxed report | Gap | — |
-| Open file | Thread header or Files | Changes | — | Open current version | Separate | — |
-| Download file | Thread header or Files | Changes | — | Correct bytes and name | Separate | — |
-| Remove listing | Thread header or Files | Web window | — | Disk file remains | Gap | — |
-| Open PR from chat | Thread header or Files | Web window | — | Configured provider link | Gap | — |
+| Read usage | Thread header or Files | Composer | FilesPanel / Workspace | Show percent when available | Shared | — |
+| Inspect context details | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Tokens, capacity and unknown state | Shared | — |
+| Compact now | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Disable while busy | Shared | — |
+| Set auto-compact | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Persist by model and respect folder override | Shared | — |
+| Reset threshold | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Pi default restored | Shared | — |
+| View sources | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Disabled before first retrieval | Shared | — |
+| Inspect cited excerpt | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Open matching session | Shared | — |
+| Open file from chat | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Link only listed path | Shared | — |
+| List changes | Thread header or Files | Changes | FilesPanel / Workspace | Verify counts | Exercised | — |
+| List artifacts | Thread header or Files | Inspector | FilesPanel / Workspace | Separate reports from code | Shared | — |
+| Inspect diff | Thread header or Files | Changes | FilesPanel / Workspace | Binary or missing baseline | Shared | — |
+| Toggle whole file | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Expand diff context | Shared | — |
+| Preview file | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Safe text, image, PDF or sandboxed report | Shared | — |
+| Open file | Thread header or Files | Changes | FilesPanel / Workspace | Open current version | Shared | — |
+| Download file | Thread header or Files | Changes | FilesPanel / Workspace | Correct bytes and name | Shared | — |
+| Remove listing | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Disk file remains | Shared | — |
+| Open PR from chat | Thread header or Files | Thread header or Files | FilesPanel / Workspace | Configured provider link | Shared | — |
 
 ## Pull requests
 
@@ -165,29 +163,29 @@ Run [the queue smoke test](../scripts/smoke-queue.mjs) with `npm run smoke:queue
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Refresh feeds | Inbox | Inbox | — | Progress and failure | Separate | — |
-| Show done | Inbox | Inbox | — | Include handled requests | Separate | — |
-| Hide done | Inbox | Inbox | — | Return to open only | Separate | — |
-| Regroup | Inbox | Web window | — | Recover from grouping failure | Gap | — |
-| Open new lessons | Inbox | Web window | — | Digest links to review | Gap | — |
-| Inspect request | Inbox | Inbox | — | People, summary and source messages | Separate | — |
-| Open original message | Inbox | Inbox | — | Provider deep link | Separate | — |
-| Inspect attachment | Inbox | Inbox | — | Preview request image | Separate | — |
-| Inspect discussions | Inbox | Web window | — | Held messages and reason | Gap | — |
-| Promote message | Inbox | Web window | — | Create request | Gap | — |
-| Start session | Inbox | Inbox | — | Unsent linked draft with images | Separate | — |
-| Choose Prepare | Inbox | Inbox | — | Inspect investigation instructions | Platform | Mac per-request choice |
-| Choose Act | Inbox | Inbox | — | Inspect branch instructions | Platform | Mac per-request choice |
-| Open linked thread | Inbox | Inbox | — | Restore draft on empty thread | Separate | — |
-| Hand to automation | Inbox | Web window | — | Enabled automation only | Gap | — |
-| Mark done | Inbox | Inbox | — | Also check linked thread banner | Separate | — |
-| Reopen request | Inbox | Inbox | — | Also check linked thread banner | Separate | — |
+| Refresh feeds | Inbox | Inbox | InboxList | Progress and failure | Shared | — |
+| Show done | Inbox | Inbox | InboxList | Include handled requests | Shared | — |
+| Hide done | Inbox | Inbox | InboxList | Return to open only | Shared | — |
+| Regroup | Inbox | Inbox | InboxList | Recover from grouping failure | Shared | — |
+| Open new lessons | Inbox | Inbox | InboxList | Digest links to review | Shared | — |
+| Inspect request | Inbox | Inbox | InboxList | People, summary and source messages | Shared | — |
+| Open original message | Inbox | Inbox | InboxList | Provider deep link | Shared | — |
+| Inspect attachment | Inbox | Inbox | InboxList | Preview request image | Shared | — |
+| Inspect discussions | Inbox | Inbox | InboxList | Held messages and reason | Shared | — |
+| Promote message | Inbox | Inbox | InboxList | Create request | Shared | — |
+| Start session | Inbox | Inbox | InboxList | Unsent linked draft with images | Shared | — |
+| Choose Prepare | Inbox | Inbox | InboxList | Inspect investigation instructions | Shared | — |
+| Choose Act | Inbox | Inbox | InboxList | Inspect branch instructions | Shared | — |
+| Open linked thread | Inbox | Inbox | InboxList | Restore draft on empty thread | Shared | — |
+| Hand to automation | Inbox | Inbox | InboxList | Enabled automation only | Shared | — |
+| Mark done | Inbox | Inbox | InboxList | Also check linked thread banner | Shared | — |
+| Reopen request | Inbox | Inbox | InboxList | Also check linked thread banner | Shared | — |
 
 ## Terminal and BrowserOS
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Toggle terminal | Terminal | Separate window | TerminalPanel | Ctrl+backtick | Platform | Verify shortcut in both windows |
+| Toggle terminal | Terminal | Inspector | TerminalPanel | Ctrl+backtick | Shared | — |
 | Turn on terminal | Terminal | Terminal window | TerminalPanel | Explicit consent or disabled by policy | Shared | — |
 | New terminal | Terminal | Terminal window | TerminalPanel | Start shell in selected folder | Shared | — |
 | Switch shell | Terminal | Terminal window | TerminalPanel | Restore active session | Shared | — |
@@ -228,7 +226,7 @@ Run [the queue smoke test](../scripts/smoke-queue.mjs) with `npm run smoke:queue
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
 | Create automation | App menu → Automations | Workspace menu → Automations | AutomationsPanel | Blank form | Shared | — |
-| Edit automation | App menu → Automations | Workspace menu → Automations | AutomationsPanel | Restore name, folder and prompt | Shared | — |
+| Edit automation | App menu → Automations | Workspace menu → Automations | AutomationsPanel | Restore name, folder and prompt | Exercised | — |
 | Set interval | App menu → Automations | Workspace menu → Automations | AutomationsPanel | Validate minimum minutes | Shared | — |
 | Set daily time | App menu → Automations | Workspace menu → Automations | AutomationsPanel | Check local clock | Shared | — |
 | Limit to weekdays | App menu → Automations | Workspace menu → Automations | AutomationsPanel | Skip weekends | Shared | — |
@@ -249,16 +247,16 @@ Run [the queue smoke test](../scripts/smoke-queue.mjs) with `npm run smoke:queue
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Accept initial offer | App menu → Learnings | Web window | LearnOffer | Only after index | Gap | — |
-| Decline initial offer | App menu → Learnings | Web window | LearnOffer | Choice persists | Gap | — |
-| Dismiss learning result | App menu → Learnings | Web window | LearnOffer | Hide digest | Gap | — |
+| Accept initial offer | App menu → Learnings | App menu → Learnings | LearnOffer | After a completed result and approved index | Shared | — |
+| Decline initial offer | App menu → Learnings | App menu → Learnings | LearnOffer | Choice persists | Shared | — |
+| Dismiss learning result | App menu → Learnings | App menu → Learnings | LearnOffer | Hide digest | Shared | — |
 | Add lesson | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Keep user authorship | Shared | — |
-| Remember in chat | App menu → Learnings | Conversation | Service | Recognize explicit prefix | Separate | — |
+| Remember in chat | App menu → Learnings | Conversation | Service | Recognize explicit prefix | Shared | — |
 | Select review tab | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Fresh count | Shared | — |
 | Select active tab | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Exclude retired | Shared | — |
 | Select retired tab | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Show inactive rules | Shared | — |
 | Show evidence | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Reveal quotes | Shared | — |
-| Keep lesson | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Clear new status | Shared | — |
+| Keep lesson | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Clear new status | Exercised | — |
 | Edit lesson | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Update wording and enforcement | Shared | — |
 | Change scope | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Project, folder or global | Shared | — |
 | Save lesson | App menu → Learnings | Workspace menu → Learnings | LearningsPanel | Learning cannot overwrite | Shared | — |
@@ -300,7 +298,7 @@ Run [the queue smoke test](../scripts/smoke-queue.mjs) with `npm run smoke:queue
 | Choose action | Actions | Actions | ActionsPanel | Inspect form | Shared | — |
 | Configure missing module | Actions | Actions | ActionsPanel | Return to settings | Shared | — |
 | Preview action | Actions | Actions | ActionsPanel | Show consequences | Shared | — |
-| Go back | Actions | Actions | ActionsPanel | No side effect | Shared | — |
+| Go back | Actions | Actions | ActionsPanel | No side effect | Exercised | — |
 | Confirm action | Actions | Actions | ActionsPanel | Only approved fake action | Shared | — |
 | Inspect result | Actions | Actions | ActionsPanel | Display failure details | Shared | — |
 

@@ -3,4 +3,7 @@ const {contextBridge, ipcRenderer} = require('electron');
 ipcRenderer.on('muster:navigate', (_event, value) => {
   window.dispatchEvent(new CustomEvent('muster:navigate', {detail: String(value)}));
 });
-contextBridge.exposeInMainWorld('musterMac', {chooseDirectory: () => ipcRenderer.invoke('muster:choose-directory')});
+contextBridge.exposeInMainWorld('musterMac', {
+  switchMode: (sample) => ipcRenderer.invoke('muster:switch-mode', sample),
+  chooseDirectory: () => ipcRenderer.invoke('muster:choose-directory'),
+});

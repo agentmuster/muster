@@ -113,7 +113,7 @@ test('the Mac renderer serves only its bundled assets and only on the configured
 });
 
 test('the Mac sidebar prioritizes attention, then active runs including background tasks', async () => {
-  const {groupThreads} = await import('../desktop/ui/state.ts');
+  const {groupThreads} = await import('../web/navigation.ts');
   const item = {title: 'Task', updated: 0, cwd: '/work', run: {status: 'running'}};
   const groups = groupThreads([
     {...item, id: 'stats', run: {status: 'running', task: 'stats'}},
@@ -134,7 +134,7 @@ test('the Mac sidebar prioritizes attention, then active runs including backgrou
 });
 
 test('desktop history navigation preserves selected sessions and thread IDs', async () => {
-  const {readRoute, routeURL} = await import('../desktop/ui/state.ts');
+  const {readRoute, routeURL} = await import('../web/navigation.ts');
   for (const tab of ['threads', 'history', 'inbox'] as const) {
     for (const id of ['', 'id-123', 'a+b&c']) {
       assert.deepEqual(readRoute(new URL(routeURL({tab, id}), 'http://localhost').search), {tab, id});
@@ -143,7 +143,7 @@ test('desktop history navigation preserves selected sessions and thread IDs', as
 });
 
 test('inbox drafts preserve the request and default to preparation', async () => {
-  const {fromInbox} = await import('../desktop/ui/state.ts');
+  const {fromInbox} = await import('../web/navigation.ts');
   const prepare = fromInbox('prepare', 'Example task');
   assert.match(prepare, /Do not edit files/);
   assert.ok(prepare.endsWith('Example task'));

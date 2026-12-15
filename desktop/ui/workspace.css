@@ -1,1131 +1,193 @@
-/* Only imported by the bundled Mac client. Keep the familiar web palette and use macOS's system face. */
-:root {
-  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --muted: #a3abb7;
-  --border: #2c3036;
-  --panel: #171a1f;
-  --green: #c9f28d;
-  --amber: #f2c074;
-  --ink: #edf0f3;
-  color: var(--ink);
-  background: #111317;
+.mac-shell {
+  grid-template-columns: 278px minmax(0, 1fr);
+  --divider: #303641;
 }
-.mac {
-  height: 100dvh;
-  display: grid;
-  --sidebar: 316px;
-  grid-template: 62px minmax(0, 1fr) / var(--sidebar) minmax(0, 1fr);
-  font-size: 14px;
-  line-height: 1.4;
-  isolation: isolate;
+.mac-shell.no-sidebar {
+  grid-template-columns: minmax(0, 1fr);
 }
-.mac button,
-.mac a,
-.mac select,
-.mac summary {
-  -webkit-app-region: no-drag;
-  user-select: none;
+.mac-shell.no-sidebar .sidebar {
+  display: none;
 }
-.mac button,
-.mac a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-.mac button {
-  font-weight: 550;
-  min-height: 32px;
-}
-.mac svg.lucide {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.8;
-  flex-shrink: 0;
-}
-.mac button:disabled {
-  cursor: default;
-  opacity: 0.48;
-}
-.mac select {
-  font: inherit;
-  color: inherit;
-  appearance: auto;
-  background: transparent;
-  min-width: 0;
-  max-width: 165px;
-  border: 0;
-  padding: 6px;
-  cursor: pointer;
-}
-.mac .quiet {
-  font-size: 14px;
-  color: var(--muted);
-}
-.mac button[aria-pressed='true'],
-.mac button[aria-current='true']:not(nav button) {
-  color: var(--green);
-  background: #252e21;
-  border-color: #46583a;
-}
-.mac a,
-.mac button.quiet:hover,
-.added {
-  color: var(--green);
-}
-.mac .removed {
-  color: #eeac92;
-}
-.mac .ask {
-  color: var(--amber);
-}
-.mac .live {
-  color: var(--green);
-  animation: mac-spin 2s linear infinite;
-}
-@keyframes mac-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mac .live {
-    animation: none;
-  }
-}
-.mac kbd {
-  margin-left: auto;
-  font:
-    500 13px -apple-system,
-    sans-serif;
-  opacity: 0.8;
-}
-.mac h1 {
-  font-size: 29px;
-  line-height: 1.22;
-  letter-spacing: -0.6px;
-  margin: 20px 0 16px;
-}
-.mac h3 {
-  font-size: 17px;
-  margin: 20px 0 13px;
-}
-.mac h4 {
-  margin: 22px 0 7px;
-  font-size: 15px;
-  text-transform: capitalize;
-}
-.mac h4 small {
-  margin-left: 12px;
-  text-transform: none;
-}
-.mac small,
-.mac time,
-.mac .hint,
-.mac summary {
-  font-size: 13px;
-  color: var(--muted);
-  font-weight: 400;
-}
-.mac .hint {
-  font-size: 14px;
-  line-height: 1.55;
-}
-.mac summary {
-  cursor: pointer;
-  padding: 8px 0;
-}
-.mac hr {
-  border: none;
-  border-bottom: 1px solid var(--border);
-  margin: 30px 0;
-}
-.mac-title {
-  grid-column: 1/-1;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  user-select: none;
+.mac-shell .topbar {
+  padding: 0 16px 0 96px;
   -webkit-app-region: drag;
-  border-bottom: 1px solid var(--border);
-  padding-right: 16px;
-}
-.mac-brand {
-  background: var(--panel);
-  border-right: 1px solid var(--border);
-  height: 62px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  padding: 0 16px 0 105px;
-  width: var(--sidebar);
-  margin-right: 8px;
-  flex-shrink: 0;
-}
-.mac-brand img {
-  width: 30px;
-  border-radius: 8px;
-}
-.mac-brand button {
-  margin-left: auto;
-}
-.mac .mac-title button,
-.mac footer button,
-.mac nav button,
-.mac-menu button,
-.mac-menu a,
-.mac-row,
-.mac-source,
-.mac-file {
-  background: none;
-  border: 1px solid transparent;
-  color: var(--muted);
-  padding: 7px;
-}
-.mac .mac-title button {
-  width: 34px;
-  height: 34px;
-  flex-shrink: 0;
-}
-.mac .mac-title svg.lucide {
-  width: 19px;
-  height: 19px;
-}
-.mac .mac-title button:hover,
-.mac footer button:hover,
-.mac .mac-menu > *:hover,
-.mac .mac-row:hover,
-.mac .mac-source:hover,
-.mac .mac-file:hover {
-  background: #262c32;
-  color: var(--ink);
-}
-.headline {
-  min-width: 0;
-  flex: 1;
-  display: grid;
-  gap: 1px;
-  margin: 0 12px;
-  font-size: 17px;
-}
-.headline > *,
-.mac-row strong,
-.mac-row small,
-.mac-file code,
-.source-line strong,
-.mac-source small,
-.mac-source strong,
-.mac-nav footer span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.mac-menu {
-  position: fixed;
-  right: 12px;
-  top: 54px;
-  padding: 6px;
-  width: 235px;
-  border-radius: 13px;
-  background: #22272e;
-  box-shadow: 0 10px 50px #0009;
-  border: 1px solid #3d444f;
-  z-index: 50;
-}
-.mac .mac-menu > * {
-  color: var(--ink);
-  width: 100%;
-  justify-content: flex-start;
-  border-radius: 7px;
-  padding: 9px 12px;
-}
-.mac .mac-menu > *:hover {
-  background: #404751;
-}
-.mac .menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 49;
-}
-.mac-nav {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  background: var(--panel);
-  border-right: 1px solid var(--border);
-  padding: 5px 16px 0;
-}
-.mac.collapsed {
-  --sidebar: 0px;
-}
-.collapsed .mac-nav {
-  display: none;
-}
-.collapsed .mac-brand {
-  width: 132px;
-  background: none;
-  border: none;
-  padding-left: 90px;
-  padding-right: 0;
-}
-.mac-nav .create {
-  border-radius: 10px;
-  min-height: 39px;
-  font-size: 15px;
-}
-.mac-search {
-  display: flex;
-  align-items: center;
-  background: #111419;
-  border: 1px solid #383f49;
-  border-radius: 9px;
-  padding: 0 13px;
-  height: 37px;
-  margin: 11px 0 6px;
-  color: var(--muted);
-}
-.mac-search:focus-within,
-.composer:focus-within {
-  border-color: #9abb73;
-}
-.mac .mac-search input,
-.mac .mac-dir input {
-  border: none;
-  background: none;
-  padding: 7px 9px;
-  font-size: 14px;
-  min-width: 0;
-  box-shadow: none;
-}
-.mac input::placeholder,
-.mac textarea::placeholder {
-  color: #99a3b1;
-}
-.mac nav {
-  display: flex;
-  align-items: center;
-  border-bottom: 1px solid var(--border);
-}
-.mac nav button {
-  flex: 1;
-  padding: 12px 4px;
-  border-radius: 0;
-  text-transform: capitalize;
-  font-size: 14px;
-  gap: 6px;
-  border-width: 0 0 2px;
-}
-.mac nav button:hover,
-.mac nav [aria-current='true'] {
-  color: var(--ink);
-}
-.mac nav button[aria-current='true'] {
-  border-color: var(--green);
-}
-.mac nav b {
-  display: inline-grid;
-  place-items: center;
-  min-width: 17px;
-  height: 17px;
-  font-size: 11px;
-  border-radius: 12px;
-  color: #182413;
-  background: var(--green);
-  padding: 0 3px;
-}
-.mac nav button:first-child b {
-  background: var(--amber);
-}
-.mac-list {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
-  overscroll-behavior: contain;
-  margin: 0 -4px;
-  padding-bottom: 16px;
-}
-.mac-filter,
-.mac-nav footer {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 50px;
-  color: var(--muted);
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border);
-}
-.mac-filter select {
-  flex: 1;
-  max-width: none;
-  color: var(--ink);
-  font-weight: 500;
-}
-.mac .group summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
-  padding: 12px 10px 7px;
-  list-style: none;
-}
-.mac .group summary::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border: solid #a3abb7;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-  margin-right: 10px;
-}
-.mac .group[open] summary::after {
-  transform: rotate(45deg);
-}
-.mac .mac-row {
-  display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) auto;
-  gap: 2px 10px;
-  text-align: left;
-  width: 100%;
-  padding: 7px 11px;
-  color: var(--ink);
-  border-radius: 10px;
-  margin: 1px 0;
-}
-.mac-row small {
-  grid-column: 2/-1;
-  font-size: 12.5px;
-}
-.mac-row time,
-.mac-source time {
-  font-size: 12px;
-}
-.mac-row svg {
-  color: var(--muted);
-}
-.mac-nav footer {
-  border-top: 1px solid var(--border);
-  padding: 0 2px;
-  border-bottom: 0;
-  font-size: 13px;
-}
-.mac-nav footer button:first-of-type,
-.mac-source time,
-.mac .spacer,
-.mac .review b,
-.source-line button {
-  margin-left: auto;
-}
-.mac .mac-source {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  align-items: stretch;
-  text-align: left;
-  padding: 15px 13px;
-  gap: 8px;
-  border-bottom-color: var(--border);
-  margin: 5px 0;
-  font-size: 14px;
-}
-.mac-source div,
-.mac-source small,
-.mac-controls,
-.mac-dir,
-.context-title,
-.source-line,
-.mac-reply > strong {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.mac .mac-source strong {
-  color: var(--ink);
-  font-size: 15px;
-}
-.mac .mac-source[aria-current='true'] strong {
-  color: inherit;
-}
-.mac .mac-source small svg {
-  width: 14px;
-  height: 14px;
-}
-.mac .provider {
-  display: inline-flex;
-  font-size: 12px;
-  padding: 3px 8px;
-  font-weight: 550;
-  flex-shrink: 0;
-}
-.mac-main,
-.mac-empty {
-  grid-column: 2;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-}
-.mac-empty {
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 10px;
-  margin: auto;
-  max-width: 500px;
-  padding: 32px;
-}
-.mac > .mac-empty {
-  grid-column: 1/-1;
-}
-.mac-empty img,
-.draft > img {
-  width: 50px;
-  border-radius: 13px;
-}
-.mac-detail {
-  width: min(848px, 100% - 80px);
-  margin: 0 auto;
-  padding: 54px 0 42px;
-  font-size: 16px;
-  line-height: 1.58;
-  overflow-wrap: anywhere;
-}
-.mac-detail > code {
-  color: var(--muted);
-  font-size: 14px;
-}
-.mac-detail .hint {
-  margin-left: 3px;
-}
-.mac-detail p {
-  margin: 8px 0 20px;
-}
-.mac-detail button,
-.mac-detail select {
-  font-size: 14px;
-}
-.mac .verbatim {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.mac-bottom {
-  position: sticky;
-  bottom: 0;
-  background: #111317;
-  padding: 2px 0 24px;
-  margin-top: 30px;
-  border-top: 1px solid var(--border);
-}
-.mac .draft {
-  width: min(780px, 100% - 80px);
-  margin: auto;
-  padding: 40px 0;
-  color: var(--muted);
-  font-size: 17px;
-}
-.mac .draft h1 {
-  font-size: clamp(26px, 3vw, 34px);
-  color: var(--ink);
-}
-.draft .composer {
-  padding: 17px;
-  margin: 30px 0 24px;
-}
-.mac-dir {
-  border: 1px solid #383f49;
-  border-radius: 8px;
-  padding-left: 10px;
-  gap: 0;
-  min-width: 135px;
-  max-width: 285px;
-  flex: 1;
-  color: var(--muted);
-  background: #22272e;
-}
-.mac-controls {
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.mac-controls select {
-  max-width: 142px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--ink);
-  font-size: 14px;
-}
-.mac-controls select + select {
-  max-width: 91px;
-  color: var(--muted);
-}
-.context-title {
-  justify-content: space-between;
-  margin-top: 30px;
-}
-.context-title h3 {
-  margin: 10px 0;
-  color: var(--ink);
-}
-.mac .context-title button {
-  color: var(--green);
-}
-.source-line {
-  gap: 14px;
-  margin: 8px 0;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--panel);
-  padding: 11px 15px;
-  color: var(--ink);
-  font-size: 15px;
-}
-.mac-thread,
-.conversation,
-.mac-inspector {
-  display: flex;
-  min-height: 0;
-  min-width: 0;
-  flex: 1;
-  position: relative;
-}
-.conversation,
-.mac-inspector {
-  flex-direction: column;
-}
-.mac-scroll {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.transcript,
-.compose-area {
-  width: min(872px, 100% - 52px);
-  margin: 0 auto;
-  overflow-wrap: anywhere;
-}
-.transcript {
-  padding: 36px 0 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  font-size: 16px;
-  line-height: 1.54;
-}
-.mac-user {
-  background: var(--green);
-  color: #182413;
-  align-self: flex-end;
-  max-width: 82%;
-  padding: 12px 18px;
-  border-radius: 16px;
-  white-space: pre-wrap;
-  font-weight: 500;
-  max-height: 50vh;
-  overflow: auto;
-}
-.mac-reply > strong {
-  margin-bottom: 14px;
-  font-size: 15px;
-}
-.mac-reply img {
-  width: 28px;
-  border-radius: 7px;
-}
-.mac-markdown > :first-child {
-  margin-top: 0;
-}
-.mac-markdown > :last-child {
-  margin-bottom: 0;
-}
-.mac-markdown a {
-  display: inline;
-  text-decoration: underline;
-  user-select: text;
-}
-.mac-markdown pre,
-.mac-markdown code {
-  background: #1e242b;
-  border-radius: 6px;
-  font:
-    14px/1.6 ui-monospace,
-    Menlo,
-    monospace;
-  padding: 2px 4px;
-}
-.mac-markdown pre {
-  padding: 14px;
-  overflow: auto;
-}
-.mac-markdown table {
-  display: table;
-  table-layout: fixed;
-  max-width: 100%;
-  width: min(100%, 544px);
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: #161a1f;
-  border-spacing: 0;
-  font-size: 15px;
-}
-.mac-markdown th,
-.mac-markdown td {
-  padding: 7px 16px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-}
-.mac-markdown th {
-  color: var(--muted);
-}
-.mac-markdown tr:last-child td {
-  border: none;
-}
-.mac .review {
-  width: min(100%, 540px);
-  padding: 11px 17px;
-  gap: 13px;
-  border-radius: 10px;
-  flex-wrap: wrap;
-}
-.mac .review b,
-.mac .review svg:last-child {
-  color: var(--green);
-  font-weight: 550;
-}
-.mac .attachment {
-  display: block;
-  max-height: 185px;
-  max-width: 100%;
-  margin: 8px 0;
-  border-radius: 8px;
-}
-.compose-area {
-  padding: 0 0 22px;
-  max-height: 65%;
-  overflow: auto;
-}
-.composer {
-  padding: 13px 14px;
-  border: 1px solid #3a414b;
-  background: #1a1e24;
-  border-radius: 16px;
-  color: var(--ink);
-}
-.composer textarea {
-  font: inherit;
-  font-size: 16px;
-  line-height: 1.5;
-  display: block;
-  width: 100%;
-  background: none;
-  border: none;
-  color: inherit;
-  outline: none;
-  padding: 2px 4px;
-  margin-bottom: 8px;
-  resize: vertical;
-  max-height: 34vh;
-  min-height: 42px;
-}
-.draft textarea {
-  font-size: 18px;
-}
-.mac .send {
-  border-radius: 50%;
-  padding: 7px;
-}
-.mac .send:disabled {
-  background: #303740;
-  color: var(--muted);
-  border-color: transparent;
-  opacity: 1;
-}
-.mac .question-card {
-  width: 100%;
-  margin-bottom: 20px;
-  background: #241f16;
-  padding: 16px 18px;
-  gap: 10px;
-}
-.mac .question-eyebrow {
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 14px;
-}
-.mac .question-title {
-  font-size: 17px;
-  font-weight: 550;
-}
-.mac .question-options {
-  flex-direction: row;
-  flex-wrap: wrap;
-}
-.mac .question-options button {
-  font-size: 14px;
-  padding: 8px 14px;
-}
-.mac .question-options button:first-child {
-  background: var(--green);
-  color: #182413;
-}
-.mac .queue-panel {
-  width: 100%;
-}
-.mac .queue-summary {
-  justify-content: flex-start;
-}
-.mac-inspector {
-  flex: 0 0 clamp(400px, 35.5vw, 525px);
-  border-left: 1px solid var(--border);
-  background: var(--panel);
-}
-.inspector-resize {
-  position: absolute;
-  z-index: 1;
-  left: -5px;
-  top: 0;
-  bottom: 0;
-  width: 10px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.inspector-resize:hover,
-.inspector-resize:focus-visible {
-  background: linear-gradient(to right, transparent 4px, var(--green) 4px 6px, transparent 6px);
-}
-.expanded .inspector-resize {
-  display: none;
-}
-.mac-inspector nav {
-  padding: 0 10px;
-}
-.mac-inspector nav button {
-  flex: auto;
-  text-transform: none;
-}
-.mac-inspector .mac-scroll {
-  padding: 0 17px 28px;
-  overflow-wrap: anywhere;
-}
-.mac .mac-file {
-  width: 100%;
-  gap: 10px;
-  padding: 11px 12px;
-  text-align: left;
-  color: var(--ink);
-}
-.mac-file code {
-  flex: 1;
-}
-.mac-patch {
-  overflow: auto;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: #0f1216;
-  font:
-    13px/1.8 ui-monospace,
-    Menlo,
-    monospace;
-}
-.mac-patch span {
-  display: block;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  padding: 1px 10px;
-}
-.mac-patch .plus {
-  background: #172e23;
-  color: #b1e5bb;
-}
-.mac-patch .minus {
-  background: #382122;
-  color: #ffb8b1;
-}
-.mac-patch .hunk {
-  background: #1b2734;
-  color: #90c6ef;
-}
-.mac-warning {
-  background: #342919;
-  padding: 7px 18px;
-  color: var(--amber);
-}
-@media (max-width: 1230px) {
-  .mac:not(.collapsed) {
-    --sidebar: 282px;
-  }
-  .mac-brand {
-    padding-left: 92px;
-  }
-  .mac button.review {
-    gap: 7px;
-  }
-  .mac .compose-area .mac-controls {
-    gap: 4px;
-  }
-}
-@media (max-width: 1170px) {
-  .mac:not(.collapsed) .inspector-resize {
-    display: none;
-  }
-  .mac:not(.collapsed) .mac-inspector {
-    position: absolute;
-    z-index: 6;
-    inset: 0 0 0 auto;
-    width: min(100%, 500px);
-    box-shadow: -12px 0 48px #0008;
-  }
-}
-@media (max-width: 960px) {
-  .inspector-resize {
-    display: none;
-  }
-  .mac-inspector {
-    position: absolute;
-    z-index: 6;
-    inset: 0 0 0 auto;
-    width: min(100%, 490px);
-    box-shadow: -12px 0 48px #0008;
-  }
-  .mac-title {
-    gap: 0;
-    padding-right: 6px;
-  }
-  .mac-title .headline {
-    margin: 0 5px;
-  }
-  .mac-detail {
-    width: calc(100% - 36px);
-  }
-  .transcript,
-  .compose-area {
-    width: calc(100% - 28px);
-  }
-  .mac .mac-user {
-    max-width: 95%;
-  }
-  .mac .draft .composer {
-    padding: 12px;
-  }
-  .mac .mac-controls select {
-    max-width: 113px;
-  }
-}
-@media (max-width: 810px) {
-  .mac:not(.collapsed) {
-    --sidebar: 244px;
-  }
-  .mac-brand img,
-  .mac-title > button[title='Forward'],
-  .mac-title > button[title='Back'] {
-    display: none;
-  }
-  .mac-nav {
-    padding: 5px 9px 0;
-  }
-  .mac .mac-nav nav button {
-    font-size: 12px;
-  }
-  .mac .mac-nav nav button span {
-    display: none;
-  }
-  .mac .mac-row {
-    gap: 3px 6px;
-    padding: 9px 6px;
-  }
-  .mac .mac-title button {
-    width: 32px;
-  }
-  .mac .mac-source strong {
-    white-space: normal;
-  }
-  .mac .mac-user {
-    font-size: 15px;
-  }
-  .mac .question-card {
-    max-height: 31vh;
-  }
-}
-.mac-dir:has(button) {
-  padding-left: 4px;
-}
-.mac-dir .quiet {
-  padding: 4px 5px;
-}
-.mac .mac-dir input {
-  padding-left: 3px;
-}
-.mac .mac-nav .mac-source div {
-  overflow-wrap: anywhere;
-}
-.mac .mac-scroll h3 {
-  overflow-wrap: anywhere;
-}
-.mac .mac-detail .mac-controls {
-  row-gap: 10px;
-}
-.mac .mac-detail .mac-controls button {
-  white-space: nowrap;
-}
-.mac .preview-label {
-  background: #333121;
-  color: var(--amber);
-  padding: 4px 9px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-.mac .mac-inspector.expanded {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  z-index: 7;
-}
-.mac-inspector nav button[aria-label] {
-  flex: 0 0 36px;
-}
-.mac-patch span[data-line] {
-  display: grid;
-  grid-template-columns: 4ch 1fr;
-  column-gap: 1ch;
-}
-.mac-patch span[data-line]::before {
-  content: attr(data-line);
-  color: #929ca9;
-  text-align: right;
-  user-select: none;
-}
-.mac .context-used {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.context-used i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  mask: radial-gradient(transparent 46%, black 50%);
-}
-.mac .question-card:has(.question-options) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-}
-.mac .question-card > :is(.question-title, .question-message, .question-eyebrow) {
-  grid-column: 1/-1;
-}
-.mac .question-options + .question-skip {
-  align-self: center;
-  color: var(--muted);
-  font-size: 13px;
-}
-.mac .question-options button {
-  background: #22272e;
-  border-color: #3a4049;
-}
-.mac .question-options button:first-child {
-  background: var(--green);
-}
-.mac .question-eyebrow {
-  color: var(--amber);
-}
-.mac .source-info {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.mac .source-message {
-  position: relative;
-  padding-left: 52px;
-}
-.source-message > span {
-  position: absolute;
-  left: 0;
-  top: 0;
-  background: #39344a;
-  color: #e0d7ff;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  width: 36px;
-  height: 36px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.mac .mac-markdown :is(th, td):first-child {
-  width: 52%;
-}
-.mac .mac-markdown :is(th, td)[align='right'] {
-  text-align: right;
-}
-.mac .mac-markdown table tr:last-child td {
-  border: 0;
-}
-.mac .mac-markdown td strong {
-  color: var(--green);
-}
-.mac .mac-nav footer {
-  gap: 4px;
-}
-.mac .mac-nav footer .dot {
-  margin-right: 5px;
-}
-.mac .mac-inspector nav button {
-  white-space: nowrap;
-}
-@media (max-width: 810px) {
-  .mac .mac-nav footer {
-    font-size: 11px;
-  }
-  .mac .mac-nav footer button {
-    padding: 4px;
-  }
-  .mac .mac-title .preview-label {
-    font-size: 11px;
-    max-width: 58px;
-    text-align: center;
-  }
-}
-.mac .file-actions strong {
-  margin-right: auto;
-}
-.mac .file-actions a {
-  font-size: 13px;
-}
-.mac .mac-inspector hr {
-  margin: 20px 0;
-}
-.mac .pr-summary {
-  display: grid;
-  gap: 9px;
-  padding: 0 4px;
-  justify-items: start;
-}
-.mac .pr-summary button {
-  padding: 0;
-  color: var(--green);
-}
-.mac .review[aria-expanded='true'] svg:last-child {
-  transform: rotate(180deg);
-}
-.mac .selected-excerpt h4 {
-  color: var(--green);
-}
-.mac.inspecting .transcript {
-  padding-block: 24px 16px;
   gap: 16px;
 }
-.mac.inspecting .mac-markdown p {
-  margin-block: 0 12px;
+.mac-shell .topbar :is(a, button, input, .menu, .menu-backdrop) {
+  -webkit-app-region: no-drag;
 }
-.mac.inspecting .mac-markdown p:last-child {
-  margin-block: 12px 0;
+.mac-shell .sidebar {
+  padding: 18px 14px 0;
 }
-.mac .mac-title button[aria-pressed='true'] {
-  color: var(--green);
-  background: #2a3523;
+.mac-shell .sidebar .tabs {
+  margin-bottom: 8px;
+}
+.mac-shell .workspace-panes {
+  display: flex;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+.mac-shell .workspace {
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+}
+.mac-shell .connection {
+  font-size: 12px;
+}
+.mac-shell .thread-bar {
+  gap: 5px;
+  padding: 10px;
+  flex-wrap: wrap;
+}
+.mac-shell .thread-bar h2 {
+  min-width: 90px;
+}
+.mac-shell .mac-group {
+  margin: 15px 6px 5px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #a7aebb;
+}
+.mac-shell .mac-row {
+  border-radius: 10px;
+}
+.mac-shell .destinations {
+  display: flex;
+  gap: 6px;
+  margin: 10px 0;
+}
+.destinations button {
+  flex: 1;
+  font-size: 12px;
+}
+.mac-inspector {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: #161a20;
+  border-left: 1px solid var(--divider);
+  min-width: 0;
+  max-width: 100%;
+  outline: none;
+}
+.mac-inspector.over {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 13;
+  box-shadow: -15px 0 70px #0009;
+}
+.inspector-title {
+  display: flex;
+  padding: 11px 15px;
+  border-bottom: 1px solid var(--divider);
+  align-items: center;
+  gap: 8px;
+}
+.inspector-title strong {
+  flex: 1;
+  text-transform: capitalize;
+  font-size: 14px;
+}
+.inspector-title button {
+  font-size: 18px;
+  line-height: 1;
+  padding: 5px 8px;
+}
+.inspector-resize {
+  cursor: col-resize;
+  position: absolute;
+  left: -5px;
+  top: 0;
+  width: 11px;
+  height: 100%;
+  z-index: 80;
+  touch-action: none;
+}
+.inspector-resize:is(:hover, :focus-visible) {
+  background: #b9f87866;
+}
+.mac-inspector :is(.modal-backdrop, .snippet-backdrop, .terminal-panel, .browser-panel, .preview, .module-modal) {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  box-shadow: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  min-height: 0;
+  z-index: auto;
+  backdrop-filter: none;
+}
+.mac-inspector .preview {
+  padding: 16px;
+}
+.mac-inspector :is(.module-body, .file-head, .files-body, .preview, .module-modal) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mac-inspector .module-body {
+  padding: 15px;
+}
+.mac-inspector .module-modal > header,
+.mac-inspector .files-panel > header {
+  padding: 10px 15px;
+}
+.mac-inspector .module-modal > header button[aria-label='Close'],
+.mac-inspector [aria-label='Close files'] {
+  display: none;
+}
+.mac-inspector .terminal-panel {
+  flex: 1;
+}
+.mac-inspector .review-log {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 18px;
+}
+.mac-inspector .review-log pre {
+  white-space: inherit;
+}
+.mac-shell :focus-visible {
+  outline: 2px solid #b3e874;
+  outline-offset: 2px;
+}
+@container (max-width:660px) {
+  .thread-bar h2 {
+    flex-basis: calc(100% - 70px);
+  }
+  .thread-activity {
+    display: none;
+  }
+  .chat {
+    padding: 0 5px;
+  }
+  .start,
+  .finder {
+    padding: 14px;
+    min-width: 0;
+  }
+}
+@media (max-width: 930px) {
+  .mac-shell {
+    grid-template-columns: 236px minmax(0, 1fr);
+  }
+  .mac-shell .connection,
+  .mac-shell .brand strong {
+    display: none;
+  }
+  .mac-shell .topbar {
+    gap: 6px;
+  }
+  .mac-shell .sidebar {
+    padding: 10px 8px 0;
+  }
 }

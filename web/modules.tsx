@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {createPortal} from 'react-dom';
+import {usePanelHost} from './inspector';
 import {Browse, Consent, InstalledInfo, type InstallInfo, type InstallPreview} from './module-store';
 
 // Settings → Modules, and the Actions panel that runs module actions with a preview first.
@@ -49,6 +49,7 @@ type Api = (url: string, body?: unknown) => Promise<any>;
 type Preview = {summary: string; details?: string[]; danger?: boolean; confirmLabel?: string; link?: string; token: string};
 
 export function Modal(props: {title: string; close: () => void; children: React.ReactNode; wide?: boolean}) {
+  const host = usePanelHost();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') props.close();
@@ -56,7 +57,7 @@ export function Modal(props: {title: string; close: () => void; children: React.
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [props.close]);
-  return createPortal(
+  return host(
     <div className="snippet-backdrop" onClick={props.close}>
       <section className={'module-modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={props.title} onClick={e => e.stopPropagation()}>
         <header>
@@ -68,7 +69,6 @@ export function Modal(props: {title: string; close: () => void; children: React.
         <div className="module-body">{props.children}</div>
       </section>
     </div>,
-    document.body,
   );
 }
 

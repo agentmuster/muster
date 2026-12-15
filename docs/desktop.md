@@ -4,9 +4,10 @@ Muster for Mac opens a two-pane workspace with an optional inspector for reviewi
 
 ## Try the offline preview
 
-From the repository root, run the following in Terminal. Only the desktop dependencies are required. The Electron version should print `v45.5.0`.
+From the repository root, run the following in Terminal. Install both sets of dependencies. Both renderers use the root packages. The Electron version should print `v45.5.0`.
 
 ```sh
+npm ci
 cd desktop
 npm ci
 ./node_modules/.bin/install-electron
@@ -16,11 +17,11 @@ npm run preview
 
 The window says **Offline preview**. The sample service runs in memory. It does not read your Muster configuration or call Pi, Teams or a code host. Quit the preview to reset its sample conversations. Service controls and external links are unavailable.
 
-1. Open **Review changes**, switch files, expand the inspector and return to the thread.
-2. Press ⌘K and search for `region`. Step through the matches. Choose **New with context** to see the selected Codex session in a draft.
-3. Open **Inbox** and switch between **Prepare** and **Act**. Choose **Start thread** to see the unsent instructions.
-4. Use ⌘B to hide or show the sidebar. Choose a waiting thread from the Mac menu bar, then select **Hold off** in the export thread. The waiting count falls from two to one.
-5. Select **Check webhook retries**. One sample message is already queued. Add two follow-ups, send one with **⚡** and remove another with **×**. Stop the sample run, then choose **Resume queue**. The preview simulates delivery in memory.
+1. Choose **Find region** to see sample Pi, Claude Code and Codex sessions. Select **Add source** on the first two.
+2. Type “Recover the 64 missing accounts in the nightly export.” Choose **Start with 2 selected sources**, review the draft and send it.
+3. Choose **Review changes** and open **accounts.ts**. Read the simulated test results. Select **Hold off**.
+4. Review the suggested lesson and choose **Keep**. Inspect the disabled weekday review in **Automations**. Ask again about staging to see the kept lesson applied.
+5. Use **Reset & replay** to reset all simulated changes. Choose **Check webhook retries** for the queue scenario. Pause and resume the simulation using the sample toolbar.
 
 ## Connect to your local service
 
@@ -29,6 +30,7 @@ Install and start the [local service](install.md) first. Check [its health endpo
 If you already ran the preview, quit it with ⌘Q and run `npm start` in the same `desktop/` directory. Otherwise, start at the repository root and run the following commands.
 
 ```sh
+npm ci
 cd desktop
 npm ci
 ./node_modules/.bin/install-electron
@@ -46,7 +48,7 @@ npm run build:arm64
 open release/*.dmg
 ```
 
-Drag Muster to Applications and open it. For Intel support, use `npm run build` to package both architectures. Each build includes the shared views from `web/`.
+Drag Muster to Applications and open it. Intel compatibility has not been verified. Each build includes the shared views from `web/`.
 
 ## Workspace
 
@@ -55,8 +57,8 @@ Drag Muster to Applications and open it. For Intel support, use `npm run build` 
 - **Review changes** opens file diffs next to the conversation, or over it in narrow windows. Drag the divider or focus it and use the left and right arrow keys. Home and End select the minimum and maximum widths. The app remembers your width when you close the inspector. Activity shows tool results. Pull requests uses the same provider modules, review checks and merge confirmations as the web app.
 - **History** searches indexed sessions with ⌘K. Continue writes to the original Pi session. Split forks a Pi session or imports a Claude Code or Codex conversation. New with context adds the session to a draft.
 - **New thread** opens with ⌘N. Choose a working folder with the folder button, select a model and attach images. Add up to six earlier sessions. Find sessions uses Pi to rank matches. Start thread or ⌘Enter sends the draft.
-- **Inbox** shows requests and their source messages. Start thread links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
-- **Workspace menu** opens Learnings, Automations, Modules and MCP connections. Open original workspace gives you the web controls for advanced features such as compaction settings. The terminal opens in a separate window using the installed web app. With older service builds, press Control and the backtick key in that window to show the terminal.
+- **Inbox** shows requests and their source messages. Prepare or Act links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
+- **Workspace menu** opens Modules and MCP connections. Learnings and Automations are visible below the thread list. Use the terminal button or Ctrl+backtick for a docked shell.
 - **Drafts** stay in memory while switching threads. Send or copy any unsent text before closing the window or reloading.
 
 ## Menu bar

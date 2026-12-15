@@ -163,6 +163,9 @@ const assets = new Map([
 export function desktopAsset(origin, request) {
   const url = new URL(request.url);
   if (url.origin !== origin || request.method !== 'GET') return;
+  const chunk = /^\/__muster\/(chunks\/[a-zA-Z0-9_-]{8}\.js)$/.exec(url.pathname);
+  if (chunk && existsSync(path.join(import.meta.dirname,'renderer',chunk[1])))
+    return ['renderer/'+chunk[1], 'text/javascript; charset=utf-8'];
   return assets.get(url.pathname);
 }
 

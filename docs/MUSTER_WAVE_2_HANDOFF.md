@@ -1,6 +1,6 @@
 # Muster Wave 2 | Codex handoff
 
-**15 December 2026 · Design and implementation plan · First iteration preserved, Wave 2A in progress**
+**15 December 2026 · Design and implementation plan · First iteration preserved, Wave 2 implementation and validation in progress**
 
 **Decision.** Build on the web application and keep the Mac split view. Both clients should use the same React components, state transitions and service contracts. Electron handles the parts that need macOS. A developer should be able to try Muster without a provider account, connect their own work when ready and return to the same thread from the web.
 
@@ -8,7 +8,17 @@
 
 ## Implementation log
 
-### 15 December 2026 · Architecture and acceptance review
+### 15 December 2026 · Unified workspace and scoped setup
+
+Both entry points now render [Workspace](../web/workspace.tsx). One CopilotKit conversation, [composer](../web/composer.tsx), thread channel, finder, Inbox and review and management panels serve both clients. The Mac host supplies native navigation, a folder picker and notifications. The inspector docks shared panels, preserves management edits during switches and supports keyboard and pointer resizing. The original baseline remains on its branch.
+
+The service now verifies a challenge tied to the data folder before exchanging a desktop credential. A fresh setup pauses history and Coach. A saved source choice controls automatic, manual and finder indexing. Each new scope has separate index files. Existing histories and saved preferences are retained. A separate learning choice governs background learning and Toolsmith.
+
+The in-memory walkthrough now covers two sources, an editable thread, the export diff, deferring staging, reviewing a lesson and a disabled automation, replay and applying a kept lesson. The browser sample rejects live API requests in the test harness. The Mac preview uses a separate profile and host. Template exports contain an allowlisted prompt preset and schedule only. Imports are local, editable and disabled.
+
+**Verification so far.** Both builds and TypeScript checks passed. The isolated suite passed 188 Node and 24 Python tests. The [cross-client smoke test](../scripts/smoke-queue.mjs) passed on Chrome, emulated mobile Chrome and Electron. It now checks all four previously reproduced defects, an interrupted setup, idle sends, queued follow-ups, the synthetic scenario and cross-client restoration. The [action inventory](WAVE_2_ACTIONS.md) tracks remaining acceptance coverage separately from shared implementation. Release gates remain open for independent newcomer trials, a physical mobile device, real provider and integration permissions, and public distribution.
+
+### Historical checkpoint · Architecture and acceptance review
 
 **Wave 2 remains in progress.** Reviewed [PR #2](https://github.com/agentmuster/muster/pull/2) at `24d2b9d` against the original handoff and [PR #1](https://github.com/agentmuster/muster/pull/1) at `5aae161`. Both were open. The four commits in #2 cover the first shared workflow. Keep the original workspace available.
 
@@ -45,7 +55,7 @@
 
 **Live-only defect found.** Electron's protocol forwarding omitted Origin, so the service rejected the first real Mac queue POST with 403. The [host relay](../desktop/muster.mjs) now restores a missing header only for JSON API posts from recognized pages on the configured origin. The service's Host, Origin and session checks remain in force. Unsupported origins and missing referrers are covered in [desktop tests](../test/desktop.test.ts).
 
-**Next increment.** Start 2B by testing delayed navigation, image drafts and inspector focus. Share the composer and attachment lifecycle, slash command selection and long pastes. Keep web CopilotKit in place. Recheck the renderer dependency graphs after extraction, then verify stream reconciliation, long disconnects, display preferences, tool events and a real installed phone PWA.
+**At the original checkpoint.** Start 2B by testing delayed navigation, image drafts and inspector focus. Share the composer and attachment lifecycle, slash command selection and long pastes. Keep web CopilotKit in place. Recheck the renderer dependency graphs after extraction, then verify stream reconciliation, long disconnects, display preferences, tool events and a real installed phone PWA.
 
 ### Installer feasibility · 15 December 2026
 

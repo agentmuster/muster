@@ -71,7 +71,7 @@ export function LearnOffer(props: {api: Api; sessions: number; openLearnings: ()
           <p>
             Muster indexed {props.sessions} sessions. It can read the messages you sent agents in the last 30 days, turn your corrections
             into lessons that every Muster agent follows, then check new messages once a day. The messages are sent to{' '}
-            {data.model ? <code>{data.model}</code> : 'your default Pi model'}. Edit or retire lessons, or turn this off, in Learnings.
+            {data.model ? <code>{data.model}</code> : 'your default Pi model'}. Edit or retire lessons, or turn this off, in Learnings. Coach is separate. When enabled it sends live activity to its selected model to flag mistakes.
           </p>
           <div className="learn-offer-buttons">
             <button className="primary" onClick={() => answer(true)}>

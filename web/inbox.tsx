@@ -148,7 +148,7 @@ export function InboxList(props: {
   markRequest: (id: string, change: {status?: 'open' | 'done'}) => void;
   /** Moves a set-aside message into a request. */
   promote?: (key: string) => void;
-  start: (request: InboxRequest, messages: InboxItem[]) => Promise<void>;
+  start: (request: InboxRequest, messages: InboxItem[], mode?: 'prepare'|'act') => Promise<void>;
   /** Hands a request with no thread to the Inbox automation. */
   automate?: (request: InboxRequest) => Promise<void>;
   /** prefill: the request, for a linked thread that has no messages yet. */
@@ -318,8 +318,13 @@ export function InboxList(props: {
                       }
                     }}
                   >
-                    {starting === request.id ? 'Starting…' : 'Start session'}
+                    {starting === request.id ? 'Starting…' : 'Prepare'}
                   </button>
+                  <button disabled={!!starting} onClick={async()=>{
+                    setStarting(request.id);
+                    try{await props.start(request,messages,'act')}finally{setStarting('')}
+                  }}>Act</button>
+                  <small>Both open an editable draft. Instructions guide the agent and do not restrict system access.</small>
                 </>
               )}
               {latest?.url && (

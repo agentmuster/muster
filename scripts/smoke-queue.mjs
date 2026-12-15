@@ -37,17 +37,19 @@ async function launch(preview) {
   desktop = await _electron.launch({
     executablePath: path.join(root, 'desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
     args: [path.join(root, 'test/fixtures/queue-desktop.mjs'), ...(preview ? ['--preview'] : [])],
-    env, timeout: 15000,
+    env,
+    timeout: 15000,
   });
   const page = await desktop.firstWindow();
   page.setDefaultTimeout(10000);
-  page.on('pageerror', err => errors.push(err.message));
+  page.on('pageerror', (err) => errors.push(err.message));
   if (preview) {
     await page.getByText('Offline preview', {exact: true}).waitFor();
     assert.equal(new URL(page.url()).origin, 'http://muster.invalid');
+    console.log('Offline preview ready before starting service, ms', Math.round(performance.now() - started));
+    await walkthrough(page, true);
     await page.locator('.mac-row').filter({hasText: 'Check webhook retries'}).click();
     await page.locator('.queue-summary').waitFor();
-    console.log('Offline preview ready before starting service, ms', Math.round(performance.now() - started));
     await page.locator('.composer textarea').fill('Sample follow-up');
     await button(page, 'Queue message').click();
     await page.getByText('Sample follow-up', {exact: true}).waitFor();
@@ -60,24 +62,95 @@ async function launch(preview) {
   return page;
 }
 
+async function walkthrough(page, mac) {
+  const start = performance.now();
+  const shots = process.env.MUSTER_CAPTURE_DIR;
+  const snap = async (name) => {
+    if (!shots) return;
+    mkdirSync(shots, {recursive: true});
+    await page.screenshot({path: path.join(shots, (mac ? 'mac' : 'web') + '-' + name + '.png')});
+  };
+  await page.getByText(/Missing accounts · 64/).waitFor();
+  await snap('01-sample');
+  await button(page, 'Find region').click();
+  await page.locator('.source-card').first().waitFor();
+  await snap('02-history');
+  await button(page, 'Add source').first().click();
+  await button(page, 'Add source').first().click();
+  await page.locator('.finder textarea').fill('Find the 64 accounts missing from the export and prepare a tested fix.');
+  await snap('03-sources');
+  await button(page, 'Start with 2 selected sources').click();
+  const editor = page.locator('.composer textarea');
+  await editor.waitFor();
+  assert.match(await editor.inputValue(), /64 accounts/);
+  await button(page, 'Send').click();
+  await button(page, 'Hold off').waitFor();
+  if (mac) await page.getByTitle('Changes and activity').click();
+  else await page.getByRole('button', {name: /^Files, /}).click();
+  await page.getByText('accounts.ts', {exact: true}).first().click();
+  await page.locator('.diff-view').waitFor();
+  await snap('04-review');
+  if (!mac) await button(page, 'Close files').click();
+  await button(page, 'Hold off').click();
+  await button(page, 'Review suggested lesson').click();
+  await page
+    .getByText(/Confirm before running a staging backfill/)
+    .first()
+    .waitFor();
+  await snap('05-lesson');
+  await button(page, 'Keep').first().click();
+  if (!mac) await button(page, 'Close').click();
+  await button(page, 'Review automation draft').click();
+  await page.getByText('Weekday export review', {exact: true}).waitFor();
+  await button(page, 'Turn on').waitFor();
+  await snap('06-automation');
+  await button(page, 'Edit').click();
+  await page.locator('.automation-form input').first().fill('Private unsaved sample draft');
+  if (mac) {
+    await button(page, 'Learnings').click();
+    await button(page, 'Automations').click();
+    assert.equal(await page.locator('.automation-form input').first().inputValue(), 'Private unsaved sample draft');
+    await button(page, 'Close inspector').click();
+  } else await button(page, 'Close').click();
+  await editor.fill('Check staging again.');
+  await button(page, 'Send').click();
+  await page.getByText(/Applying your reviewed lesson/).waitFor();
+  await snap('07-reuse');
+  await button(page, 'Pause').click();
+  await button(page, 'Resume').click();
+  await button(page, 'Reset & replay').click();
+  await page.waitForURL('**/*thread=1');
+  await button(page, 'Hold off').waitFor();
+  await page.getByText(/Missing accounts · 64/).waitFor();
+  assert.equal(await page.getByText(/Applying your reviewed lesson/).count(), 0);
+  console.log('Sample, lesson, disabled automation and replay passed, automated ms', Math.round(performance.now() - start));
+}
+
 async function exercise(page, label, isMac, mobile) {
   console.log('Checking', label);
   const editor = page.locator(isMac ? '.composer textarea' : '.copilotKitInput textarea');
-  const select = async text => {
+  const select = async (text) => {
     if (mobile) await page.getByRole('button', {name: /^Toggle sessions/}).click();
-    await page.locator(isMac ? '.mac-row' : '.thread-card').filter({hasText: text}).first().click();
+    await page
+      .locator(isMac ? '.mac-row' : '.thread-card')
+      .filter({hasText: text})
+      .first()
+      .click();
   };
   const title = 'Stream export checks ' + label;
-  const id = await post('/threads', {cwd: home, automatic: false}).then(t => t.id);
+  const id = await post('/threads', {cwd: home, automatic: false}).then((t) => t.id);
   const route = '/threads/' + id;
   const read = () => api(route);
   await post(route + '/run', {prompt: title});
   await until(async () => (await read()).run?.status === 'running', 'no running job');
   if (isMac) await select(title);
   else await page.goto(origin + '/?thread=' + id);
-  await page.getByText(/Checking the sample export/).first().waitFor();
+  await page
+    .getByText(/Checking the sample export/)
+    .first()
+    .waitFor();
   const queued = page.locator('.queue-text');
-  const queue = async text => {
+  const queue = async (text) => {
     await editor.fill(text);
     await button(page, 'Queue message').waitFor();
     await editor.press('Enter');
@@ -97,9 +170,7 @@ async function exercise(page, label, isMac, mobile) {
   await queue('First follow-up');
   // Simulate a second device queueing a message with an image while this renderer is open.
   const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
-  await post(route + '/queue', {text: 'Remove me', images: [
-    {type: 'image', source: {type: 'data', value: pixel, mimeType: 'image/png'}},
-  ]});
+  await post(route + '/queue', {text: 'Remove me', images: [{type: 'image', source: {type: 'data', value: pixel, mimeType: 'image/png'}}]});
   await page.waitForFunction(() => document.querySelector('.queue-images img')?.naturalWidth === 1);
   await queue('Send immediately');
   await queue('Last follow-up');
@@ -108,10 +179,14 @@ async function exercise(page, label, isMac, mobile) {
   assert.equal(await queued.count(), 0);
   await page.locator('.queue-summary').press('Enter');
   await editor.fill('Draft for ' + label);
+  await page
+    .locator('.composer input[type=file]')
+    .setInputFiles({name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(pixel, 'base64')});
+  await button(page, 'Remove image').waitFor();
   if (isMac) {
     await page.getByTitle('Changes and activity').click();
     const divider = page.getByRole('separator', {name: 'Resize inspector'});
-    const width = () => page.locator('.mac-inspector').evaluate(el => el.offsetWidth);
+    const width = () => page.locator('.mac-inspector').evaluate((el) => el.offsetWidth);
     const before = await width();
     await divider.press('ArrowLeft');
     assert.equal(await width(), before + 24);
@@ -120,7 +195,7 @@ async function exercise(page, label, isMac, mobile) {
     await page.mouse.down();
     await page.mouse.move(rect.x + 25, rect.y + 40);
     await page.mouse.up();
-    assert.ok(await width() < before + 24);
+    assert.ok((await width()) < before + 24);
     await button(page, 'Expand inspector').click();
     await button(page, 'Restore inspector').click();
     const resized = await width();
@@ -129,6 +204,15 @@ async function exercise(page, label, isMac, mobile) {
     await divider.waitFor();
     assert.equal(await width(), resized);
     await button(page, 'Close inspector').click();
+    await desktop.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(800, 700));
+    const opener = page.getByTitle('Changes and activity');
+    await opener.focus();
+    await opener.press('Enter');
+    await page.locator('.mac-inspector.over').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.mac-inspector.over').waitFor({state: 'hidden'});
+    assert.ok(await opener.evaluate((element) => document.activeElement === element));
+    await desktop.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1392, 844));
   }
   await select('Other fixture');
   await page.waitForURL('**/*thread=' + other);
@@ -139,7 +223,8 @@ async function exercise(page, label, isMac, mobile) {
   await select(title);
   await queued.first().waitFor();
   assert.equal(await editor.inputValue(), 'Draft for ' + label);
-  const row = text => page.locator('.queue-panel li').filter({hasText: text});
+  await button(page, 'Remove image').click();
+  const row = (text) => page.locator('.queue-panel li').filter({hasText: text});
   await button(row('Remove me'), 'Remove from the queue').click();
   await row('Remove me').waitFor({state: 'detached'});
   await button(row('Send immediately'), 'Send now').click();
@@ -158,9 +243,12 @@ async function exercise(page, label, isMac, mobile) {
   }, 'queue did not drain');
   await page.getByText('Last follow-up', {exact: true}).waitFor();
   const expected = [title, 'Send immediately', 'First follow-up', 'Last follow-up'];
-  const saved = (await read()).messages.filter(m => m.role === 'user');
-  assert.deepEqual(saved.map(m => m.content), expected);
-  assert.equal(new Set(saved.map(m => m.id)).size, expected.length);
+  const saved = (await read()).messages.filter((m) => m.role === 'user');
+  assert.deepEqual(
+    saved.map((m) => m.content),
+    expected,
+  );
+  assert.equal(new Set(saved.map((m) => m.id)).size, expected.length);
   await page.reload();
   for (const text of expected.slice(1)) {
     const message = page.getByText(text, {exact: true});
@@ -168,6 +256,11 @@ async function exercise(page, label, isMac, mobile) {
     assert.equal(await message.count(), 1);
   }
   assert.equal(await queued.count(), 0);
+  await editor.fill('A fresh idle message');
+  await button(page, 'Send').click();
+  await until(async () => (await read()).messages.filter((m) => m.content === 'A fresh idle message').length === 1, 'idle message missing');
+  await page.getByText('A fresh idle message', {exact: true}).waitFor();
+  assert.equal(await page.getByText('A fresh idle message', {exact: true}).count(), 1);
   console.log('Passed', label);
   return id;
 }
@@ -176,7 +269,8 @@ let cookie, other;
 async function api(route, body) {
   const res = await fetch(origin + '/api' + route, {
     signal: AbortSignal.timeout(10000),
-    method: body ? 'POST' : 'GET', headers: {origin, cookie: cookie || '', 'content-type': 'application/json'},
+    method: body ? 'POST' : 'GET',
+    headers: {origin, cookie: cookie || '', 'content-type': 'application/json'},
     body: body ? JSON.stringify(body) : undefined,
   });
   assert.ok(res.ok, route + ' ' + res.status);
@@ -189,14 +283,26 @@ try {
   server = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(root, 'server/index.ts')], {
     cwd: home,
     env: {
-      ...env, PORT: String(port), MUSTER_ALLOWED_HOSTS: '127.0.0.1:' + port,
-      MUSTER_DATA_DIR: data, MUSTER_WORKSPACE_ROOTS: home, MUSTER_INBOX_DISABLED: '1',
+      ...env,
+      PORT: String(port),
+      MUSTER_ALLOWED_HOSTS: '127.0.0.1:' + port,
+      MUSTER_DATA_DIR: data,
+      MUSTER_WORKSPACE_ROOTS: home,
+      MUSTER_INBOX_DISABLED: '1',
       MUSTER_MODULE_REGISTRIES: 'file:///nonexistent-muster-registry',
-      PI_BIN: path.join(root, 'test/fake-pi.mjs'), FAKE_PI_SCENARIO: 'queue',
+      PI_BIN: path.join(root, 'test/fake-pi.mjs'),
+      FAKE_PI_SCENARIO: 'queue',
     },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
-  await until(() => fetch(origin + '/api/health').then(r => r.ok, () => false), 'service unavailable');
+  await until(
+    () =>
+      fetch(origin + '/api/health').then(
+        (r) => r.ok,
+        () => false,
+      ),
+    'service unavailable',
+  );
   const password = readFileSync(path.join(data, 'initial-password.txt'), 'utf8').trim();
   await post('/login', {password});
   other = (await post('/threads', {cwd: home, automatic: false})).id;
@@ -204,24 +310,69 @@ try {
   browser = await chromium.launch({channel: 'chrome'});
   const web = await browser.newPage({viewport: {width: 1440, height: 900}});
   web.setDefaultTimeout(10000);
-  web.on('pageerror', err => errors.push(err.message));
+  web.on('pageerror', (err) => errors.push(err.message));
+  const sample = await browser.newPage({viewport: {width: 1440, height: 900}});
+  sample.setDefaultTimeout(8000);
+  sample.on('pageerror', (err) => errors.push(err.message));
+  const leaks = [];
+  await sample.route('**/api/**', (route) => {
+    leaks.push(route.request().url());
+    return route.abort();
+  });
+  await sample.goto(origin + '/?sample=1&thread=1');
+  await walkthrough(sample, false);
+  assert.deepEqual(leaks, []);
+  await sample.close();
   await web.goto(origin);
   const login = web.locator('input[type=password]');
   await login.fill(password);
   await login.press('Enter');
+  await button(web, 'Set up my workspace').click();
+  await button(web, 'Continue without history').waitFor();
+  await web.reload();
+  await button(web, 'Continue without history').click();
+  await web.getByRole('button', {name: /Open workspace|Continue without a provider/}).click();
   await button(web, 'App menu').waitFor();
-  await exercise(web, 'wide web', false, false);
+  const first = await exercise(web, 'wide web', false, false);
+  await web.locator('.thread-card').filter({hasText: 'Other fixture'}).click();
+  await web.waitForURL('**/*thread=' + other);
+  let finish;
+  const gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const slow = '**/api/threads/' + first;
+  await web.route(
+    slow,
+    async (route) => {
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({response});
+    },
+    {times: 1},
+  );
+  const requested = web.waitForRequest(slow);
+  await web.evaluate(() => history.back());
+  await requested;
+  await web.evaluate(() => history.forward());
+  await web.waitForURL('**/*thread=' + other);
+  finish();
+  await delay(400);
+  assert.equal(new URL(web.url()).searchParams.get('thread'), other);
+  await web.locator('h2').filter({hasText: 'Other fixture'}).waitFor();
+  console.log('Delayed Back then Forward stayed on the latest selection');
   const phone = await browser.newPage({
-    isMobile: true, hasTouch: true, viewport: {width: 390, height: 844},
+    isMobile: true,
+    hasTouch: true,
+    viewport: {width: 390, height: 844},
     storageState: await web.context().storageState(),
   });
   phone.setDefaultTimeout(10000);
-  phone.on('pageerror', err => errors.push(err.message));
+  phone.on('pageerror', (err) => errors.push(err.message));
   await exercise(phone, 'mobile web', false, true);
   await phone.waitForFunction(() => !!navigator.serviceWorker.controller);
   const cached = await phone.evaluate(async () => {
     const cache = await caches.open('muster-shell-v1');
-    return (await cache.keys()).map(req => new URL(req.url).pathname);
+    return (await cache.keys()).map((req) => new URL(req.url).pathname);
   });
   assert.deepEqual(cached.sort(), ['/icons/icon-192.png', '/offline.html']);
   await phone.context().setOffline(true);

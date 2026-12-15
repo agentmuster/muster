@@ -4,7 +4,8 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {WebSocketServer} from 'ws';
 import path from 'node:path';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
+import {homedir} from 'node:os';
 import {spawn, type ChildProcess} from 'node:child_process';
 import {CopilotRuntime, copilotRuntimeNodeHttpEndpoint} from '@copilotkit/runtime';
 import {
@@ -53,7 +54,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const SOURCE_ID = /^[a-f0-9]{24}$/;
 const setup = setupStore(DATA, canonicalCwd);
-setup.read();
+const firstSetup = setup.read();
+if (!firstSetup.history && !existsSync(path.join(DATA,'coach.json'))) saveCoachSettings({enabled:false});
 const indexStatusFile = () => path.join(setup.folder(setup.read()), 'index-status.json');
 
 // Set by the /api session gate below.
@@ -217,6 +219,11 @@ app.get('/api/status', async (req, res) => {
   }
   res.json({
     setup: setup.read(),
+    tools: {
+      pi: existsSync(path.join(homedir(),'.pi/agent/sessions')),
+      claude: existsSync(path.join(homedir(),'.claude/projects')),
+      codex: ['sessions','archived_sessions'].some(dir=>existsSync(path.join(homedir(),'.codex',dir))),
+    },
     index: readIndexStatus(),
     browser,
     takeover: takeover.paused,
@@ -377,6 +384,7 @@ app.post('/api/compaction', async (req, res, next) => {
 });
 
 app.get('/api/models', async (_req, res, next) => {
+  if (_req.query.recheck==='1') clearModelCache();
   try {
     res.json({defaults: piDefaults(), thinkingLevels: THINKING_LEVELS, models: await listModels()});
   } catch (error) {
