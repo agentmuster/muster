@@ -334,9 +334,11 @@ def extract(path, engine):
 
 def session_files(roots=indexer.ROOTS, since=0.0):
     for engine, root in roots:
-        if not root.exists():
+        if not root.exists() or root.is_symlink():
             continue
         for path in root.rglob('*.jsonl'):
+            if path.is_symlink() or (roots is indexer.ROOTS and not indexer.project_allowed(path, engine, indexer.PROJECTS)):
+                continue
             try:
                 st = path.stat()
             except OSError:

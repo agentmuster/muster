@@ -1,3 +1,4 @@
+import {createHmac} from 'node:crypto';
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
@@ -46,6 +47,11 @@ test('the client signs in with the desktop key and again when its sign-in ends',
   const fakeFetch = async (url: string, init: any = {}) => {
     calls.push({url, init});
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), {status});
+    if (url.includes('/api/health?challenge=')) {
+      const nonce = new URL(url).searchParams.get('challenge');
+      return json(200, {service:'muster', protocol:1, version:'0.1.0', ok:true,
+        proof:createHmac('sha256','the-key').update('muster/1/0.1.0/' + nonce).digest('hex')});
+    }
     if (url.endsWith('/api/desktop/session')) {
       if (init.headers.authorization !== 'Bearer the-key' || init.headers.origin !== 'http://127.0.0.1:1')
         return json(401, {error: 'Incorrect desktop key'});
@@ -154,7 +160,12 @@ test('window and tray share one sign-in and wait for the session cookie', async 
   writeFileSync(path.join(dataDir, 'desktop-key'), 'synthetic');
   let attempts = 0;
   let cookie = '';
-  const client = new MusterClient({url: 'http://127.0.0.1:1', dataDir}, async () => {
+  const client = new MusterClient({url: 'http://127.0.0.1:1', dataDir}, async (url: string) => {
+    if (url.includes('/api/health?challenge=')) {
+      const nonce = new URL(url).searchParams.get('challenge');
+      return Response.json({service:'muster',protocol:1,version:'0.1.0',ok:true,
+        proof:createHmac('sha256','synthetic').update('muster/1/0.1.0/'+nonce).digest('hex')});
+    }
     attempts++;
     return Response.json({token: 'desktop-cookie'});
   });
@@ -278,5 +289,5 @@ test('the health check rejects an unrelated listener before attempting desktop s
     assert.equal(await client.health(), false);
     assert.equal(redirect, 'error');
   }
-  assert.equal(await new MusterClient(where, async () => Response.json({ok: true})).health(), true);
+  assert.equal(await new MusterClient(where, async () => Response.json({ok: true})).health(), false);
 });

@@ -70,6 +70,7 @@ before(async () => {
     cwd: path.resolve(import.meta.dirname, '..'),
     env: {
       ...process.env,
+      HOME: tempRoot,
       PORT: String(port),
       MUSTER_DATA_DIR: dir,
       MUSTER_ALLOWED_HOSTS: `127.0.0.1:${port}`,
@@ -223,11 +224,27 @@ test('the internal listener accepts only direct loopback requests addressed to i
   assert.equal(await call({host: own, 'x-forwarded-for': '203.0.113.9'}), 403);
 });
 
+test('fresh services decline indexing and finder calls until source selection, including after a skip', async () => {
+  const status = () => fetch(base + '/api/status', {headers:{cookie}}).then(r=>r.json());
+  const initial = (await status()).setup;
+  assert.equal(initial.history, null);
+  assert.equal((await post('/api/index')).status,409);
+  assert.equal((await post('/api/finder',{query:'search the sample'})).status,409);
+  assert.equal((await post('/api/setup',{action:'choose', revision:initial.revision, sources:['other'],projects:[]})).status,400);
+  const response=await post('/api/setup',{action:'choose',revision:initial.revision,sources:[],projects:[]});
+  assert.equal(response.status,200);
+  const state=await response.json();
+  assert.equal((await post('/api/setup',{action:'finish',revision:state.revision})).status,200);
+  assert.equal((await status()).setup.step,'ready');
+  assert.equal((await post('/api/index')).status,409);
+});
+
 test('search accepts queries that look like options, and a dead indexer is reported', async () => {
   const search = await fetch(base + '/api/search?q=' + encodeURIComponent('-h'), {headers: {cookie}});
   assert.equal(search.status, 200);
   assert(Array.isArray((await search.json()).results));
-  writeFileSync(path.join(dir, 'index-status.json'), JSON.stringify({running: true, pid: 999_999, phase: 'reading'}));
+  const scope = JSON.parse(readFileSync(path.join(dir, 'setup.json'), 'utf8')).scope;
+  writeFileSync(path.join(dir, 'indexes', scope, 'index-status.json'), JSON.stringify({running: true, pid: 999_999, phase: 'reading'}));
   const status = await fetch(base + '/api/status', {headers: {cookie}}).then(r => r.json());
   assert.equal(status.index.running, false);
   assert.equal(status.index.phase, 'interrupted');

@@ -349,3 +349,21 @@ class BridgeMirrorTest(unittest.TestCase):
             self.assertEqual(engines, ['claude', 'pi'])
             self.assertNotIn('bridge-copy', [r['native_id'] for r in found])
             self.assertNotIn('bridge-copy', [r['native_id'] for r in idx.recent(data)])
+
+class ScopeTest(unittest.TestCase):
+    def test_default_deny_and_engine_project_choices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            roots = [('pi', root), ('codex', root)]
+            self.assertEqual(idx.history_scope(root, roots)[1], [])
+            setup = {'version':1, 'scope':'a' * 36, 'history':{'sources':['pi'], 'projects':['/work/acme']}}
+            (root / 'setup.json').write_text(json.dumps(setup))
+            directory, allowed, projects = idx.history_scope(root, roots)
+            self.assertEqual(allowed, roots[:1])
+            self.assertNotEqual(directory, root)
+            sample = root / 'session.jsonl'
+            for cwd, expected in [('/work/acme', True), ('/work/acme/src',True),('/work/acme-2',False), ('/work/acme/../other',False)]:
+                sample.write_text(json.dumps({'type':'session','cwd':cwd}))
+                self.assertEqual(idx.project_allowed(sample,'pi',projects),expected)
+            (root / 'setup.json').write_text('{')
+            self.assertEqual(idx.history_scope(root, roots)[1], [])

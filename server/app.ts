@@ -1,3 +1,4 @@
+import {createHmac} from 'node:crypto';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
@@ -45,12 +46,15 @@ import {cancelFinder, getFinder, startFinder} from './finder.js';
 import {messageWithImages, readUserContent, uploadPath} from './uploads.js';
 import {browserAction, cdp, takeover, viewerSocket} from './browser.js';
 import {redact} from './redact.js';
+import {setupStore} from './setup.js';
 import {processAlive} from './process-tree.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const SOURCE_ID = /^[a-f0-9]{24}$/;
-const INDEX_STATUS = path.join(DATA, 'index-status.json');
+const setup = setupStore(DATA, canonicalCwd);
+setup.read();
+const indexStatusFile = () => path.join(setup.folder(setup.read()), 'index-status.json');
 
 // Set by the /api session gate below.
 const ownerOf = (req: Request) => (req as Request & {owner: string}).owner;
@@ -108,8 +112,13 @@ app.use((req, res, next) => {
   else smallJson(req, res, next);
 });
 
-app.get('/api/health', (_req, res) => {
-  res.json({ok: true});
+const serviceVersion = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+app.get('/api/health', (req, res) => {
+  const nonce = req.query.challenge;
+  const proof = typeof nonce === 'string' && /^[0-9a-f]{48}$/.test(nonce)
+    ? createHmac('sha256', DESKTOP_KEY).update('muster/1/' + serviceVersion + '/' + nonce).digest('hex')
+    : undefined;
+  res.json({ok: true, service: 'muster', protocol: 1, version: serviceVersion, proof});
 });
 
 app.post('/api/login', async (req, res, next) => {
@@ -188,7 +197,7 @@ app.post('/api/logout', (req, res) => {
 function readIndexStatus(): any {
   let status: any = {running: false, phase: 'not indexed'};
   try {
-    status = JSON.parse(readFileSync(INDEX_STATUS, 'utf8'));
+    status = JSON.parse(readFileSync(indexStatusFile(), 'utf8'));
   } catch {
     return status;
   }
@@ -207,6 +216,7 @@ app.get('/api/status', async (req, res) => {
     browser = false;
   }
   res.json({
+    setup: setup.read(),
     index: readIndexStatus(),
     browser,
     takeover: takeover.paused,
@@ -228,7 +238,7 @@ let lastIndexStart = 0;
  * so background runs take seconds. It runs at low CPU priority so it does not compete with agents.
  */
 export function startIndex(full = false) {
-  if (indexProcess || readIndexStatus().running) return false;
+  if (!setup.read().history?.sources.length || indexProcess || readIndexStatus().running) return false;
   lastIndexStart = Date.now();
   const python = process.env.PYTHON || 'python3';
   const child = spawn('nice', ['-n', '10', python, path.join(ROOT, 'engine/indexer.py'), 'index', '--', full ? 'full' : ''], {
@@ -248,7 +258,7 @@ export function startIndex(full = false) {
     if (code === 0) return;
     const status = readIndexStatus();
     const lastLine = stderr.trim().split('\n').at(-1) || `Indexer exited with ${code}`;
-    savePrivate(INDEX_STATUS, {...status, running: false, phase: 'failed', error: status.error || redact(lastLine)});
+    savePrivate(indexStatusFile(), {...status, running: false, phase: 'failed', error: status.error || redact(lastLine)});
   });
   return true;
 }
@@ -257,7 +267,22 @@ const INDEX_INTERVAL_MS = Math.max(1, Number(process.env.MUSTER_INDEX_INTERVAL_M
 setInterval(() => startIndex(), INDEX_INTERVAL_MS).unref();
 setTimeout(() => startIndex(), 5_000).unref();
 
+app.post('/api/setup', (req, res) => {
+  try {
+    const before = setup.read();
+    const state = setup.update(req.body, !!indexProcess || !!readIndexStatus().running);
+    if (state.scope !== before.scope && state.history?.sources.length) startIndex(true);
+    res.json(state);
+  } catch (error) {
+    res.status(400).json({error: (error as Error).message});
+  }
+});
+
 app.post('/api/index', (_req, res) => {
+  if (!setup.read().history?.sources.length) {
+    res.status(409).json({error: 'Choose session sources in Workspace setup before indexing.'});
+    return;
+  }
   if (!startIndex(true)) {
     res.status(409).json({error: 'Index already running'});
     return;
@@ -384,6 +409,10 @@ app.post('/api/finder', async (req, res, next) => {
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     if (!query || query.length > 2000) {
       res.status(400).json({error: 'Describe what you are looking for in 1–2,000 characters'});
+      return;
+    }
+    if (!setup.read().history?.sources.length) {
+      res.status(409).json({error: 'Choose session sources in Workspace setup or start without history.'});
       return;
     }
     // Pick up sessions written since the last background pass; the finder's first searches follow shortly.

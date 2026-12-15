@@ -2,6 +2,7 @@
 // No Electron here, so it can be tested with plain Node.
 import {existsSync, readFileSync} from 'node:fs';
 import os from 'node:os';
+import {createHmac, randomBytes} from 'node:crypto';
 import path from 'node:path';
 
 const ACTIVE = ['running', 'preparing', 'paused'];
@@ -61,9 +62,19 @@ export class MusterClient {
 
   async health() {
     try {
-      // Do not attempt desktop sign-in against an unrelated HTML listener or a redirect.
-      const response = await this.fetch(this.where.url + '/api/health', {signal: AbortSignal.timeout(3000), redirect: 'error'});
-      return response.ok && (await response.json())?.ok === true;
+      // Prove this listener belongs to our data directory before sharing a desktop credential.
+      const nonce = randomBytes(24).toString('hex');
+      const response = await this.fetch(this.where.url + '/api/health?challenge=' + nonce, {
+        signal: AbortSignal.timeout(3000), redirect: 'error',
+      });
+      const info = await response.json();
+      if (!response.ok || info?.ok !== true || info.service !== 'muster' || info.protocol !== 1 ||
+          typeof info.version !== 'string' || !info.version) return false;
+      const key = readFileSync(path.join(this.where.dataDir, 'desktop-key'), 'utf8').trim();
+      const proof = createHmac('sha256', key).update('muster/1/' + info.version + '/' + nonce).digest('hex');
+      if (!key || proof !== info.proof) return false;
+      this.version = info.version;
+      return true;
     } catch {
       return false;
     }
@@ -84,9 +95,10 @@ export class MusterClient {
       throw Object.assign(new Error(`No desktop key in ${this.where.dataDir}. Update Muster, then try again.`), {
         code: 'NO_KEY',
       });
+    if (!(await this.health())) throw Object.assign(new Error('Muster could not verify the service version and data folder. Check the port or update the service.'), {code: 'INCOMPATIBLE'});
     const key = readFileSync(keyFile, 'utf8').trim();
     const response = await this.fetch(this.where.url + '/api/desktop/session', {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: {origin: this.where.url, authorization: 'Bearer ' + key, 'content-type': 'application/json'},
       body: '{}',
       signal: AbortSignal.timeout(5000),

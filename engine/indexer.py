@@ -32,7 +32,7 @@ def data_dir():
 
 DATA = data_dir()
 HOME = pathlib.Path.home()
-ROOTS = [
+ALL_ROOTS = [
     ('pi', HOME / '.pi/agent/sessions'),
     ('claude', HOME / '.claude/projects'),
     ('codex', HOME / '.codex/sessions'),
@@ -40,6 +40,61 @@ ROOTS = [
     # Pi sessions of threads started in Muster.
     ('pi', DATA / 'threads'),
 ]
+def history_scope(data, roots):
+    """The CLI, finder, lesson reader and Toolsmith observe the same saved choice as the service."""
+    try:
+        setup = json.loads((data / 'setup.json').read_text())
+        scope = setup['scope']
+        history = setup['history']
+        if setup['version'] != 1 or not isinstance(history, dict) or not re.fullmatch(r'legacy|[a-f0-9-]{36}', scope):
+            raise ValueError()
+        sources, projects = history['sources'], history['projects']
+        if not isinstance(sources, list) or not isinstance(projects, list) or not all(isinstance(p, str) and os.path.isabs(p) for p in projects):
+            raise ValueError()
+        return (data if scope == 'legacy' else data / 'indexes' / scope,
+                [(e, r) for e, r in roots if e in sources], [pathlib.Path(p) for p in projects])
+    except FileNotFoundError:
+        if (data / 'index-status.json').exists() and (data / 'index.sqlite').exists():
+            return data, roots, []
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return data / 'indexes' / 'pending', [], []
+
+
+DATA, ROOTS, PROJECTS = history_scope(DATA, ALL_ROOTS)
+
+
+def project_allowed(file, engine, projects):
+    """Read only enough metadata to attribute a session before extracting its messages."""
+    if not projects:
+        return True
+    try:
+        with file.open('rb') as stream:
+            for _ in range(128):
+                line = stream.readline(MAX_LINE + 1)
+                if not line or len(line) > MAX_LINE:
+                    break
+                try:
+                    row = json.loads(line)
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                if engine == 'codex':
+                    if row.get('type') != 'session_meta':
+                        continue
+                    row = row.get('payload') or {}
+                if engine == 'pi' and row.get('type') != 'session':
+                    continue
+                cwd = row.get('cwd') if isinstance(row, dict) else None
+                if isinstance(cwd, str) and os.path.isabs(cwd):
+                    folder = pathlib.Path(cwd).resolve()
+                    return any(folder == project or project in folder.parents for project in projects)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return False
+
+
 MAX_LINE = 2 * 1024 * 1024
 MAX_MESSAGE = 32000
 CHUNK_SIZE = 2000
@@ -345,6 +400,8 @@ def tidy_titles(db):
 
 def index(data=DATA, roots=ROOTS, force_semantic=False):
     import fcntl
+    if roots is ROOTS and not roots:
+        raise ValueError('No approved session sources. Choose sources in Workspace setup first.')
     data.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(data / 'index.lock', 'w') as lock:
         try:
@@ -355,8 +412,10 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
         tidy_titles(db)
         files = []
         for engine, root in roots:
-            if root.exists():
-                files.extend((engine, p) for p in root.rglob('*.jsonl') if p.is_file() and not p.is_symlink())
+            if root.exists() and not root.is_symlink():
+                files.extend((engine, p) for p in root.rglob('*.jsonl')
+                             if p.is_file() and not p.is_symlink()
+                             and (roots is not ROOTS or project_allowed(p, engine, PROJECTS)))
         state = {'running': True, 'pid': os.getpid(), 'total': len(files), 'processed': 0, 'updated': 0,
                  'errors': 0, 'skipped': 0, 'started': time.time(), 'phase': 'reading'}
         status(data, state)
