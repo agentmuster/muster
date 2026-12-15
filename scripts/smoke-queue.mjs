@@ -321,8 +321,9 @@ async function nativeAlerts(page) {
   const toggle = async (enabled) =>
     desktop.evaluate((_, checked) => {
       const preferences = globalThis.fixtureMenu.items.find((item) => item.label === 'Notifications');
-      preferences.checked = checked;
-      preferences.click(preferences);
+      // Electron toggles the checkbox before invoking the application's click handler.
+      if (preferences.checked !== checked) preferences.click();
+      if (preferences.checked !== checked) throw Error('Notification tray state did not change');
     }, enabled);
   const run = async (title) => {
     const {id} = await post('/threads', {cwd: home, automatic: false});
