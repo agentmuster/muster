@@ -1,4 +1,20 @@
 // In-memory data for the offline design walkthrough. No filesystem, credentials or network.
+export function sampleFile(id) {
+  return id === '0'
+    ? `export function exportAccounts(accounts) {
+  const rows = [];
+  for (const a of accounts) {
+    const region = a.region ?? a.billingRegion;
+    if (!region) {
+      throw missingRegion(a.id);
+    }
+    rows.push(toRow(a, region));
+  }
+  return rows;
+}`
+    : 'test("billing region fallback", run);';
+}
+
 export function createPreview() {
   let current = fixture();
   return {
@@ -91,7 +107,7 @@ function fixture() {
   const suggestion = 'Confirm before running a staging backfill. Review the missing-region test first.';
   const addLesson = (rule, owner = false) =>
     lessons.push({
-      id: 'lesson-' + lessons.length,
+      id: 'lesson-' + ++serial,
       rule,
       owner,
       scope: cwd,
@@ -99,7 +115,7 @@ function fixture() {
       updated: Date.now(),
       why: 'The export fix was tested locally. Staging needs explicit approval.',
       how: 'Before an export backfill',
-      evidence: [{session: 's0', engine: 'pi', title: result.title, quote: 'Hold off on staging', at: now}],
+      evidence: [{session: 's0', engine: 'pi', title: result.title, quote: 'Hold off on staging', at: Math.floor(now / 1000)}],
     });
   function suggest() {
     if (!lessons.length) addLesson(suggestion);
@@ -190,6 +206,7 @@ function fixture() {
     status: 'open',
     latest: Date.parse(items[i + 1].time),
     priority: i ? 'normal' : 'high',
+    reason: i ? 'Single message' : 'Both messages are from Dana in Payments about the same checkout incident.',
     summary: i
       ? items[i + 1].text
       : 'Dana needs to know whether webhook retries caused two duplicate charges. She asked for an update by 2 PM.',
@@ -222,11 +239,14 @@ function fixture() {
         if (post) {
           if (path === '/api/lessons') addLesson(body.rule, true);
           else if (path.endsWith('/learning')) learning = body.on ? 'on' : 'off';
-          else if (path.endsWith('/run')) suggest();
-          else {
+          else if (path.endsWith('/run')) {
+            learning = 'on';
+            suggest();
+          } else {
             const lesson = lessons.find((l) => l.id === path.split('/').pop());
             if (!lesson) return reply({error: 'Unknown sample lesson'}, {status: 404});
-            if (body.action === 'edit') Object.assign(lesson, {rule: body.rule, why: body.why, how: body.how, scope: body.scope});
+            if (body.action === 'delete') lessons.splice(lessons.indexOf(lesson), 1);
+            else if (body.action === 'edit') Object.assign(lesson, {rule: body.rule, why: body.why, how: body.how, scope: body.scope});
             else lesson.status = body.action === 'retire' ? 'retired' : 'kept';
           }
         }
@@ -284,8 +304,10 @@ function fixture() {
           thinkingLevels: ['Low', 'Medium', 'High'],
         });
       if (path === '/api/modules') return reply({modules: []});
+      if (path === '/api/reload') return reply({ok: true});
+      if (path === '/api/terminal' && !post) return reply({enabled: false, locked: true, sessions: [], defaultCwd: cwd});
       if (['/api/inbox', '/api/inbox/refresh', '/api/inbox/regroup'].includes(path)) return reply(inbox());
-      if (path === '/api/index' || path === '/api/inbox/refresh') return reply({});
+      if (path === '/api/index') return reply({});
       if (path.startsWith('/api/inbox/requests/') && post) {
         const row = requests.find((r) => r.id === path.split('/').pop());
         if (row) {
@@ -334,9 +356,14 @@ function fixture() {
           if (!t.question) delete t.attention;
           return reply({});
         }
-        if (sub === 'commands') return reply({commands: [{name: 'review', description: 'Review the sample export', source: 'prompt'}]});
-        if (sub === 'files/0' || sub === 'files/1')
-          return new Response(sub === 'files/0' ? patch : 'test("billing region fallback", run);');
+        if (sub === 'commands')
+          return reply({
+            commands: [
+              {name: 'review', description: 'Review the sample export', source: 'prompt'},
+              {name: 'summary', description: 'Summarize this sample', source: 'prompt'},
+            ],
+          });
+        if (sub === 'files/0' || sub === 'files/1') return new Response(sampleFile(sub.slice(-1)));
         if (sub === 'background') return reply({active: 0, items: [], at: now});
         if (sub === 'files/0/diff')
           return reply({patch: '--- a/accounts.ts\n+++ b/accounts.ts\n' + patch, added: 6, removed: 2, created: false});
@@ -351,31 +378,39 @@ function fixture() {
         if (sub === 'pull-requests')
           return reply({
             providers: [{module: 'git', name: 'Git', configured: true}],
-            prs:
-              t.id === '1'
-                ? [
-                    {
-                      key: '123',
-                      number: '123',
-                      url: 'https://example.invalid/123',
-                      module: 'git',
-                      moduleName: 'Git',
-                      configured: true,
-                      repository: 'acme-api',
-                    },
-                  ]
-                : [],
+            prs: t.files?.length
+              ? [
+                  {
+                    simulated: true,
+                    key: '123',
+                    number: '123',
+                    url: 'https://example.invalid/123',
+                    module: 'git',
+                    moduleName: 'Git',
+                    configured: true,
+                    repository: 'acme-api',
+                  },
+                ]
+              : [],
           });
+        if (post && sub === 'pull-requests/123/reviewed') {
+          t.review = {source: 'a123456', destination: 'b654321', fingerprint: 'sample', at: Date.now()};
+          return reply({ok: true});
+        }
         if (sub === 'pull-requests/123/diff')
           return reply({
             title: 'Fix missing regions in the nightly export',
             description: 'Preview only',
+            source: 'a123456',
+            destination: 'b654321',
+            fingerprint: 'sample',
+            review: t.review,
             state: 'OPEN',
             sourceBranch: 'fix/export-region',
             target: 'main',
             approvals: 0,
             statuses: [],
-            blockers: [],
+            blockers: ['This is a sample. No code host is connected.'],
             diff: 'diff --git a/accounts.ts b/accounts.ts\n' + patch,
           });
         if (post && sub === 'queue') {
@@ -386,7 +421,10 @@ function fixture() {
           for (const {source} of images) {
             if (source?.type !== 'data' || !/^image\/(png|jpeg|gif|webp)$/.test(source.mimeType))
               return reply({error: 'Invalid preview attachment.'}, {status: 400});
-            const value = '/api/uploads/' + ++serial + '.' + source.mimeType.slice(6).replace('jpeg', 'jpg');
+            const value =
+              url.hostname === 'muster.invalid'
+                ? '/api/uploads/' + ++serial + '.' + source.mimeType.slice(6).replace('jpeg', 'jpg')
+                : 'data:' + source.mimeType + ';base64,' + source.value;
             uploads.set(value, source);
             parts.push({type: 'image', source: {type: 'url', value, mimeType: source.mimeType}});
           }

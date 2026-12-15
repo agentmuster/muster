@@ -3,11 +3,20 @@ import {engines, type Engine, type SetupState} from '../shared/setup';
 
 declare global {
   interface Window {
-    musterMac?: {chooseDirectory: () => Promise<string | undefined>; switchMode: (sample: boolean) => Promise<void>};
+    musterMac?: {
+      openPi: () => Promise<boolean>;
+      chooseDirectory: () => Promise<string | undefined>;
+      switchMode: (sample: boolean) => Promise<void>;
+    };
   }
 }
 type Props = {
-  status: {setup: SetupState; workspaceRoots: string[]; index: {phase: string; sessions?: number}; tools?: Record<string, boolean>};
+  status: {
+    setup: SetupState;
+    workspaceRoots: string[];
+    index: {phase: string; sessions?: number; processed?: number; total?: number; error?: string};
+    tools?: Record<string, boolean>;
+  };
   api: (url: string, body?: unknown) => Promise<any>;
   models: {models: {id: string}[]} | null;
   editing: boolean;
@@ -28,10 +37,15 @@ export function Setup({status, api, models, editing, cancel, done}: Props) {
   const [error, setError] = useState('');
   const [checked, setChecked] = useState<string[]>();
   const available = checked ?? models?.models.map((model) => model.id) ?? [];
-  async function act(action: 'begin' | 'choose' | 'finish' | 'check', none = false) {
+  const index = status.setup.scope === state.scope ? status.index : {phase: 'starting'};
+  async function act(action: 'begin' | 'choose' | 'finish' | 'check' | 'retry', none = false) {
     setBusy(true);
     setError('');
     try {
+      if (action === 'retry') {
+        await api('/index', {});
+        return;
+      }
       if (action === 'check') {
         setChecked((await api('/models?recheck=1')).models.map((model: {id: string}) => model.id));
         return;
@@ -136,6 +150,16 @@ export function Setup({status, api, models, editing, cancel, done}: Props) {
                 <li key={id}>{id}</li>
               ))}
             </ul>
+            {window.musterMac && (
+              <button
+                onClick={async () => {
+                  if (!(await window.musterMac!.openPi()))
+                    setError('Use /login inside your existing Pi installation, then recheck models.');
+                }}
+              >
+                Open Pi sign-in
+              </button>
+            )}
             <button disabled={busy} onClick={() => void act('check')}>
               Recheck models
             </button>
@@ -143,11 +167,26 @@ export function Setup({status, api, models, editing, cancel, done}: Props) {
             <p>
               {state.history?.sources.length
                 ? 'Local index · ' +
-                  status.index.phase +
-                  (status.index.sessions !== undefined ? ' · ' + status.index.sessions + ' sessions' : '')
+                  index.phase +
+                  (index.total ? ' · ' + (index.processed ?? 0) + '/' + index.total : '') +
+                  (index.sessions !== undefined ? ' · ' + index.sessions + ' sessions' : '')
                 : 'History is off.'}{' '}
               Local browsing works without a provider.
             </p>
+            {!!state.history?.sources.length && ['failed', 'interrupted'].includes(index.phase) && (
+              <div role="alert">
+                <p>
+                  {index.error || 'The local scan stopped.'} Check folder access or repair the installation. You can continue while history
+                  is unavailable.
+                </p>
+                <button disabled={busy} onClick={() => void act('retry')}>
+                  Retry indexing
+                </button>
+              </div>
+            )}
+            {!!state.history?.sources.length && index.phase === 'ready' && index.sessions === 0 && (
+              <p>No previous sessions were found. Start a task in your project or change history sources.</p>
+            )}
             <button className="primary" disabled={busy} onClick={() => void act('finish')}>
               {available.length ? 'Open workspace' : 'Continue without a provider'}
             </button>

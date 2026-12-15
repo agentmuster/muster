@@ -6,6 +6,9 @@ import {appendDictation, Dictation, recognitionConstructor, type DictationState}
 import {fencePasted, MAX_MESSAGE_CHARS, MESSAGE_TOO_LONG} from '../shared/pasted';
 import type {QueueImage} from '../shared/queue';
 
+// Keys only identify chips in the current renderer. Offline Electron does not expose crypto.randomUUID.
+let nextSnippetId = 0;
+
 /** A paste this long becomes a snippet in the message box instead of filling it. */
 const isLargePaste = (text: string) => text.length > 2000 || text.split('\n').length > 30;
 export const sizeLabel = (n: number) =>
@@ -181,6 +184,7 @@ export function ChatInput(props: {
   onUpload?: () => void;
   hideStopButton?: boolean;
   chatReady?: boolean;
+  sample?: boolean;
 }) {
   const queueing = useContext(QueueContext);
   const {id} = queueing;
@@ -219,6 +223,7 @@ export function ChatInput(props: {
   };
 
   useEffect(() => {
+    if (props.sample) return;
     const session = new Dictation(
       recognitionConstructor(),
       (words) => setText(appendDictation(chatDrafts.get(id).text, words)),
@@ -345,7 +350,7 @@ export function ChatInput(props: {
             const pasted = event.clipboardData.getData('text/plain');
             if (!isLargePaste(pasted)) return;
             event.preventDefault();
-            setDraft({...draft, snippets: [...snippets, {id: crypto.randomUUID(), text: pasted}]});
+            setDraft({...draft, snippets: [...snippets, {id: String(++nextSnippetId), text: pasted}]});
           }}
           placeholder={busy ? 'Queue a message for after this reply…' : 'Message, ticket or image… (/ for commands)'}
           onChange={(event) => setText(event.target.value)}
@@ -402,24 +407,26 @@ export function ChatInput(props: {
               </svg>
             </button>
           }
-          <button
-            type="button"
-            className={'copilotKitInputControlButton dictation-button' + (recording ? ' recording' : '')}
-            aria-label={recording ? 'Stop voice typing' : 'Start voice typing'}
-            aria-pressed={recording}
-            aria-describedby="dictation-privacy"
-            title="Voice typing uses your browser's speech service, which may process audio online. No API key needed."
-            onClick={() => {
-              if (dictation.phase === 'starting' || dictation.phase === 'stopping') voice.current?.cancel();
-              else if (recording) voice.current?.stop();
-              else voice.current?.start();
-            }}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="9" y="2" width="6" height="12" rx="3" />
-              <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
-            </svg>
-          </button>
+          {!props.sample && (
+            <button
+              type="button"
+              className={'copilotKitInputControlButton dictation-button' + (recording ? ' recording' : '')}
+              aria-label={recording ? 'Stop voice typing' : 'Start voice typing'}
+              aria-pressed={recording}
+              aria-describedby="dictation-privacy"
+              title="Voice typing uses your browser's speech service, which may process audio online. No API key needed."
+              onClick={() => {
+                if (dictation.phase === 'starting' || dictation.phase === 'stopping') voice.current?.cancel();
+                else if (recording) voice.current?.stop();
+                else voice.current?.start();
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+              </svg>
+            </button>
+          )}
           <div style={{flexGrow: 1}} />
           {showStop && (
             <button
@@ -451,9 +458,13 @@ export function ChatInput(props: {
             )}
           </button>
         </div>
-        <small id="dictation-privacy" className="dictation-privacy">
-          Voice typing uses your browser's speech service and may send audio to its provider. Muster does not record audio.
-        </small>
+        {props.sample ? (
+          <small className="dictation-privacy">Simulated replies. Use sample text and images only.</small>
+        ) : (
+          <small id="dictation-privacy" className="dictation-privacy">
+            Voice typing uses your browser's speech service and may send audio to its provider. Muster does not record audio.
+          </small>
+        )}
       </div>
     </div>
   );

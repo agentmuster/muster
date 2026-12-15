@@ -1,6 +1,7 @@
 // A web sample uses the exact in-memory responder that the offline Electron host uses.
 // @ts-expect-error The host responder is also executable directly by Node without a build.
-import {createPreview} from '../desktop/preview.mjs';
+import {createPreview, sampleFile} from '../desktop/preview.mjs';
+export {sampleFile};
 export const sample = !window.musterMac && new URLSearchParams(location.search).get('sample') === '1' ? createPreview() : null;
 export const storagePrefix = sample ? 'muster.demo.' : 'muster.';
 export async function api(url: string, body?: unknown) {
@@ -17,7 +18,7 @@ export async function api(url: string, body?: unknown) {
   try {
     response = sample ? await sample.respond(new Request(new URL('/api' + url, location.origin), init)) : await fetch('/api' + url, init);
   } catch (error) {
-    await accessExpired();
+    if (!sample) await accessExpired();
     throw error;
   }
   const data = await response.json();

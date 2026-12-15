@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import {usePanelHost} from './inspector';
+import {usePanelHost,useIsModal} from './inspector';
 import {Terminal} from '@xterm/xterm';
 import {FitAddon} from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -156,6 +156,7 @@ function TerminalView(props: {id: string; ended: () => void}) {
 
 export function TerminalPanel(props: {api: Api; close: () => void}) {
   const host = usePanelHost();
+  const modal = useIsModal();
   const [info, setInfo] = useState<{enabled: boolean; locked: boolean; sessions: SessionInfo[]; defaultCwd: string} | null>(null);
   const [current, setCurrent] = useState('');
   const [error, setError] = useState('');
@@ -234,7 +235,7 @@ export function TerminalPanel(props: {api: Api; close: () => void}) {
     <div
       className="terminal-panel"
       role="dialog"
-      aria-modal="true"
+      aria-modal={modal}
       aria-label="Terminal"
       style={viewport ? {top: viewport.top, height: viewport.height, bottom: 'auto'} : undefined}
     >

@@ -71,7 +71,7 @@ export const fillInbox = (data: any): InboxData => ({
 });
 
 /** Open requests with something unread: the number on the Inbox tab. */
-export const newRequests = (data: InboxData | null) => data?.requests.filter(r => r.status === 'open' && r.unread).length ?? 0;
+export const newRequests = (data: InboxData | null) => data?.requests.filter((r) => r.status === 'open' && r.unread).length ?? 0;
 
 const when = (time: string | number) => {
   const at = typeof time === 'number' ? time : Date.parse(time);
@@ -81,12 +81,16 @@ const when = (time: string | number) => {
   if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
   return new Date(at).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
 };
-const quote = (text: string) => text.split('\n').map(line => '> ' + line).join('\n');
+const quote = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => '> ' + line)
+    .join('\n');
 const where = (item: InboxItem) => (item.place && item.place !== 'Direct message' ? item.place : 'direct message');
 
 /** What goes in the message box when a session starts from a request: the ask, then the messages behind it. */
 /** The pictures of a request's messages, to attach when a session starts from it. */
-export const requestImages = (messages: InboxItem[]) => [...new Set(messages.flatMap(item => item.images ?? []))];
+export const requestImages = (messages: InboxItem[]) => [...new Set(messages.flatMap((item) => item.images ?? []))];
 
 export function requestPrefill(request: InboxRequest, messages: InboxItem[]) {
   const source = messages[0]?.source ?? 'Inbox';
@@ -96,7 +100,7 @@ export function requestPrefill(request: InboxRequest, messages: InboxItem[]) {
   for (const item of messages) {
     lines.push('', `${item.author ?? 'Someone'} (${where(item)}, ${new Date(item.time).toLocaleString()}):`, quote(item.text));
   }
-  const links = [...new Set(messages.map(item => item.url).filter((url): url is string => !!url))];
+  const links = [...new Set(messages.map((item) => item.url).filter((url): url is string => !!url))];
   if (links.length) lines.push('', 'Links:', ...links);
   lines.push('', '');
   return lines.join('\n');
@@ -111,7 +115,10 @@ function Message({item, promote, state}: {item: InboxItem; promote?: () => void;
         <strong>{item.author ?? 'Someone'}</strong>
         <span>{where(item)}</span>
         {state && (
-          <span className={'message-state ' + state} title={state === 'discussion' ? 'Held back from the agent until it is decided' : undefined}>
+          <span
+            className={'message-state ' + state}
+            title={state === 'discussion' ? 'Held back from the agent until it is decided' : undefined}
+          >
             {STATE_LABEL[state]}
           </span>
         )}
@@ -125,7 +132,7 @@ function Message({item, promote, state}: {item: InboxItem; promote?: () => void;
       <span className="inbox-text">{item.text}</span>
       {!!item.images?.length && (
         <span className="inbox-images">
-          {item.images.map(src => (
+          {item.images.map((src) => (
             <a key={src} href={src} target="_blank" rel="noopener" title="Open the image">
               <img src={src} alt="Image in the message" loading="lazy" />
             </a>
@@ -143,12 +150,16 @@ function Message({item, promote, state}: {item: InboxItem; promote?: () => void;
 
 export function InboxList(props: {
   data: InboxData | null;
+  /** The desktop list can display a single request in the inspector. */
+  sample?: boolean;
+  detail?: string;
+  inspect?: (id: string) => void;
   refresh: () => void;
   regroup: () => void;
   markRequest: (id: string, change: {status?: 'open' | 'done'}) => void;
   /** Moves a set-aside message into a request. */
   promote?: (key: string) => void;
-  start: (request: InboxRequest, messages: InboxItem[], mode?: 'prepare'|'act') => Promise<void>;
+  start: (request: InboxRequest, messages: InboxItem[], mode?: 'prepare' | 'act') => Promise<void>;
   /** Hands a request with no thread to the Inbox automation. */
   automate?: (request: InboxRequest) => Promise<void>;
   /** prefill: the request, for a linked thread that has no messages yet. */
@@ -160,13 +171,15 @@ export function InboxList(props: {
   const [starting, setStarting] = useState('');
   const [showDone, setShowDone] = useState(false);
   if (!data) return <p className="muted">Loading…</p>;
-  const items = new Map(data.items.map(item => [item.key, item]));
-  const checking = data.feeds.some(feed => feed.running);
-  const failed = data.feeds.filter(feed => feed.ok === false && feed.error);
-  const last = Math.max(0, ...data.feeds.map(feed => feed.lastAt ?? 0));
-  const requests = data.requests.filter(request => (showDone ? request.status === 'done' : request.status === 'open'));
-  const doneCount = data.requests.filter(request => request.status === 'done').length;
-  const ignored = data.ignored.map(key => items.get(key)).filter((item): item is InboxItem => !!item);
+  const items = new Map(data.items.map((item) => [item.key, item]));
+  const checking = data.feeds.some((feed) => feed.running);
+  const failed = data.feeds.filter((feed) => feed.ok === false && feed.error);
+  const last = Math.max(0, ...data.feeds.map((feed) => feed.lastAt ?? 0));
+  const requests = data.requests.filter((request) =>
+    props.detail ? request.id === props.detail : showDone ? request.status === 'done' : request.status === 'open',
+  );
+  const doneCount = data.requests.filter((request) => request.status === 'done').length;
+  const ignored = data.ignored.map((key) => items.get(key)).filter((item): item is InboxItem => !!item);
   const status = data.triage.running
     ? 'Grouping new messages…'
     : checking
@@ -176,69 +189,83 @@ export function InboxList(props: {
         : 'Not checked yet';
   return (
     <div className="inbox">
-      <div className="inbox-bar">
-        <small className="muted">{status}</small>
-        <button className="quiet" disabled={checking || data.triage.running} onClick={props.refresh}>
-          Refresh
-        </button>
-        {(doneCount > 0 || showDone) && (
-          <button className={'quiet' + (showDone ? ' on' : '')} aria-pressed={showDone} onClick={() => setShowDone(value => !value)}>
-            Done {doneCount}
-          </button>
-        )}
-      </div>
-      {failed.map(feed => (
-        <p key={feed.key} className="inbox-error">
-          {feed.title}: {feed.error}
-        </p>
-      ))}
-      {!!data.lessonsFresh && props.openLearnings && (
-        <button className="lessons-digest" onClick={props.openLearnings}>
-          <strong>
-            {data.lessonsFresh} new {data.lessonsFresh === 1 ? 'lesson' : 'lessons'} learned from your messages
-          </strong>
-          <span>Review</span>
-        </button>
-      )}
-      {data.triage.ok === false && data.pending > 0 && !data.triage.running && (
-        <p className="inbox-error">
-          Grouping failed: {data.triage.error}{' '}
-          <button className="quiet" onClick={props.regroup}>
-            Try again
-          </button>
-        </p>
-      )}
-      {data.pending > 0 && (
-        <p className="muted inbox-pending">
-          {data.pending} new {data.pending === 1 ? 'message' : 'messages'} {data.triage.running ? 'being grouped…' : 'not grouped yet.'}
-        </p>
-      )}
-      {data.legacy && (
+      {!props.detail && (
         <>
-          <p className="muted inbox-pending">Grouping into requests starts after Muster restarts. Until then, the messages:</p>
-          <ul className="inbox-messages">
-            {data.items.slice(0, 60).map(item => (
-              <Message key={item.key} item={item} />
-            ))}
-          </ul>
+          <div className="inbox-bar">
+            <small className="muted">{status}</small>
+            <button className="quiet" disabled={checking || data.triage.running} onClick={props.refresh}>
+              Refresh
+            </button>
+            {(doneCount > 0 || showDone) && (
+              <button className={'quiet' + (showDone ? ' on' : '')} aria-pressed={showDone} onClick={() => setShowDone((value) => !value)}>
+                Done {doneCount}
+              </button>
+            )}
+          </div>
+          {failed.map((feed) => (
+            <p key={feed.key} className="inbox-error">
+              {feed.title}: {feed.error}
+            </p>
+          ))}
+          {!!data.lessonsFresh && props.openLearnings && (
+            <button className="lessons-digest" onClick={props.openLearnings}>
+              <strong>
+                {data.lessonsFresh} new {data.lessonsFresh === 1 ? 'lesson' : 'lessons'} learned from your messages
+              </strong>
+              <span>Review</span>
+            </button>
+          )}
+          {data.triage.ok === false && data.pending > 0 && !data.triage.running && (
+            <p className="inbox-error">
+              Grouping failed: {data.triage.error}{' '}
+              <button className="quiet" onClick={props.regroup}>
+                Try again
+              </button>
+            </p>
+          )}
+          {data.pending > 0 && (
+            <p className="muted inbox-pending">
+              {data.pending} new {data.pending === 1 ? 'message' : 'messages'} {data.triage.running ? 'being grouped…' : 'not grouped yet.'}
+            </p>
+          )}
+          {data.legacy && (
+            <>
+              <p className="muted inbox-pending">Grouping into requests starts after Muster restarts. Until then, the messages:</p>
+              <ul className="inbox-messages">
+                {data.items.slice(0, 60).map((item) => (
+                  <Message key={item.key} item={item} />
+                ))}
+              </ul>
+            </>
+          )}
+          {!data.legacy && !requests.length && (
+            <p className="muted">
+              {showDone
+                ? 'No finished requests.'
+                : checking || !last
+                  ? 'Looking for messages…'
+                  : 'Nothing anyone needs from you right now.'}
+            </p>
+          )}
         </>
       )}
-      {!data.legacy && !requests.length && (
-        <p className="muted">
-          {showDone ? 'No finished requests.' : checking || !last ? 'Looking for messages…' : 'Nothing anyone needs from you right now.'}
-        </p>
-      )}
-      {requests.map(request => {
+      {props.detail && !requests.length && <p role="status">This request is no longer in the Inbox.</p>}
+      {requests.map((request) => {
         const messages = request.items
-          .map(key => items.get(key))
+          .map((key) => items.get(key))
           .filter((item): item is InboxItem => !!item)
           .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-        const expanded = open === request.id;
+        const expanded = !!props.detail || open === request.id;
         const latest = messages.at(-1);
         return (
           <article
             key={request.id}
-            className={'inbox-item request ' + request.priority + (request.unread && request.status === 'open' ? ' unread' : '') + (request.status === 'done' ? ' done' : '')}
+            className={
+              'inbox-item request ' +
+              request.priority +
+              (request.unread && request.status === 'open' ? ' unread' : '') +
+              (request.status === 'done' ? ' done' : '')
+            }
           >
             <span className="inbox-meta">
               {request.priority === 'high' && <span className="priority">Urgent</span>}
@@ -258,105 +285,128 @@ export function InboxList(props: {
             </strong>
             {request.summary && <p className="request-summary">{request.summary}</p>}
             {request.reason && <p className="request-reason">{request.reason}</p>}
-            <button className="quiet request-toggle" aria-expanded={expanded} onClick={() => setOpen(expanded ? '' : request.id)}>
-              {messages.length} {messages.length === 1 ? 'message' : 'messages'} {expanded ? '▴' : '▾'}
-            </button>
+            {!props.detail && (
+              <button
+                className="quiet request-toggle"
+                aria-expanded={props.inspect ? undefined : expanded}
+                onClick={() => (props.inspect ? props.inspect(request.id) : setOpen(expanded ? '' : request.id))}
+              >
+                {messages.length} {messages.length === 1 ? 'message' : 'messages'} {props.inspect ? '→' : expanded ? '▴' : '▾'}
+              </button>
+            )}
             {expanded && (
               <ul className="inbox-messages">
-                {messages.map(item => (
+                {messages.map((item) => (
                   <Message key={item.key} item={item} state={request.states?.[item.key]} />
                 ))}
               </ul>
             )}
-            <div className="inbox-actions">
-              {request.thread ? (
-                <>
-                  <button
-                    className="quiet"
-                    onClick={() =>
-                      request.threadState?.empty
-                        ? props.openThread(request.thread!, requestPrefill(request, messages), requestImages(messages))
-                        : props.openThread(request.thread!)
-                    }
-                  >
-                    Open session
-                  </button>
-                  {request.threadState && request.threadState.state !== 'idle' && (
-                    <span className={'request-thread-state ' + request.threadState.state} title={request.threadState.label}>
-                      {request.threadState.state === 'running' ? 'Agent working' : request.threadState.label}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  {data.automation && props.automate && request.status === 'open' && (
+            {!props.inspect && (
+              <div className="inbox-actions">
+                {request.thread ? (
+                  <>
                     <button
-                      className="primary"
+                      className="quiet"
+                      onClick={() =>
+                        request.threadState?.empty
+                          ? props.openThread(request.thread!, requestPrefill(request, messages), requestImages(messages))
+                          : props.openThread(request.thread!)
+                      }
+                    >
+                      Open session
+                    </button>
+                    {request.threadState && request.threadState.state !== 'idle' && (
+                      <span className={'request-thread-state ' + request.threadState.state} title={request.threadState.label}>
+                        {request.threadState.state === 'running' ? 'Agent working' : request.threadState.label}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {data.automation && props.automate && request.status === 'open' && (
+                      <button
+                        className="primary"
+                        disabled={!!starting}
+                        title={`Start the automation “${data.automation}” on this request`}
+                        onClick={async () => {
+                          setStarting(request.id + ':auto');
+                          try {
+                            await props.automate!(request);
+                          } finally {
+                            setStarting('');
+                          }
+                        }}
+                      >
+                        {starting === request.id + ':auto' ? 'Handing over…' : 'Hand to automation'}
+                      </button>
+                    )}
+                    <button
+                      className={data.automation && props.automate && request.status === 'open' ? 'quiet' : 'primary'}
                       disabled={!!starting}
-                      title={`Start the automation “${data.automation}” on this request`}
                       onClick={async () => {
-                        setStarting(request.id + ':auto');
+                        setStarting(request.id);
                         try {
-                          await props.automate!(request);
+                          await props.start(request, messages);
                         } finally {
                           setStarting('');
                         }
                       }}
                     >
-                      {starting === request.id + ':auto' ? 'Handing over…' : 'Hand to automation'}
+                      {starting === request.id ? 'Starting…' : 'Prepare'}
                     </button>
-                  )}
-                  <button
-                    className={data.automation && props.automate && request.status === 'open' ? 'quiet' : 'primary'}
-                    disabled={!!starting}
-                    onClick={async () => {
-                      setStarting(request.id);
-                      try {
-                        await props.start(request, messages);
-                      } finally {
-                        setStarting('');
-                      }
-                    }}
-                  >
-                    {starting === request.id ? 'Starting…' : 'Prepare'}
-                  </button>
-                  <button disabled={!!starting} onClick={async()=>{
-                    setStarting(request.id);
-                    try{await props.start(request,messages,'act')}finally{setStarting('')}
-                  }}>Act</button>
-                  <small>Both open an editable draft. Instructions guide the agent and do not restrict system access.</small>
-                </>
-              )}
-              {latest?.url && (
-                <a className="button-link" href={latest.url} target="_blank" rel="noopener" title={`Open in ${latest.source}`}>
-                  {latest.source} ↗
-                </a>
-              )}
-              <button
-                className="icon-button inbox-read"
-                title={request.status === 'done' ? 'Reopen' : 'Done'}
-                aria-label={request.status === 'done' ? 'Reopen' : 'Mark done'}
-                onClick={() => props.markRequest(request.id, {status: request.status === 'done' ? 'open' : 'done'})}
-              >
-                {request.status === 'done' ? '↺' : '✓'}
-              </button>
-            </div>
+                    <button
+                      disabled={!!starting}
+                      onClick={async () => {
+                        setStarting(request.id);
+                        try {
+                          await props.start(request, messages, 'act');
+                        } finally {
+                          setStarting('');
+                        }
+                      }}
+                    >
+                      Act
+                    </button>
+                    <small>Both open an editable draft. Instructions guide the agent and do not restrict system access.</small>
+                  </>
+                )}
+                {latest?.url && (
+                  <a className="button-link" href={latest.url} target="_blank" rel="noopener" title={`Open in ${latest.source}`}>
+                    {latest.source} ↗
+                  </a>
+                )}
+                <button
+                  className="icon-button inbox-read"
+                  title={request.status === 'done' ? 'Reopen' : 'Done'}
+                  aria-label={request.status === 'done' ? 'Reopen' : 'Mark done'}
+                  onClick={() => props.markRequest(request.id, {status: request.status === 'done' ? 'open' : 'done'})}
+                >
+                  {request.status === 'done' ? '↺' : '✓'}
+                </button>
+              </div>
+            )}
           </article>
         );
       })}
-      {ignored.length > 0 && !showDone && (
+      {!props.detail && ignored.length > 0 && !showDone && (
         <details className="inbox-other">
           <summary>
             Other messages {ignored.length} <small>thanks, updates, FYIs</small>
           </summary>
           <ul className="inbox-messages">
-            {ignored.slice(0, 60).map(item => (
+            {ignored.slice(0, 60).map((item) => (
               <Message key={item.key} item={item} promote={props.promote ? () => props.promote!(item.key) : undefined} />
             ))}
           </ul>
         </details>
       )}
-      <small className="muted inbox-note">Messages are sent to your default Pi model to group them into requests.</small>
+      {!props.detail && (
+        <small className="muted inbox-note">
+          {props.sample
+            ? 'Fictional messages grouped locally for this demo.'
+            : 'Messages are sent to your default Pi model to group them into requests.'}
+        </small>
+      )}
     </div>
   );
 }

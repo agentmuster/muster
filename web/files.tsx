@@ -1,9 +1,10 @@
+import {useIsModal} from './inspector';
 import {lazy, Suspense, useEffect, useState} from 'react';
 import {Markdown} from '@copilotkit/react-ui';
 import type {Thread, SharedFile, FileDiff} from './contracts';
 import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {sizeLabel} from './composer';
-import {api, sample} from './client';
+import {api, sample, sampleFile} from './client';
 import {ago} from './labels';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
 
@@ -28,8 +29,7 @@ function fileKind(file: SharedFile) {
 }
 const fileUrl = (thread: Thread, file: SharedFile) =>
   sample
-    ? 'data:text/plain;charset=UTF-8,' +
-      encodeURIComponent(file.id === '0' ? 'const region = a.region ?? a.billingRegion;' : 'test("billing region fallback", run);')
+    ? 'data:text/plain;charset=UTF-8,' + encodeURIComponent(sampleFile(file.id))
     : `/api/threads/${thread.id}/files/${file.id}?v=${Math.round(file.mtime)}`;
 /** Folder shown under a file name: relative to the thread's folder when inside it. */
 function fileFolder(thread: Thread, file: SharedFile) {
@@ -64,13 +64,17 @@ function FileView({thread, file}: {thread: Thread; file: SharedFile}) {
     if (!readable) return;
     setText(null);
     setFailed('');
+    if (sample) {
+      setText(sampleFile(file.id));
+      return;
+    }
     fetch(url, {credentials: 'same-origin'})
       .then(async (response) => {
         if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Could not open the file');
         setText(await response.text());
       })
       .catch((error) => setFailed(error.message));
-  }, [url, readable]);
+  }, [url, readable, file.id]);
   if (failed) return <p className="file-note">{failed}</p>;
   switch (kind) {
     case 'image':
@@ -115,10 +119,18 @@ function ChangeView({thread, file}: {thread: Thread; file: SharedFile}) {
   const [failed, setFailed] = useState('');
   useEffect(() => {
     if (mode !== 'diff') return;
+    let current = true;
     setFailed('');
     api(`/threads/${thread.id}/files/${file.id}/diff${whole ? '?context=all' : ''}`)
-      .then(setDiff)
-      .catch((error: any) => setFailed(error.message));
+      .then((value) => {
+        if (current) setDiff(value);
+      })
+      .catch((error: any) => {
+        if (current) setFailed(error.message);
+      });
+    return () => {
+      current = false;
+    };
   }, [thread.id, file.id, file.mtime, mode, whole]);
   return (
     <>
@@ -211,6 +223,7 @@ export function FilesPanel(props: {
   openSettings: (module?: string) => void;
   providers: PrProvider[];
 }) {
+  const modal = useIsModal();
   const {thread} = props;
   const files = [...(thread.files ?? [])].reverse();
   const file = files.find((candidate) => candidate.id === props.open);
@@ -235,7 +248,7 @@ export function FilesPanel(props: {
   }, [props.close]);
   return (
     <div className="modal-backdrop" onClick={props.close}>
-      <section className="preview files-panel" role="dialog" aria-modal="true" aria-label="Files" onClick={(e) => e.stopPropagation()}>
+      <section className="preview files-panel" role="dialog" aria-modal={modal} aria-label="Files" onClick={(e) => e.stopPropagation()}>
         <header>
           {file ? (
             <button className="quiet" onClick={() => props.setOpen('')}>

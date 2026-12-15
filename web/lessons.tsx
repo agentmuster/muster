@@ -166,7 +166,7 @@ export function LearningsPanel(props: {api: Api; close: () => void; changed?: (d
   return (
     <Modal title="Learnings" close={props.close} wide>
       <p className="muted">
-        Lessons learned from how you steer agents, in every Pi, Claude Code and Codex session. They apply as soon as they're
+        Lessons come from the session sources and projects you chose in Workspace setup. They apply as soon as they're
         learned. Edit anything that's off; your edits are never changed by the learning.
       </p>
       <CoachSettings api={props.api} />

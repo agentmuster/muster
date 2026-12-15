@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium, _electron} from 'playwright-core';
 
 const root = path.resolve(import.meta.dirname, '..');
-const home = mkdtempSync(path.join(tmpdir(), 'muster-queue-'));
+const home = mkdtempSync(path.join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'muster-sample-'));
 const env = {HOME: home, CFFIXED_USER_HOME: home, MUSTER_FIXTURE_HOME: home, PATH: process.env.PATH, TMPDIR: home};
 const data = path.join(home, 'data');
 const portProbe = createServer().listen(0, '127.0.0.1');
@@ -21,7 +21,7 @@ await once(portProbe, 'close');
 const origin = 'http://127.0.0.1:' + port;
 const button = (page, name) => page.getByRole('button', {name, exact: true});
 const mac = process.platform === 'darwin';
-let server, browser, desktop;
+let server, browser, desktop, viewer;
 const errors = [];
 
 async function until(check, message) {
@@ -30,6 +30,83 @@ async function until(check, message) {
     await delay(100);
   }
   throw Error(message);
+}
+
+const capture = async (page, name) => {
+  const output = process.env.MUSTER_CAPTURE_DIR;
+  if (!output) return;
+  mkdirSync(output, {recursive: true});
+  await page.screenshot({path: path.join(output, name + '.png')});
+};
+
+async function panels(page, desktop) {
+  const name = desktop ? 'mac' : 'web';
+  const close = async () => button(page, desktop ? 'Close inspector' : 'Close').click();
+  for (const [label, selector] of [
+    ['Actions', 'Actions'],
+    ['Modules', 'Modules'],
+    ['MCP connections', 'MCP connections'],
+    ['Learnings', 'Learnings'],
+    ['Automations', 'Automations'],
+  ]) {
+    if (label === 'Modules' || label === 'MCP connections') {
+      await button(page, 'App menu').click();
+      await page
+        .locator('.app-menu .menu-item')
+        .filter({hasText: new RegExp('^' + label)})
+        .first()
+        .click();
+    } else await button(page, label).click();
+    await page.getByRole('dialog', {name: selector, exact: true}).waitFor();
+    await delay(300);
+    if (label === 'Automations') {
+      await button(page, 'Weekday summary').click();
+      await button(page, 'Save disabled draft').click();
+      await button(page, 'Turn on').first().waitFor();
+      assert.equal(
+        (await api('/automations')).automations.every((a) => !a.enabled),
+        true,
+      );
+      await button(page, 'Export template').first().click();
+      await button(page, 'Download template').waitFor();
+    }
+    await capture(page, name + '-management-' + label.toLowerCase().replaceAll(' ', '-'));
+    await close();
+  }
+  await page.keyboard.press('Control+Backquote');
+  await page.locator('.terminal-panel').waitFor();
+  await delay(300);
+  await capture(page, name + '-terminal');
+  page.once('dialog', (dialog) => dialog.accept());
+  await button(page, 'Turn on terminal').click();
+  await page.locator('.terminal-view').waitFor();
+  await page.locator('.terminal-status').waitFor({state: 'hidden'});
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('echo muster-terminal-check');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('muster-terminal-check'));
+  await button(page, 'New terminal').click();
+  await button(page, 'Close terminal 2').waitFor();
+  for (const index of [2, 1]) {
+    page.once('dialog', (dialog) => dialog.accept());
+    await button(page, 'Close terminal ' + index).click();
+    await button(page, 'Close terminal ' + index).waitFor({state: 'hidden'});
+  }
+  await button(page, 'Turn off terminal').click();
+  await button(page, 'Turn on terminal').waitFor();
+  await button(page, 'Hide terminal').click();
+  await button(page, 'Open BrowserOS').click();
+  await page.locator('.browser-panel iframe').waitFor();
+  assert.equal((await api('/status')).takeover, true);
+  await page.frameLocator('.browser-panel iframe').locator('body').waitFor();
+  await delay(500);
+  await capture(page, name + '-browser');
+  await button(page, 'Hide').click();
+  assert.equal((await api('/status')).takeover, true);
+  await page.getByRole('button', {name: /Browser paused/}).click();
+  await page.locator('.browser-panel').getByRole('button', {name: 'Return control to agent'}).click();
+  await until(async () => !(await api('/status')).takeover, 'agent remained paused');
+  console.log(name, 'management panels, draft, portable preview, terminal and viewer takeover passed');
 }
 
 async function launch(preview) {
@@ -71,13 +148,33 @@ async function walkthrough(page, mac) {
     await page.screenshot({path: path.join(shots, (mac ? 'mac' : 'web') + '-' + name + '.png')});
   };
   await page.getByText(/Missing accounts · 64/).waitFor();
+  assert.equal(await button(page, 'Start voice typing').count(), 0);
   await snap('01-sample');
+  const task = 'Find the 64 accounts missing from the export and prepare a tested fix.';
+  await button(page, 'New session').click();
+  await page.locator('.finder textarea').fill(task);
+  await button(page, 'Start now').click();
+  await page.getByText(/Without the mapping decision/).waitFor();
+  await snap('01b-without-context');
   await button(page, 'Find region').click();
   await page.locator('.source-card').first().waitFor();
   await snap('02-history');
+  await button(page, 'Preview').first().click();
+  await page.getByRole('dialog', {name: 'Source preview'}).waitFor();
+  await snap('02b-preview');
+  if (mac) await button(page, 'Close inspector').click();
+  else await page.locator('.preview header button').first().click();
+  await button(page, 'Add source').first().click();
+  await button(page, '✓ Selected').click();
+  assert.equal(await page.locator('.source-card.selected').count(), 0);
   await button(page, 'Add source').first().click();
   await button(page, 'Add source').first().click();
   await page.locator('.finder textarea').fill('Find the 64 accounts missing from the export and prepare a tested fix.');
+  if (mac) await page.locator('.mac-inspector .finder-options').waitFor();
+  const choices = page.locator('.finder-options .model-picker select');
+  await choices.first().selectOption({index: 1});
+  await choices.last().selectOption({index: 1});
+  assert.ok(await choices.last().inputValue());
   await snap('03-sources');
   await button(page, 'Start with 2 selected sources').click();
   const editor = page.locator('.composer textarea');
@@ -90,6 +187,29 @@ async function walkthrough(page, mac) {
   await page.getByText('accounts.ts', {exact: true}).first().click();
   await page.locator('.diff-view').waitFor();
   await snap('04-review');
+  await page.getByRole('checkbox', {name: 'Whole file'}).check();
+  await page.getByRole('tab', {name: 'File', exact: true}).click();
+  await page.locator('.files-body pre').filter({hasText: 'export function exportAccounts'}).waitFor();
+  await snap('04b-file');
+  await page.getByRole('button', {name: '← Files'}).click();
+  await page.getByRole('tab', {name: /Pull requests/}).click();
+  await button(page, 'Review diff').click();
+  await page.locator('.pr-description summary').click();
+  await page.locator('.pr-description p').waitFor();
+  const prFile = page.locator('.pr-file-head').first();
+  await prFile.click();
+  assert.equal(await prFile.getAttribute('aria-expanded'), 'true');
+  await prFile.click();
+  assert.equal(await prFile.getAttribute('aria-expanded'), 'false');
+  await button(page, 'Expand all').click();
+  await button(page, 'Collapse all').click();
+  await button(page, 'Hide diff').click();
+  await button(page, 'View diff').click();
+  await button(page, 'Expand all').click();
+  await button(page, "I've reviewed this diff").click();
+  await button(page, 'Merge…').waitFor();
+  assert.ok(await button(page, 'Merge…').isDisabled());
+  await snap('04c-pull-request');
   if (!mac) await button(page, 'Close files').click();
   await button(page, 'Hold off').click();
   await button(page, 'Review suggested lesson').click();
@@ -97,7 +217,18 @@ async function walkthrough(page, mac) {
     .getByText(/Confirm before running a staging backfill/)
     .first()
     .waitFor();
+  await page.locator('.lesson-quotes-toggle').first().click();
+  await page.locator('.lesson-card q').first().waitFor();
   await snap('05-lesson');
+  await button(page, 'Off').click();
+  await button(page, 'On').click();
+  await button(page, 'Off').waitFor();
+  await page.getByLabel('How far back to learn').selectOption('90');
+  await button(page, 'Learn now').click();
+  await page.getByLabel('Daily', {exact: true}).waitFor();
+  assert.ok(await page.getByLabel('Daily', {exact: true}).isChecked());
+  await page.getByLabel('Daily', {exact: true}).click();
+  await page.locator('.learn-daily input:not(:checked)').waitFor();
   await button(page, 'Keep').first().click();
   if (!mac) await button(page, 'Close').click();
   await button(page, 'Review automation draft').click();
@@ -116,6 +247,107 @@ async function walkthrough(page, mac) {
   await button(page, 'Send').click();
   await page.getByText(/Applying your reviewed lesson/).waitFor();
   await snap('07-reuse');
+  await editor.fill('/');
+  await page.getByRole('listbox', {name: 'Commands'}).waitFor();
+  await editor.press('ArrowDown');
+  await page.locator('.slash-menu .active').filter({hasText: '/summary'}).waitFor();
+  await editor.press('ArrowUp');
+  await editor.press('Tab');
+  assert.equal(await editor.inputValue(), '/review ');
+  await editor.fill('/re');
+  await page.locator('.slash-menu').waitFor();
+  await editor.press('Escape');
+  await page.locator('.slash-menu').waitFor({state: 'hidden'});
+  await editor.fill('First line');
+  await editor.press('End');
+  await editor.press('Shift+Enter');
+  assert.equal(await editor.inputValue(), 'First line\n');
+  await editor.fill('');
+  const text = 'The nightly export was checked.\n'.repeat(40);
+  await editor.evaluate((el, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+  }, text);
+  await page.getByTitle('Preview the pasted text').click();
+  assert.equal(await page.locator('.snippet-modal pre').textContent(), text);
+  await snap('07b-paste');
+  await page.keyboard.press('Escape');
+  await button(page, 'Remove pasted text').click();
+  for (const kind of ['paste', 'drop']) {
+    await editor.evaluate((el, kind) => {
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(
+        atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='),
+        (c) => c.charCodeAt(0),
+      );
+      data.items.add(new File([bytes], 'pixel.png', {type: 'image/png'}));
+      el.dispatchEvent(
+        kind === 'drop'
+          ? new DragEvent(kind, {dataTransfer: data, bubbles: true, cancelable: true})
+          : new ClipboardEvent(kind, {clipboardData: data, bubbles: true, cancelable: true}),
+      );
+    }, kind);
+    await button(page, 'Remove image').click();
+  }
+  await button(page, 'Learnings').click();
+  await page.getByRole('tab', {name: 'Active'}).click();
+  await page.getByLabel('Add a lesson').fill('Do a local check.');
+  await button(page, 'Add').click();
+  const lesson = page.locator('.lesson-card').filter({hasText: 'Do a local check.'});
+  await button(lesson, 'Edit').click();
+  await page.locator('.lesson-edit textarea').first().fill('Run local checks first.');
+  await page.locator('.lesson-edit input').last().fill('/work/acme-api');
+  await button(page, 'Save').click();
+  const changed = page.locator('.lesson-card').filter({hasText: 'Run local checks first.'});
+  await button(changed, 'Retire').click();
+  await page.getByRole('tab', {name: 'Retired'}).click();
+  await button(changed, 'Restore').click();
+  await page.getByRole('tab', {name: 'Active'}).click();
+  await button(changed, 'Retire').click();
+  await page.getByRole('tab', {name: 'Retired'}).click();
+  await button(changed, 'Delete').click();
+  await changed.waitFor({state: 'hidden'});
+  await button(page, mac ? 'Close inspector' : 'Close').click();
+  await button(page, 'Automations').click();
+  if (mac) await button(page, 'Cancel').click();
+  await button(page, 'New automation').click();
+  const form = page.locator('.automation-form');
+  await form.locator('input').first().fill('Local summary');
+  await form.locator('textarea').fill('Summarize unfinished export work.');
+  await form.locator('select').first().selectOption('request');
+  await form.locator('select').first().selectOption('every');
+  await form.getByLabel('Minutes', {exact: true}).fill('45');
+  await form.getByRole('radio', {name: /Act:/}).check();
+  await form.getByRole('radio', {name: /Prepare only/}).check();
+  await form.getByPlaceholder(/a PR is open/).fill('The summary is ready');
+  await form.getByLabel('Most runs').fill('2');
+  await button(page, 'Save disabled draft').click();
+  const a = page.locator('.lesson-card').filter({hasText: 'Local summary'});
+  await button(a, 'Turn on').click();
+  await button(a, 'Turn off').click();
+  await button(a, 'Edit').click();
+  await form.locator('select').first().selectOption('daily');
+  await form.getByLabel('Time', {exact: true}).fill('08:30');
+  await button(page, 'Save').click();
+  await button(a, 'Run now').click();
+  await page.getByText(/Sample report · 0 missing accounts/).waitFor();
+  await button(page, 'Automations').click();
+  await button(a, 'open thread').click();
+  await page.getByText(/Sample report · 0 missing accounts/).waitFor();
+  await button(page, 'Automations').click();
+  page.once('dialog', (d) => d.accept());
+  await button(a, 'Delete').click();
+  await a.waitFor({state: 'hidden'});
+  const portable = {format: 'muster-automation', version: 1, recipe: 'review', trigger: {kind: 'daily', at: '09:25', weekdays: true}};
+  await page
+    .getByLabel('Import template')
+    .setInputFiles({name: 'template.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(portable))});
+  await form.getByLabel('Folder').fill('/work/acme-api');
+  await snap('07c-template');
+  await button(page, 'Save disabled draft').click();
+  await button(page.locator('.lesson-card').filter({hasText: 'Review changes'}), 'Turn on').waitFor();
+  await button(page, mac ? 'Close inspector' : 'Close').click();
   await button(page, 'Pause').click();
   await button(page, 'Resume').click();
   await button(page, 'Reset & replay').click();
@@ -123,6 +355,39 @@ async function walkthrough(page, mac) {
   await button(page, 'Hold off').waitFor();
   await page.getByText(/Missing accounts · 64/).waitFor();
   assert.equal(await page.getByText(/Applying your reviewed lesson/).count(), 0);
+  const inboxTab = page.getByRole('button', {name: /^Inbox/}).first();
+  const request = page.locator('.sidebar .request').filter({hasText: 'Investigate duplicate charges'});
+  const detail = mac ? page.locator('.inspector-request .request') : request;
+  await inboxTab.click();
+  await page.locator('.inbox-bar button').first().click();
+  await request.locator('.request-toggle').click();
+  await detail.getByText(/Please send me your findings/).waitFor();
+  await snap('08-inbox');
+  await button(detail, 'Mark done').click();
+  await button(page, 'Done 1').click();
+  if (mac) await request.locator('.request-toggle').click();
+  await button(detail, 'Reopen').click();
+  await button(page, 'Done 0').click();
+  for (const [title, action, expected] of [
+    ['Investigate duplicate charges', 'Prepare', 'Only investigate'],
+    ['Review the release notes', 'Act', 'Work on a new branch'],
+  ]) {
+    await inboxTab.click();
+    const row = page.locator('.sidebar .request').filter({hasText: title});
+    if (mac) await row.locator('.request-toggle').click();
+    await button(mac ? detail : row, action).click();
+    await page.waitForFunction((prefix) => document.querySelector('.composer textarea')?.value.startsWith(prefix), expected);
+    assert.equal(await page.locator('.sample-transcript .mac-user').count(), 0);
+    await snap('09-' + action.toLowerCase());
+    await inboxTab.click();
+    if (mac) await row.locator('.request-toggle').click();
+    await button(mac ? detail : row, 'Open session').click();
+    await page.waitForFunction((prefix) => document.querySelector('.composer textarea')?.value.startsWith(prefix), expected);
+  }
+  await page
+    .getByRole('button', {name: /^Threads/})
+    .first()
+    .click();
   console.log('Sample, lesson, disabled automation and replay passed, automated ms', Math.round(performance.now() - start));
 }
 
@@ -183,6 +448,7 @@ async function exercise(page, label, isMac, mobile) {
     .locator('.composer input[type=file]')
     .setInputFiles({name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(pixel, 'base64')});
   await button(page, 'Remove image').waitFor();
+  await capture(page, label + '-queue');
   if (isMac) {
     await page.getByTitle('Changes and activity').click();
     const divider = page.getByRole('separator', {name: 'Resize inspector'});
@@ -209,6 +475,7 @@ async function exercise(page, label, isMac, mobile) {
     await opener.focus();
     await opener.press('Enter');
     await page.locator('.mac-inspector.over').waitFor();
+    await capture(page, 'mac-narrow-inspector');
     await page.keyboard.press('Escape');
     await page.locator('.mac-inspector.over').waitFor({state: 'hidden'});
     assert.ok(await opener.evaluate((element) => document.activeElement === element));
@@ -233,6 +500,7 @@ async function exercise(page, label, isMac, mobile) {
   assert.equal(await editor.inputValue(), 'Draft for ' + label);
   await (isMac ? page.getByTitle('Stop', {exact: true}) : button(page, 'Stop job')).click();
   await button(page, 'Resume queue').waitFor();
+  await capture(page, label + '-hold');
   assert.equal(await editor.inputValue(), 'Draft for ' + label);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.reload();
@@ -280,10 +548,21 @@ async function api(route, body) {
 const post = (route, body) => api(route, body);
 try {
   if (mac) await launch(true);
+  // A disposable CDP target isolates BrowserOS viewer tests from any browser the owner has open.
+  const viewerPort = createServer().listen(0, '127.0.0.1');
+  await once(viewerPort, 'listening');
+  const cdpPort = viewerPort.address().port;
+  viewerPort.close();
+  await once(viewerPort, 'close');
+  const cdpUrl = 'http://127.0.0.1:' + cdpPort;
+  viewer = await chromium.launch({channel: 'chrome', args: ['--remote-debugging-port=' + cdpPort]});
+  const target = await viewer.newPage();
+  await target.setContent('<title>Sample export</title><h1>Export review</h1><p>Fixture only · 64 missing accounts reduced to zero.</p>');
   server = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(root, 'server/index.ts')], {
     cwd: home,
     env: {
       ...env,
+      BROWSEROS_CDP_URL: cdpUrl,
       PORT: String(port),
       MUSTER_ALLOWED_HOSTS: '127.0.0.1:' + port,
       MUSTER_DATA_DIR: data,
@@ -327,10 +606,15 @@ try {
   const login = web.locator('input[type=password]');
   await login.fill(password);
   await login.press('Enter');
+  await button(web, 'Set up my workspace').waitFor();
+  await capture(web, 'web-setup-1');
   await button(web, 'Set up my workspace').click();
   await button(web, 'Continue without history').waitFor();
+  await capture(web, 'web-setup-2');
   await web.reload();
   await button(web, 'Continue without history').click();
+  await button(web, 'Recheck models').waitFor();
+  await capture(web, 'web-setup-3');
   await web.getByRole('button', {name: /Open workspace|Continue without a provider/}).click();
   await button(web, 'App menu').waitFor();
   const first = await exercise(web, 'wide web', false, false);
@@ -360,6 +644,7 @@ try {
   assert.equal(new URL(web.url()).searchParams.get('thread'), other);
   await web.locator('h2').filter({hasText: 'Other fixture'}).waitFor();
   console.log('Delayed Back then Forward stayed on the latest selection');
+  await panels(web, false);
   const phone = await browser.newPage({
     isMobile: true,
     hasTouch: true,
@@ -378,6 +663,7 @@ try {
   await phone.context().setOffline(true);
   await phone.reload();
   await phone.getByText("Can't reach your desktop").waitFor();
+  await capture(phone, 'mobile-offline');
   await phone.context().setOffline(false);
   await phone.getByRole('link', {name: 'Try again'}).tap();
   await button(phone, 'App menu').waitFor();
@@ -387,15 +673,23 @@ try {
     writeFileSync(path.join(home, '.config/muster/desktop.json'), JSON.stringify({url: origin, dataDir: data}));
     const page = await launch(false);
     const id = await exercise(page, 'Mac', true, false);
+    await panels(page, true);
     await web.goto(origin + '/?thread=' + id);
     await web.getByText('Last follow-up', {exact: true}).waitFor();
     assert.equal(await web.getByText('Send immediately', {exact: true}).count(), 1);
     console.log('Web reopened the Mac thread');
   }
+  const smoke = spawn(process.execPath, [path.join(root, 'scripts/smoke-browser.mjs')], {
+    env: {...env, MUSTER_URL: origin, MUSTER_DATA_DIR: data, BROWSEROS_CDP_URL: cdpUrl},
+    stdio: 'inherit',
+  });
+  const [code] = await once(smoke, 'exit');
+  assert.equal(code, 0);
   assert.deepEqual(errors, []);
 } finally {
   await desktop?.close();
   await browser?.close();
+  await viewer?.close();
   if (server && server.exitCode === null) {
     server.kill();
     await once(server, 'exit');

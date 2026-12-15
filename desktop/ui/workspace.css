@@ -191,3 +191,18 @@
     padding: 10px 8px 0;
   }
 }
+
+.mac-inspector .inspector-request {
+  overflow: auto;
+  min-height: 0;
+  padding: 14px;
+}
+.mac-inspector .inspector-request .inbox-item {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mac-shell .new-context {margin-top: 16px; white-space: normal; text-align: left;}
+.mac-inspector .finder-options {margin: 0 0 16px;}
+.mac-inspector .finder-options #cwd {width: 100%; margin: 8px 0;}
+.mac-inspector .finder-options .model-picker {max-height: none;}

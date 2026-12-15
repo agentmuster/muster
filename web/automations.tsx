@@ -140,7 +140,11 @@ export function AutomationsPanel(props: {api: Api; close: () => void; openThread
   };
   const remove = async (a: Automation) => {
     if (!confirm(`Delete the automation “${a.name}”? Its threads stay.`)) return;
-    setList((await props.api(`/automations/${a.id}/delete`, {})).automations);
+    try {
+      setList((await props.api(`/automations/${a.id}/delete`, {})).automations);
+    } catch (e: any) {
+      setError(e.message);
+    }
   };
 
   const set = (change: Partial<Form>) => setForm((current) => (current ? {...current, ...change} : current));

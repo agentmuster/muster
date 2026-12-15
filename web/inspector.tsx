@@ -2,6 +2,7 @@ import {createContext, useContext, useLayoutEffect, useRef, useState, type React
 import {createPortal} from 'react-dom';
 
 const Docked = createContext(false);
+export const useIsModal = () => !useContext(Docked);
 
 /** Keep dialogs on the web. The same panel can also be the content of a split view. */
 export function usePanelHost() {

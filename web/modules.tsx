@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {usePanelHost} from './inspector';
+import {usePanelHost,useIsModal} from './inspector';
 import {Browse, Consent, InstalledInfo, type InstallInfo, type InstallPreview} from './module-store';
 
 // Settings → Modules, and the Actions panel that runs module actions with a preview first.
@@ -50,6 +50,7 @@ type Preview = {summary: string; details?: string[]; danger?: boolean; confirmLa
 
 export function Modal(props: {title: string; close: () => void; children: React.ReactNode; wide?: boolean}) {
   const host = usePanelHost();
+  const modal = useIsModal();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') props.close();
@@ -59,7 +60,7 @@ export function Modal(props: {title: string; close: () => void; children: React.
   }, [props.close]);
   return host(
     <div className="snippet-backdrop" onClick={props.close}>
-      <section className={'module-modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={props.title} onClick={e => e.stopPropagation()}>
+      <section className={'module-modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal={modal} aria-label={props.title} onClick={e => e.stopPropagation()}>
         <header>
           <strong>{props.title}</strong>
           <button className="icon-button" aria-label="Close" onClick={props.close}>

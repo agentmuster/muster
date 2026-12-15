@@ -34,7 +34,7 @@ export function SampleChat({
           </div>
         )}
       </div>
-      <ChatInput inProgress={running} onSend={async () => {}} onStop={stop} />
+      <ChatInput sample inProgress={running} onSend={async () => {}} onStop={stop} />
     </div>
   );
 }

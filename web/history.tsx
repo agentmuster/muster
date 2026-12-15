@@ -1,3 +1,4 @@
+import {useIsModal} from './inspector';
 import {useEffect, useRef, useState} from 'react';
 import {Markdown} from '@copilotkit/react-ui';
 import {api, sample, storagePrefix} from './client';
@@ -42,7 +43,8 @@ export function sessionThread(threads: Thread[], file: string) {
   return threads.find((t) => (t.piSession?.path && t.piSession.path === file) || file.endsWith('/threads/' + t.id + '.jsonl'));
 }
 
-export function FinderPanel(props: {
+type FinderProps = {
+  openOptions?: () => void;
   controls: React.ReactNode;
   history: boolean;
   context: Source[];
@@ -61,7 +63,46 @@ export function FinderPanel(props: {
   fresh?: boolean;
   /** Shown above the search, such as the first-run question about learning. */
   notice?: React.ReactNode;
-}) {
+};
+
+export function FinderOptions(
+  props: Pick<FinderProps, 'cwd' | 'setCwd' | 'model' | 'selected' | 'context' | 'inspect' | 'remove' | 'controls'> & {docked?: boolean},
+) {
+  return (
+    <details className="finder-options" open={props.docked || !!props.selected.length}>
+      <summary>
+        Project, model and context · {props.cwd.split('/').pop() || props.cwd} · {props.model || 'Pi default'}
+      </summary>
+      <label htmlFor="cwd">Working directory for new and Claude/Codex threads</label>
+      {window.musterMac && location.hostname !== 'muster.invalid' && (
+        <button
+          type="button"
+          onClick={async () => {
+            const path = await window.musterMac!.chooseDirectory();
+            if (path) props.setCwd(path);
+          }}
+        >
+          Choose folder…
+        </button>
+      )}
+      <input id="cwd" value={props.cwd} onChange={(e) => props.setCwd(e.target.value)} spellCheck={false} />
+      <small className="muted">Continue and Split use the earlier session's directory when it is inside your workspace.</small>
+      {props.controls}
+      {props.context.map((item) => (
+        <div key={item.id} className="source-choice">
+          <button onClick={() => props.inspect(item.id)}>
+            {providerName(item.engine)} · {item.title}
+          </button>
+          <button aria-label={'Remove ' + item.title} onClick={() => props.remove(item.id)}>
+            ×
+          </button>
+        </div>
+      ))}
+    </details>
+  );
+}
+
+export function FinderPanel(props: FinderProps) {
   const [query, setQuery] = useState(() => sessionStorage.getItem(storagePrefix + 'finderQuery') || '');
   const [finder, setFinder] = useState<FinderState | null>(null);
   const [busy, setBusy] = useState('');
@@ -156,6 +197,8 @@ export function FinderPanel(props: {
         automatic: false,
       });
       if (props.selected.length) {
+        sessionStorage.removeItem(storagePrefix + 'finderQuery');
+        sessionStorage.removeItem(storagePrefix + 'finderId');
         props.clearSelected();
         fillDraft(created.id, text, images);
         props.open(created);
@@ -194,45 +237,27 @@ export function FinderPanel(props: {
       {props.notice}
       <h1>What are you working on?</h1>
       <p className="muted">
-        Search history locally in the sidebar. Find sessions sends your question and relevant excerpts to your selected Pi provider. Start
-        now sends your task directly. Review selected sources before sharing them.
+        {sample || location.hostname === 'muster.invalid'
+          ? 'This offline simulation uses fictional history and replies. Select two region sources to see why 64 accounts were skipped.'
+          : 'Search history locally in the sidebar. Find sessions sends your question and matching excerpts to your Pi provider. Start now sends your task directly. Review selected sources before sharing them.'}
       </p>
-      <details className="finder-options" open={!!props.selected.length}>
-        <summary>
-          Project, model and context · {props.cwd.split('/').pop() || props.cwd} · {props.model || 'Pi default'}
-        </summary>
-        <label htmlFor="cwd">Working directory for new and Claude/Codex threads</label>
-        {window.musterMac && location.hostname !== 'muster.invalid' && (
-          <button
-            type="button"
-            onClick={async () => {
-              const path = await window.musterMac!.chooseDirectory();
-              if (path) props.setCwd(path);
-            }}
-          >
-            Choose folder…
-          </button>
-        )}
-        <input id="cwd" value={props.cwd} onChange={(e) => props.setCwd(e.target.value)} spellCheck={false} />
-        <small className="muted">Continue and Split use the earlier session's directory when it is inside your workspace.</small>
-        {props.controls}
-        {props.context.map((item) => (
-          <div key={item.id} className="source-choice">
-            <button onClick={() => props.inspect(item.id)}>
-              {providerName(item.engine)} · {item.title}
-            </button>
-            <button aria-label={'Remove ' + item.title} onClick={() => props.remove(item.id)}>
-              ×
-            </button>
-          </div>
-        ))}
-      </details>
+      {props.openOptions ? (
+        <button className="new-context" onClick={props.openOptions}>
+          Project, model and context · {props.cwd.split('/').pop() || props.cwd} · {props.model || 'Pi default'} · {props.selected.length}{' '}
+          sources
+        </button>
+      ) : (
+        <FinderOptions {...props} />
+      )}
       {!props.history && <p>History is off. You can still start a thread in this project or change Workspace setup.</p>}
       <form onSubmit={(event) => void find(event)}>
         <textarea
           ref={box}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            sessionStorage.setItem(storagePrefix + 'finderQuery', e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void find();
           }}
@@ -403,7 +428,7 @@ export function SourceCard(props: {
 }) {
   const {source, selected} = props;
   const match = props.query.trim();
-  const offset = match ? source.excerpt.toLocaleLowerCase().indexOf(match.toLocaleLowerCase()) : -1;
+  const offset = match && source.excerpt ? source.excerpt.toLocaleLowerCase().indexOf(match.toLocaleLowerCase()) : -1;
   return (
     <article className={'source-card ' + (selected ? 'selected' : '')}>
       <div className="card-meta">
@@ -452,10 +477,11 @@ export function SourceCard(props: {
 }
 
 export function Preview(props: {source: Source; close: () => void; use: () => void; open: (action: SessionAction) => void}) {
+  const modal = useIsModal();
   const {source} = props;
   return (
     <div className="modal-backdrop" onClick={props.close}>
-      <section className="preview" role="dialog" aria-modal="true" aria-label="Source preview" onClick={(e) => e.stopPropagation()}>
+      <section className="preview" role="dialog" aria-modal={modal} aria-label="Source preview" onClick={(e) => e.stopPropagation()}>
         <header>
           <span className="eyebrow">{source.engine} · READ-ONLY SOURCE</span>
           <button onClick={props.close} aria-label="Close preview">

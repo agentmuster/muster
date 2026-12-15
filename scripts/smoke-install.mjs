@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {existsSync, mkdtempSync, readFileSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, mkdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {lifecycle, verifyRelease, diagnostics} from '../desktop/lifecycle.mjs';
@@ -58,15 +58,6 @@ try {
   assert.match(result, /muster-pty-ok/);
   const saved = path.join(home, '.pi/agent/sessions');
   mkdirSync(saved, {recursive: true});
-  writeFileSync(
-    path.join(saved, 'export.jsonl'),
-    [
-      {type: 'session', version: 3, id: 'fixture', cwd: home, timestamp: new Date().toISOString()},
-      {type: 'message', id: 'q', message: {role: 'user', content: [{type: 'text', text: 'region mapping for sample export'}]}},
-    ]
-      .map((item) => JSON.stringify(item))
-      .join('\n') + '\n',
-  );
   const post = async (route, body) => {
     const res = await fetch(where.url + '/api' + route, {
       method: 'POST',
@@ -76,14 +67,40 @@ try {
     if (!res.ok) throw Error(route + ' returned ' + res.status + ': ' + (await res.text()).slice(0, 150));
     return res.json();
   };
-  const choice = await post('/setup', {action: 'choose', revision: 0, sources: ['pi'], projects: [home]});
-  await post('/setup', {action: 'finish', revision: choice.revision});
-  for (let i = 0; i < 100; i++) {
-    const index = (await client.get('/status')).index;
-    if (index.phase === 'failed') throw Error(index.error);
-    if (index.sessions > 0) break;
-    await new Promise((resolve) => setTimeout(resolve, 300));
+  async function waitForIndex(expected) {
+    for (let i = 0; i < 120; i++) {
+      const index = (await client.get('/status')).index;
+      if (expected(index)) return;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw Error('Index did not reach the expected state.');
   }
+  // Disable only this disposable installation's indexer to exercise a failed approved scan.
+  const indexer = path.join(plan.cwd, 'engine/indexer.py');
+  assert.ok(indexer.startsWith(home + path.sep));
+  renameSync(indexer, indexer + '.disabled');
+  let choice;
+  try {
+    choice = await post('/setup', {action: 'choose', revision: 0, sources: ['pi'], projects: [home]});
+    await waitForIndex((index) => index.phase === 'failed' && !!index.error);
+  } finally {
+    renameSync(indexer + '.disabled', indexer);
+  }
+  await post('/index', {});
+  await waitForIndex((index) => index.phase === 'ready' && index.sessions === 0);
+  console.log('Failed index, retry and empty history passed');
+  writeFileSync(
+    path.join(saved, 'export.jsonl'),
+    [
+      {type: 'session', version: 3, id: 'fixture', cwd: home, timestamp: new Date().toISOString()},
+      {type: 'message', id: 'q', message: {role: 'user', content: [{type: 'text', text: 'region mapping for sample export'}]}},
+    ]
+      .map((item) => JSON.stringify(item))
+      .join('\n') + '\n',
+  );
+  await post('/setup', {action: 'finish', revision: choice.revision});
+  await post('/index', {});
+  await waitForIndex((index) => index.phase === 'ready' && index.sessions === 1);
   assert.equal((await client.get('/search?q=region')).results.length, 1);
   const thread = await post('/threads', {cwd: home, automatic: false, sources: []});
   await post('/coach', {enabled: false});

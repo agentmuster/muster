@@ -1,18 +1,18 @@
-import {api, accessExpired, sample, storagePrefix} from './client';
+import {api, sample, storagePrefix} from './client';
 import {ChatMessage, DisplayPrefs} from './messages';
-import {date, ago, providerName} from './labels';
-import type {Source, Thread, Notice, ModelList, SharedFile} from './contracts';
+import {ago, providerName} from './labels';
+import type {Source, Thread, Notice, ModelList} from './contracts';
 import {FilesPanel, matchFile} from './files';
-import {FinderPanel, SourceCard, Preview, sessionThread, type SessionAction} from './history';
+import {FinderOptions, FinderPanel, SourceCard, Preview, sessionThread, type SessionAction} from './history';
 import {QueuePanel} from './queue';
 import {threadChannel} from './thread-channel';
 import {ChatInput, chatDrafts, fillDraft, QueueContext, type SlashCommand} from './composer';
 
 import type {QueueImage} from '../shared/queue';
-import {lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {Activity} from 'react';
-import {Inspector} from './inspector';
+import {Inspector, useIsModal} from './inspector';
 import {groupThreads, fromInbox} from './navigation';
 import {Setup} from './setup';
 import {SampleChat} from './sample';
@@ -460,9 +460,10 @@ function helpRequest(threads: Thread[]) {
 }
 
 function BrowserPanel(props: {hide: () => void; release: () => void; request?: Thread}) {
+  const modal = useIsModal();
   const request = props.request;
   return (
-    <section className="browser-panel" role="dialog" aria-modal="true" aria-label="Remote BrowserOS">
+    <section className="browser-panel" role="dialog" aria-modal={modal} aria-label="Remote BrowserOS">
       <header>
         {request ? (
           <div className="browser-ask">
@@ -542,8 +543,13 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   const [sidebar, setSidebar] = usePref('sidebar', true);
   const [review, setReview] = useState(false);
   const [signed, setSigned] = useState<boolean | undefined>();
+  const [unreachable, setUnreachable] = useState(false);
   useEffect(() => {
-    if (signed === false) chatDrafts.clear();
+    if (signed === false) {
+      chatDrafts.clear();
+      sessionStorage.removeItem(storagePrefix + 'finderQuery');
+      sessionStorage.removeItem(storagePrefix + 'finderId');
+    }
   }, [signed]);
   const [status, setStatus] = useState<any>();
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -577,10 +583,10 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
-  // The Mac client opens the existing terminal in a separate window. Other browser URLs keep their usual behavior.
-  const [panel, changePanel] = useState<'' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'learnings' | 'automations'>(() =>
-    navigator.userAgent.includes('Electron/') && location.search === '?panel=terminal' ? 'terminal' : '',
-  );
+  const [requestId, setRequestId] = useState('');
+  const [panel, changePanel] = useState<
+    '' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'Inbox' | 'Context' | 'learnings' | 'automations'
+  >(() => (navigator.userAgent.includes('Electron/') && location.search === '?panel=terminal' ? 'terminal' : ''));
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -692,6 +698,23 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   const selectedChannel = useRef(channel);
   selectedChannel.current = channel;
   // Bumping this remounts the chat, which reconnects and reloads the thread's latest messages.
+  // A new scope invalidates in-flight history requests and preselected sources in every connected window.
+  const lastScope = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const scope = status?.setup?.scope;
+    if (!scope) return;
+    if (lastScope.current && lastScope.current !== scope) {
+      previewRequest.current++;
+      setPreview(null);
+      setSelected([]);
+      setResults([]);
+      setPicked(new Map());
+      sessionStorage.removeItem(storagePrefix + 'finderId');
+      sessionStorage.removeItem(storagePrefix + 'finderQuery');
+      setFreshStart((value) => value + 1);
+    }
+    lastScope.current = scope;
+  }, [status?.setup?.scope]);
   const [chatVersion, setChatVersion] = useState(0);
   const [model, setModel] = usePref('model', '');
   const [thinking, setThinking] = usePref('thinking', '');
@@ -780,6 +803,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     try {
       const nextStatus = await api('/status');
       setSigned(true);
+      setUnreachable(false);
       setStatus(nextStatus);
       setCwd((value) => value || nextStatus.defaultCwd);
       setThreads(await api('/threads'));
@@ -790,7 +814,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         if (next && selectedChannel.current === active) setThread(next);
       }
     } catch (e: any) {
-      if (signed) setError(e.message);
+      setUnreachable(true);
     }
   };
 
@@ -878,6 +902,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     try {
       const created = await api('/threads', {cwd, sources: [], automatic: false});
       setInbox(fillInbox(await api('/inbox/requests/' + request.id, {thread: created.id})));
+      setPanel('');
       openThread(created, fromInbox(mode, requestPrefill(request, messages)), requestImages(messages));
     } catch (e) {
       report(e);
@@ -1007,7 +1032,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   useEffect(() => {
     void refresh();
     const timer = setInterval(() => void refresh(), 4000);
-    const signedOut = () => setSigned(false);
+    const signedOut = () => (desktop ? setUnreachable(true) : setSigned(false));
     window.addEventListener('signed-out', signedOut);
     return () => {
       clearInterval(timer);
@@ -1238,13 +1263,14 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     setThread(null);
     setActivity('');
     setMobile(false);
-    setPanel('');
+    setPanel(desktop ? 'Context' : '');
     setFreshStart((value) => value + 1);
   };
 
   /** Opens a thread and puts the finder's request in the chat box, ready to send. */
   const openThread = (created: Thread, prefill = '', images: string[] = []) => {
     invalidateSelection();
+    if (panel === 'Context') setPanel('');
     if (prefill) fillDraft(created.id, prefill, images);
     setThread(created);
     setMobile(false);
@@ -1297,6 +1323,19 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       .then(() => refresh())
       .catch(report);
 
+  if ((signed === undefined && unreachable) || (desktop && signed === false))
+    return (
+      <main className="setup-flow">
+        <section>
+          <h1>Waiting for Muster</h1>
+          <p>
+            The local service or desktop sign-in is unavailable. Check the service and port, then retry. Your data stays on this computer.
+          </p>
+          <button onClick={() => void refresh()}>Retry</button>
+          {desktop && <button onClick={() => void window.musterMac?.switchMode(true)}>Open offline sample</button>}
+        </section>
+      </main>
+    );
   if (signed === undefined) {
     return (
       <main className="loading">
@@ -1318,6 +1357,9 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
           setStatus({...status, setup: next});
           if (folder) setCwd(folder);
           setSelected([]);
+          setPicked(new Map());
+          sessionStorage.removeItem(storagePrefix + 'finderQuery');
+          sessionStorage.removeItem(storagePrefix + 'finderId');
           setPreview(null);
           setResults([]);
           setConfigure(false);
@@ -1335,6 +1377,16 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       ? `Index ${index.phase}: ${index.error || 'refresh to retry'}`
       : `${index?.sessions || 0} sessions · updated ${index?.finished ? ago(index.finished) : 'never'}`;
 
+  const options = {
+    cwd,
+    setCwd,
+    model,
+    selected,
+    inspect,
+    remove: toggleSource,
+    context: selected.flatMap((id) => (picked.has(id) ? [picked.get(id)!] : [])),
+    controls: <ModelPicker models={models} model={model} thinking={thinking} setModel={setModel} setThinking={setThinking} />,
+  };
   const destination = preview
     ? 'History'
     : browser
@@ -1345,7 +1397,9 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
           ? 'Review'
           : review && thread
             ? 'Activity'
-            : panel;
+            : panel === 'Context' && thread
+              ? ''
+              : panel;
   const visiblePanel = desktop && destination !== panel ? '' : panel;
   const closeInspector = () => {
     if (preview) setPreview(null);
@@ -1355,8 +1409,60 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     else if (review) setReview(false);
     else setPanel('');
   };
+  const inboxView = (detail?: string) => (
+    <InboxList
+      data={inbox}
+      sample={status?.preview}
+      detail={detail}
+      inspect={
+        desktop && !detail
+          ? (id) => {
+              setRequestId(id);
+              setPanel('Inbox');
+            }
+          : undefined
+      }
+      refresh={() =>
+        void api('/inbox/refresh', {})
+          .then((data) => setInbox(fillInbox(data)))
+          .catch(report)
+      }
+      regroup={() =>
+        void api('/inbox/regroup', {})
+          .then((data) => setInbox(fillInbox(data)))
+          .catch(report)
+      }
+      promote={(key) =>
+        void api('/inbox/promote', {key})
+          .then((data) => setInbox(fillInbox(data)))
+          .catch(report)
+      }
+      markRequest={(id, change) => {
+        markRequest(id, change);
+        if (detail) setPanel('');
+      }}
+      start={startFromInbox}
+      automate={(request) =>
+        api(`/inbox/requests/${request.id}/automate`, {})
+          .then((data) => setInbox(fillInbox(data)))
+          .catch(report)
+      }
+      openThread={(id, prefill, images) => {
+        if (detail) setPanel('');
+        void openById(id, prefill, images);
+      }}
+      openLearnings={() => setPanel('learnings')}
+    />
+  );
   const contents = (
     <>
+      {desktop && destination === 'Context' && (
+        <section className="inspector-request">
+          <FinderOptions {...options} docked />
+          <p className="muted">Choose sources from History. Review the first message before sending it with the selected excerpts.</p>
+        </section>
+      )}
+      {visiblePanel === 'Inbox' && <div className="inspector-request">{inboxView(requestId)}</div>}
       {desktop && thread && ['Activity', 'Review'].includes(destination) && (
         <nav className="sample-tools">
           <button
@@ -1603,11 +1709,21 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                       Workspace setup<small>History, projects and provider</small>
                     </button>
                   )}
-                  {desktop && (
-                    <button className="menu-item" onClick={() => void window.musterMac?.switchMode(!status?.preview)}>
-                      {status?.preview ? 'Set up my workspace' : 'Sample workspace · privacy mode'}
-                    </button>
-                  )}
+                  <button
+                    className="menu-item"
+                    onClick={() =>
+                      desktop
+                        ? void window.musterMac?.switchMode(!status?.preview)
+                        : location.assign(status?.preview ? '/' : '/?sample=1&thread=1')
+                    }
+                  >
+                    {status?.preview ? 'Exit sample workspace' : 'Sample workspace · privacy mode'}
+                    <small>
+                      {status?.preview
+                        ? 'Return to your local workspace'
+                        : 'Use fictional data for recording. Anything you type or attach remains visible.'}
+                    </small>
+                  </button>
                   <button className="menu-item" onClick={() => void reloadApp()}>
                     Reload app
                     <small>Newest page, model list and session index</small>
@@ -1653,13 +1769,18 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                     Automations
                     <small>Work that starts on a schedule, or when new work arrives in the Inbox</small>
                   </button>
-                  <button className="menu-item" onClick={() => void toggleNotify()}>
-                    {notify ? 'Turn off notifications' : 'Turn on notifications'}
-                    <small>When a thread finishes or needs you while this tab is in the background</small>
-                  </button>
-                  <button className="menu-item" onClick={() => void signOut()}>
-                    Sign out
-                  </button>
+                  {!status?.preview && !desktop && (
+                    <>
+                      {' '}
+                      <button className="menu-item" onClick={() => void toggleNotify()}>
+                        {notify ? 'Turn off notifications' : 'Turn on notifications'}
+                        <small>When a thread finishes or needs you while this tab is in the background</small>
+                      </button>
+                      <button className="menu-item" onClick={() => void signOut()}>
+                        Sign out
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             )}
@@ -1740,35 +1861,23 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         </div>
         <div className="session-list">
           {tab === 'inbox' ? (
-            <InboxList
-              data={inbox}
-              refresh={() =>
-                void api('/inbox/refresh', {})
-                  .then((data) => setInbox(fillInbox(data)))
-                  .catch(report)
-              }
-              regroup={() =>
-                void api('/inbox/regroup', {})
-                  .then((data) => setInbox(fillInbox(data)))
-                  .catch(report)
-              }
-              promote={(key) =>
-                void api('/inbox/promote', {key})
-                  .then((data) => setInbox(fillInbox(data)))
-                  .catch(report)
-              }
-              markRequest={markRequest}
-              start={startFromInbox}
-              automate={(request) =>
-                api(`/inbox/requests/${request.id}/automate`, {})
-                  .then((data) => setInbox(fillInbox(data)))
-                  .catch(report)
-              }
-              openThread={(id, prefill, images) => void openById(id, prefill, images)}
-              openLearnings={() => setPanel('learnings')}
-            />
+            inboxView()
           ) : tab === 'history' ? (
             <>
+              {!!selected.length && (
+                <button
+                  className="primary"
+                  onClick={() => {
+                    invalidateSelection();
+                    setThread(null);
+                    setMobile(false);
+                    setPanel(desktop ? 'Context' : '');
+                    setFreshStart((state) => state + 1);
+                  }}
+                >
+                  Review {selected.length} selected source{selected.length === 1 ? '' : 's'}
+                </button>
+              )}
               {searching && <small className="muted">Searching locally…</small>}
               {warnings.map((warning) => (
                 <p className="muted warning" key={warning}>
@@ -1884,6 +1993,11 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
 
       <div className="workspace-panes">
         <main className="workspace">
+          {unreachable && (
+            <div role="status" className="sample-tools">
+              Connection interrupted. Retrying… <button onClick={() => void refresh()}>Reconnect</button>
+            </div>
+          )}
           {status?.preview && (
             <div className="sample-tools">
               <strong>Sample data</strong>
@@ -1924,17 +2038,11 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
             <FinderPanel
               key={freshStart}
               fresh={freshStart > 0}
-              model={model}
+              {...options}
+              openOptions={desktop ? () => setPanel('Context') : undefined}
               thinking={thinking}
-              cwd={cwd}
-              setCwd={setCwd}
               history={!status?.setup || !!status.setup.history?.sources.length}
-              controls={<ModelPicker models={models} model={model} thinking={thinking} setModel={setModel} setThinking={setThinking} />}
-              context={selected.flatMap((id) => (picked.has(id) ? [picked.get(id)!] : []))}
-              remove={toggleSource}
-              selected={selected}
               clearSelected={() => setSelected([])}
-              inspect={inspect}
               report={report}
               open={openThread}
               threads={threads}
