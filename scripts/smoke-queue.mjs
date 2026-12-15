@@ -8,6 +8,7 @@ import {createServer as serveFixture} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {seedActions, checkActions} from './smoke-actions.mjs';
 import {checkModule} from './smoke-module.mjs';
 import {mcpFixture} from '../test/fixtures/mcp.ts';
 import {chromium, _electron} from 'playwright-core';
@@ -54,9 +55,9 @@ const capture = async (page, name) => {
   await page.screenshot({path: path.join(output, name + '.png')});
 };
 
-async function panels(page, desktop) {
-  const name = desktop ? 'mac' : 'web';
-  const close = async () => button(page, desktop ? 'Close inspector' : 'Close').click();
+async function panels(page, onMac) {
+  const name = onMac ? 'mac' : 'web';
+  const close = async () => button(page, onMac ? 'Close inspector' : 'Close').click();
   for (const [label, selector] of [
     ['Actions', 'Actions'],
     ['Modules', 'Modules'],
@@ -92,6 +93,26 @@ async function panels(page, desktop) {
       await button(row, 'Sign in again').click();
       await dialog.locator('a').waitFor();
       assert.equal(await dialog.locator('a').getAttribute('href'), adapter.approval);
+      if (onMac) {
+        await desktop.evaluate(({shell}) => {
+          globalThis.approvalLinks = [];
+          shell.openExternal = async (url) => {
+            globalThis.approvalLinks.push(url);
+          };
+        });
+        await dialog.locator('a').click();
+        await until(
+          () => desktop.evaluate((_, url) => globalThis.approvalLinks.includes(url), adapter.approval),
+          'MCP approval link did not reach the browser',
+        );
+      } else {
+        await page
+          .context()
+          .route('https://acme.example/**', (route) => route.fulfill({contentType: 'text/html', body: '<p>Sample approval</p>'}));
+        const [approval] = await Promise.all([page.context().waitForEvent('page'), dialog.locator('a').click()]);
+        await approval.waitForURL(adapter.approval);
+        await approval.close();
+      }
       await button(dialog, 'Cancel').click();
       await dialog.waitFor({state: 'hidden'});
       await button(row, 'Sign in again').click();
@@ -136,6 +157,22 @@ async function panels(page, desktop) {
   await page.keyboard.type('echo muster-terminal-check');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('muster-terminal-check'));
+  const term = page.locator('.xterm-helper-textarea');
+  await term.pressSequentially('sleep 25');
+  await term.press('Enter');
+  await delay(180);
+  await page.getByTitle('Ctrl+C', {exact: true}).click();
+  await term.pressSequentially('obsolete');
+  await button(page, 'Ctrl').click();
+  await term.press('u');
+  await page.locator('.terminal-keys button[aria-pressed=false]').waitFor();
+  await term.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', "printf 'paste-%s\\n' confirmed");
+    el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+  });
+  await term.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('paste-confirmed'));
   await button(page, 'New terminal').click();
   await button(page, 'Close terminal 2').waitFor();
   const terminalOne = page.locator('.terminal-tabs [role=tab]').first();
@@ -153,6 +190,17 @@ async function panels(page, desktop) {
   await button(page, 'Turn off terminal').click();
   await button(page, 'Turn on terminal').waitFor();
   await button(page, 'Hide terminal').click();
+  // The fixture can inject a failed attach without having to hang a real Chrome renderer.
+  await page.addInitScript(() => {
+    if (!location.pathname.includes('viewer')) return;
+    const Base = WebSocket;
+    window.WebSocket = class extends Base {
+      constructor(...args) {
+        super(...args);
+        window.fixtureSocket = this;
+      }
+    };
+  });
   await button(page, 'Open BrowserOS').click();
   await page.locator('.browser-panel iframe').waitFor();
   assert.equal((await api('/status')).takeover, true);
@@ -177,6 +225,26 @@ async function panels(page, desktop) {
   await target.waitForURL('**/input');
   await target.locator('input').waitFor();
   await remote.locator('#notice').filter({hasText: 'Human control active'}).waitFor();
+  await target.evaluate(() => {
+    const pad = document.createElement('button');
+    pad.id = 'pointer-pad';
+    pad.style = 'position:fixed;left:40vw;top:40vh;width:20vw;height:20vh';
+    pad.textContent = 'Tap';
+    pad.onclick = () => (pad.textContent = pad.textContent === 'Tap' ? 'One' : 'Two');
+    document.body.append(pad);
+  });
+  await remote.locator('#screen').click();
+  await target.locator('#pointer-pad').filter({hasText: 'One'}).waitFor();
+  await remote.locator('#screen').evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const touch = new Touch({identifier: 1, target: el, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2});
+    for (const type of ['touchstart', 'touchend'])
+      el.dispatchEvent(
+        new TouchEvent(type, {bubbles: true, cancelable: true, touches: type === 'touchstart' ? [touch] : [], changedTouches: [touch]}),
+      );
+  });
+  await target.locator('#pointer-pad').filter({hasText: 'Two'}).waitFor();
+  await target.locator('#pointer-pad').evaluate((el) => el.remove());
   await target.locator('input').focus();
   await target.waitForFunction(() => document.activeElement === document.querySelector('input'));
   await remote.locator('#text').fill('Checked!');
@@ -223,12 +291,63 @@ async function panels(page, desktop) {
         .count()) === 1
     );
   }, 'new tab missing in viewer');
+  const fresh = remote.locator('#tabs option').filter({hasText: 'Fresh tab ' + name});
+  const freshId = await fresh.getAttribute('value');
+  await until(async () => (await remote.locator('#tabs').inputValue()) === freshId, 'new tab was not selected');
+  await remote.locator('#notice').filter({hasText: 'Human control active'}).waitFor();
+  await remote
+    .locator('#notice')
+    .evaluate(() =>
+      window.fixtureSocket.dispatchEvent(
+        new MessageEvent('message', {data: JSON.stringify({type: 'stuck', message: 'Fixture failed to attach'})}),
+      ),
+    );
+  await remote.locator('#close-tab').click();
+  await remote.locator('#keep-tab').click();
+  assert.equal(await fresh.count(), 1);
+  await remote.locator('#close-tab').click();
+  await remote.locator('#discard-tab').click();
+  await fresh.waitFor({state: 'detached'});
+  assert.equal(target.isClosed(), false);
   await button(page, 'Hide').click();
   assert.equal((await api('/status')).takeover, true);
   await page.getByRole('button', {name: /Browser paused/}).click();
   await page.locator('.browser-panel').getByRole('button', {name: 'Return control to agent'}).click();
   await until(async () => !(await api('/status')).takeover, 'agent remained paused');
   console.log(name, 'management panels, draft, portable preview, terminal and viewer takeover passed');
+}
+
+async function nativeAlerts(page) {
+  const toggle = async (enabled) =>
+    desktop.evaluate((_, checked) => {
+      const preferences = globalThis.fixtureMenu.items.find((item) => item.label === 'Notifications');
+      preferences.checked = checked;
+      preferences.click(preferences);
+    }, enabled);
+  const run = async (title) => {
+    const {id} = await post('/threads', {cwd: home, automatic: false});
+    await post('/threads/' + id + '/run', {prompt: title});
+    await until(
+      () => desktop.evaluate((_, title) => globalThis.fixtureMenu.items.some((item) => item.label === title), title),
+      'tray did not list ' + title,
+    );
+    return id;
+  };
+  const notices = () => desktop.evaluate(() => globalThis.fixtureNotices.map((n) => n.title));
+  await toggle(false);
+  await run('Muted notification fixture');
+  assert.ok(!(await notices()).includes('Muted notification fixture'));
+  await toggle(true);
+  const label = 'Review overdue invoices';
+  const id = await run(label);
+  assert.equal((await notices()).filter((s) => s === label).length, 1);
+  await desktop.evaluate((_, title) => {
+    globalThis.fixtureNotices.find((n) => n.title === title).emit('click');
+  }, label);
+  await page.waitForURL('**/*thread=' + id);
+  await page.locator('.thread-bar').getByText(label, {exact: true}).waitFor();
+  await until(async () => !(await api('/threads')).find((t) => t.id === id)?.attention, 'notification remained unread');
+  console.log('Tray preferences, suppressed notice, native notification click and seen state passed');
 }
 
 async function launch(preview) {
@@ -459,7 +578,10 @@ async function walkthrough(page, mac) {
   await button(a, 'Edit').click();
   await form.locator('select').first().selectOption('daily');
   await form.getByLabel('Time', {exact: true}).fill('08:30');
+  await form.getByLabel('Weekdays only').uncheck();
+  await form.getByLabel('Weekdays only').check();
   await button(page, 'Save').click();
+  await a.getByText(/Weekdays at 08:30/).waitFor();
   await button(a, 'Run now').click();
   await page.getByText(/Sample report · 0 missing accounts/).waitFor();
   await button(page, 'Automations').click();
@@ -686,8 +808,10 @@ async function api(route, body) {
   return res.json();
 }
 const post = (route, body) => api(route, body);
-try {
-  if (mac) await launch(true);
+const actionsOnly = process.argv.includes('--actions');
+async function run() {
+  if (actionsOnly) seedActions(home, data);
+  if (mac && !actionsOnly) await launch(true);
   // A disposable CDP target isolates BrowserOS viewer tests from any browser the owner has open.
   const viewerPort = createServer().listen(0, '127.0.0.1');
   await once(viewerPort, 'listening');
@@ -742,6 +866,21 @@ try {
   const web = await browser.newPage({viewport: {width: 1440, height: 900}});
   web.setDefaultTimeout(10000);
   web.on('pageerror', (err) => errors.push(err.message));
+  if (actionsOnly) {
+    await web.context().addCookies([{url: origin, name: cookie.split('=')[0], value: cookie.slice(cookie.indexOf('=') + 1)}]);
+    await checkActions({page: web, origin, api, button, home, mac: false});
+    await web.close();
+    if (mac) {
+      mkdirSync(path.join(home, '.config/muster'), {recursive: true});
+      writeFileSync(path.join(home, '.config/muster/desktop.json'), JSON.stringify({url: origin, dataDir: data}));
+      const page = await launch(false);
+      await page.getByText('Set up my workspace', {exact: true}).waitFor();
+      console.log('Checking Mac fixture actions');
+      await checkActions({page, origin, api, button, home, mac: true, desktop});
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   const sample = await browser.newPage({viewport: {width: 1440, height: 900}});
   sample.setDefaultTimeout(8000);
   sample.on('pageerror', (err) => errors.push(err.message));
@@ -812,6 +951,22 @@ try {
   phone.setDefaultTimeout(10000);
   phone.on('pageerror', (err) => errors.push(err.message));
   await exercise(phone, 'mobile web', false, true);
+  const manifest = await phone.evaluate(async () => {
+    const url = document.querySelector('link[rel=manifest]').href;
+    const data = await (await fetch(url)).json();
+    const icons = await Promise.all(
+      data.icons.map(async (icon) => {
+        const img = new Image();
+        img.src = new URL(icon.src, url).href;
+        await img.decode();
+        return img.naturalWidth;
+      }),
+    );
+    return {display: data.display, start: data.start_url, icons};
+  });
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start, '/');
+  assert.ok(manifest.icons.includes(192) && manifest.icons.includes(512));
   await phone.waitForFunction(() => !!navigator.serviceWorker.controller);
   const cached = await phone.evaluate(async () => {
     const cache = await caches.open('muster-shell-v1');
@@ -836,7 +991,12 @@ try {
     await web.getByText('Last follow-up', {exact: true}).waitFor();
     assert.equal(await web.getByText('Send immediately', {exact: true}).count(), 1);
     console.log('Web reopened the Mac thread');
+    await nativeAlerts(page);
   }
+  await button(web, 'App menu').click();
+  await button(web, 'Sign out').click();
+  await web.locator('input[type=password]').waitFor();
+  assert.equal(await web.evaluate(async () => (await fetch('/api/threads')).status), 401);
   const smoke = spawn(process.execPath, [path.join(root, 'scripts/smoke-browser.mjs')], {
     env: {...env, MUSTER_URL: origin, MUSTER_DATA_DIR: data, BROWSEROS_CDP_URL: cdpUrl},
     stdio: 'inherit',
@@ -844,11 +1004,15 @@ try {
   const [code] = await once(smoke, 'exit');
   assert.equal(code, 0);
   assert.deepEqual(errors, []);
+}
+try {
+  await run();
 } finally {
   await desktop?.close();
   await browser?.close();
   await viewer?.close();
   fixture?.close();
+  fixture?.closeAllConnections();
   if (server && server.exitCode === null) {
     server.kill();
     await once(server, 'exit');

@@ -34,6 +34,24 @@ try {
   probe.close();
   await once(probe, 'close');
   console.log('Busy port, protocol mismatch and corrupt archive rejected');
+  if (process.argv.includes('--migrate')) {
+    const {migrateSource} = await import('./smoke-migration.mjs');
+    await migrateSource({home, where, life, options, client});
+  } else await verifyInstall();
+} catch (error) {
+  console.error(error);
+  throw error;
+} finally {
+  if (probe.listening) probe.close();
+  const label = 'gui/' + process.getuid() + '/' + name;
+  spawnSync('/bin/launchctl', ['bootout', label]);
+  for (let i = 0; i < 150 && spawnSync('/bin/launchctl', ['print', label]).status === 0; i++)
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  if (spawnSync('/bin/launchctl', ['print', label]).status !== 0) rmSync(home, {recursive: true, force: true, maxRetries: 4});
+  else throw Error('Temporary test agent still stopping. Check ' + label);
+}
+
+async function verifyInstall() {
   const installed = await life.apply('install', options);
   assert.equal(installed.version, manifest.version);
   const first = life.current();
@@ -151,15 +169,4 @@ try {
   );
   assert.equal(readFileSync(path.join(where.dataDir, 'setup.json'), 'utf8'), seeded);
   console.log('Managed service removed. Data retained.');
-} catch (error) {
-  console.error(error);
-  throw error;
-} finally {
-  if (probe.listening) probe.close();
-  const label = 'gui/' + process.getuid() + '/' + name;
-  spawnSync('/bin/launchctl', ['bootout', label]);
-  for (let i = 0; i < 150 && spawnSync('/bin/launchctl', ['print', label]).status === 0; i++)
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  if (spawnSync('/bin/launchctl', ['print', label]).status !== 0) rmSync(home, {recursive: true, force: true, maxRetries: 4});
-  else throw Error('Temporary test agent still stopping. Check ' + label);
 }
