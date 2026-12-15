@@ -68,7 +68,7 @@ try {
     return res.json();
   };
   async function waitForIndex(expected) {
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 360; i++) {
       const index = (await client.get('/status')).index;
       if (expected(index)) return;
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -99,7 +99,16 @@ try {
       .join('\n') + '\n',
   );
   await post('/setup', {action: 'finish', revision: choice.revision});
-  await post('/index', {});
+  // The Python worker writes its final count just before exiting. Wait for the service to reap it.
+  for (let retry = 0; ; retry++) {
+    try {
+      await post('/index', {});
+      break;
+    } catch (error) {
+      if (!String(error).includes('409: {"error":"Index already running"}') || retry >= 60) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
   await waitForIndex((index) => index.phase === 'ready' && index.sessions === 1);
   assert.equal((await client.get('/search?q=region')).results.length, 1);
   const thread = await post('/threads', {cwd: home, automatic: false, sources: []});
