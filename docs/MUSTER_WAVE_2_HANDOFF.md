@@ -8,6 +8,29 @@
 
 ## Implementation log
 
+### 15 December 2026 · Architecture and acceptance review
+
+**Wave 2 remains in progress.** Reviewed [PR #2](https://github.com/agentmuster/muster/pull/2) at `24d2b9d` against the original handoff and [PR #1](https://github.com/agentmuster/muster/pull/1) at `5aae161`. Both were open. The four commits in #2 cover the first shared workflow. Keep the original workspace available.
+
+| Wave | Verified at this checkpoint | Still required |
+| --- | --- | --- |
+| 2A | The queue works across both clients. The [inventory](WAVE_2_ACTIONS.md) has 246 checks. The installer experiments used isolated homes on Apple silicon. | Repeat installation and discovery in a clean macOS account or VM. Finish binary compatibility and redistribution checks before choosing a release format. |
+| 2B | Both builds use the queue controls, thread channel and per-thread draft store. The Mac inspector resizes and restores its width. | Unify thread selection, API calls, typed events, stream reconciliation, composer, finder, history and context. The navigation, attachment and focus failures below need regression tests. |
+| 2C | Both clients import several existing panels, including PRs, Automations and Learnings. | Move content out of modal containers, finish the inspector and close the action gaps. Shared imports alone do not establish parity. |
+| 2D | The health check rejects redirects and HTML listeners. | A generic JSON success still passes. Verify service identity and compatibility, enforce source choices before indexing, implement resumable setup and validate signed install, upgrade, rollback and data retention. |
+| 2E | Preview can demonstrate search, review and queue actions without a provider. | Preview returned 404 for lessons, Coach and automations, including after choosing Hold off. Finish the connected sample story, reset, privacy controls, template sharing and timed trials. |
+
+**Independent checks.** A clean export of #2 passed both installs, both type checks, both builds, 184 Node tests (including 13 desktop tests), 23 Python tests and the [queue walkthrough](../scripts/smoke-queue.mjs). The web build still reports large chunks and third-party directive warnings. Vite module output and the esbuild input list each showed one React and one React DOM package at 19.3.1 per renderer. Mac aliases React and substitutes its own patch viewer. The [web entry](../web/main.tsx) and [Mac state](../desktop/ui/state.ts) still define different thread types and API wrappers. Web retains CopilotKit, while [Mac](../desktop/ui/conversation.tsx) handles text deltas separately.
+
+**Additional hands-on checks with synthetic data.** With Electron and 768 px Chrome viewing one running thread, an image queued from Mac appeared in both clients. Two Enter presses on web queued one message. Remove on web, Send now on Mac, Stop on web and Resume on Mac produced the expected order and unique user message IDs after both clients reloaded. A separate Chrome check observed one active thread EventSource after each switch and restored a follow-up added during a network interruption without a page reload. These extra probes are separate from the committed smoke script. Physical phone PWA and live-provider behavior remain unverified.
+
+| Reproduction | Observed result and required behavior |
+| --- | --- |
+| Fresh profile with one synthetic Pi session. Start the service, wait for the initial index and search before choosing sources. | Both revisions indexed the session locally. [Startup, timer, manual, reload and finder paths](../server/app.ts) need to honor saved source choices for fresh installs. Learning consent is separate. |
+| Open A then B. Delay the web request for A during Back, immediately go Forward to B, then release A. | Both revisions returned to A, including its queue and URL. Only the most recent navigation should update the selected thread. |
+| Type text and attach an image without sending. Switch to another thread and back. | On #2, Mac retained both and web retained only text. On #1, web lost both. The second editor stayed empty. Retain attachments per thread and clear them only after a successful send. |
+| At 1000 px on Mac, focus Close inspector and press Escape. | Focus went to the document body. Return focus to the control that opened the inspector. |
+
 ### 15 December 2026 · 2A
 
 - Fetched upstream. PR #1 was open and mergeable. Created `feat/wave-2-shared-workspace` from its tip `5aae161`, with `origin/main` at `24cfb48`. Keep the stack separate until #1 lands.
@@ -22,7 +45,7 @@
 
 **Live-only defect found.** Electron's protocol forwarding omitted Origin, so the service rejected the first real Mac queue POST with 403. The [host relay](../desktop/muster.mjs) now restores a missing header only for JSON API posts from recognized pages on the configured origin. The service's Host, Origin and session checks remain in force. Unsupported origins and missing referrers are covered in [desktop tests](../test/desktop.test.ts).
 
-**Next increment.** Start 2B with the shared composer and attachment lifecycle. Keep web CopilotKit in place, confirm the one-React-per-renderer setup from clean installs, and share slash command selection, long pastes and image drafts before expanding the streaming work. Both locks currently resolve React 19.3.1. The desktop bundler still aliases React and substitutes its patch viewer. Verify unsent web images across navigation, long disconnects, display preferences, tool events and a real installed phone PWA. Keep Open original workspace available.
+**Next increment.** Start 2B by testing delayed navigation, image drafts and inspector focus. Share the composer and attachment lifecycle, slash command selection and long pastes. Keep web CopilotKit in place. Recheck the renderer dependency graphs after extraction, then verify stream reconciliation, long disconnects, display preferences, tool events and a real installed phone PWA.
 
 ### Installer feasibility · 15 December 2026
 

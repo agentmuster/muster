@@ -4,6 +4,8 @@ Checked on 15 December 2026 against the Mac workspace at `5aae161`. The referenc
 
 Each row names the control or expected outcome to test. **Separate** means distinct implementations. **Shared** means shared code exists, with end-to-end parity still to verify. **Gap** means the Mac split view still needs the action. **Platform** marks a difference that still needs validation. **Exercised** refers only to the [synthetic checks](#queue) described below. “Web window” means Open original workspace. Keep that fallback until gaps and platform decisions have been verified.
 
+**Review at `24d2b9d`.** Of 246 rows, 10 are Exercised, 126 Shared, 54 Separate, 42 Gap and 14 Platform. These categories describe implementation and evidence for each row. They cannot be used to calculate a completion percentage. See the [handoff review](MUSTER_WAVE_2_HANDOFF.md#implementation-log) for additional checks and reproductions.
+
 ## App and navigation
 
 | Action | Web location | Mac location | Shared component | Test or check | Status | Platform exception or gap |
@@ -12,7 +14,7 @@ Each row names the control or expected outcome to test. **Separate** means disti
 | Sign out | App menu | Web window | — | Revoke session or exit Access | Platform | Host signs in automatically |
 | Reopen deep link | Thread URL | Window and tray | — | Load correct ID once | Separate | — |
 | Go back | Browser history | Back | — | Restore prior thread | Separate | — |
-| Go forward | Browser history | Forward | — | Restore next thread | Separate | — |
+| Go forward | Browser history | Forward | — | Restore next thread even if Back resolves later | Separate | Web returned to the stale thread on both revisions |
 | Toggle sidebar | Mobile header | ⌘B | — | Keep selection on narrow screens | Separate | — |
 | Open Threads | Header or sidebar | Sidebar | — | Check Needs you, Running and Recent order | Separate | — |
 | Filter by project | Header or sidebar | Sidebar | — | Persist choice and recover removed project | Separate | — |
@@ -115,9 +117,9 @@ Run [the queue smoke test](../scripts/smoke-queue.mjs) with `npm run smoke:queue
 | Inspect hold reason | Queue row | Queue row | QueuePanel | Discussion, scope, owner, sender and note | Shared | Discussion covered by render test, other labels need UI fixtures |
 | View queued thumbnail | Queue row | Queue row | QueuePanel | Decode an upload sent by another client | Exercised | — |
 | Open queued image | Queue row | Queue row | QueuePanel | Open authenticated link in a second window | Shared | Offline preview blocks external windows |
-| Recover draft | Composer | Composer | createThreadDrafts | Leave and return mid-run, verify other editor is empty | Exercised | Web image drafts across navigation still pending |
+| Recover text draft | Composer | Composer | createThreadDrafts | Leave and return mid-run, verify other editor is empty | Exercised | Unsent image was lost on web and retained on Mac |
 | Reconnect | Reload thread | Reload thread | threadChannel | Check held queue and final conversation on reload | Exercised | No provider in fixture |
-| Resize during a reply | Responsive layout | Inspector divider | Mac Inspector | Drag, ArrowLeft, expand, restore, close and reopen | Exercised | Mac split view only |
+| Resize during a reply | Responsive layout | Inspector divider | Mac Inspector | Drag, ArrowLeft, expand, restore, close and reopen | Exercised | Mac split view only. Escape from the narrow inspector lost focus |
 
 ## Context and review
 
