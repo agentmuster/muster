@@ -1,16 +1,23 @@
 // Muster's menu-bar app: a tray icon with the number of threads waiting for you, a native notification when one
 // starts waiting, Muster in its own window, and start/restart for the Muster service. It talks to the Muster
 // already running on this computer; it doesn't run one itself.
-import {app, BrowserWindow, dialog, Menu, nativeImage, Notification, session, shell, Tray} from 'electron';
+import {app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray} from 'electron';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {locate, MusterClient, newlyWaiting, running} from './muster.mjs';
+import {desktopAsset, locate, MusterClient, newlyWaiting, running} from './muster.mjs';
 
 const ASSETS = path.join(import.meta.dirname, 'assets');
 const INSTALL_URL = 'https://agentmuster.io/#install';
 const POLL_MS = 5000;
-const where = locate();
+const previewMode = process.argv.includes('--preview') || existsSync(path.join(import.meta.dirname, 'PREVIEW'));
+const preview = previewMode ? (await import('./preview.mjs')).createPreview() : null;
+if (preview) {
+  const profile = path.join(app.getPath('appData'), 'Muster Preview');
+  mkdirSync(profile, {recursive: true});
+  app.setPath('userData', profile);
+}
+const where = preview ? {url: 'http://muster.invalid'} : locate();
 const client = new MusterClient(where);
 const settingsFile = path.join(app.getPath('userData'), 'settings.json');
 
@@ -33,8 +40,8 @@ app.on('second-instance', () => openWindow());
 app.on('window-all-closed', () => {});
 
 // The window shares the app's sign-in as its cookie, so it never shows the password form.
-client.onToken = token =>
-  void session.defaultSession.cookies.set({
+client.onToken = (token) =>
+  session.defaultSession.cookies.set({
     url: where.url,
     name: 'meta_session',
     value: token,
@@ -66,48 +73,101 @@ async function restartService() {
   const result = serviceLoaded()
     ? launchctl('kickstart', '-k', `${domain()}/${where.serviceLabel}`)
     : launchctl('bootstrap', domain(), where.plist);
-  if (result.status !== 0) dialog.showErrorBox('Muster', `Couldn't start Muster: ${(result.stderr || '').trim() || 'launchctl failed'}`);
+  if (result.status !== 0)
+    dialog.showErrorBox('Muster', `Couldn't start Muster: ${(result.stderr || '').trim() || 'launchctl failed'}`);
   setTimeout(poll, 2000);
 }
 
+// Serve the bundled Mac UI under the service's origin. Keep normal cookie, Origin and
+// same-origin checks on every API request, including streamed replies and downloads.
+function mountWorkspace() {
+  const ses = session.defaultSession;
+  if (preview)
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      callback({cancel: !details.url.startsWith(where.url + '/')});
+    });
+  ses.protocol.handle(new URL(where.url).protocol.slice(0, -1), (request) => {
+    const asset = desktopAsset(where.url, request);
+    if (!asset && preview) return preview.respond(request);
+    if (!asset) return ses.fetch(request, {bypassCustomProtocolHandlers: true});
+    const [file, type] = asset;
+    return new Response(readFileSync(path.join(import.meta.dirname, file)), {
+      headers: {
+        'Content-Type': type,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy':
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      },
+    });
+  });
+}
+
 function openWindow(threadId) {
-  const target = where.url + '/' + (threadId ? `?thread=${encodeURIComponent(threadId)}` : '');
+  if (preview && !window && threadId === undefined) threadId = '1';
+  const target = where.url + '/__muster/' + (threadId ? `?thread=${encodeURIComponent(threadId)}` : '');
   if (window && !window.isDestroyed()) {
-    if (threadId) void window.loadURL(target);
+    if (threadId !== undefined) {
+      const contents = window.webContents;
+      const send = () => !contents.isDestroyed() && contents.send('muster:navigate', threadId);
+      if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send);
+      else send();
+    }
+    if (window.isMinimized()) window.restore();
     window.show();
     window.focus();
     return;
   }
   window = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    minWidth: 380,
-    minHeight: 500,
+    width: 1392,
+    height: 844,
+    minWidth: 680,
+    minHeight: 540,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: {x: 18, y: 24},
     title: 'Muster',
     backgroundColor: '#0e1119',
     show: false,
-    webPreferences: {contextIsolation: true, sandbox: true, nodeIntegration: false},
+    webPreferences: {
+      preload: path.join(import.meta.dirname, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
   });
   // Links to other sites open in the default browser; Muster's own pages stay in the window.
-  const own = url => url === where.url || url.startsWith(where.url + '/');
+  const own = (url) => url === where.url || url.startsWith(where.url + '/');
   window.webContents.setWindowOpenHandler(({url}) => {
+    if (preview) return {action: 'deny'};
     if (!own(url) && /^https?:/.test(url)) void shell.openExternal(url);
-    return {action: own(url) ? 'allow' : 'deny'};
+    return own(url)
+      ? {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            titleBarStyle: 'default',
+            webPreferences: {sandbox: true, contextIsolation: true, nodeIntegration: false},
+          },
+        }
+      : {action: 'deny'};
   });
   window.webContents.on('will-navigate', (event, url) => {
-    if (own(url)) return;
+    if (url.startsWith(where.url + '/__muster/')) return;
     event.preventDefault();
-    if (/^https?:/.test(url)) void shell.openExternal(url);
+    if (!preview && /^https?:/.test(url)) void shell.openExternal(url);
   });
-  window.once('ready-to-show', () => window.show());
+  const created = window;
+  created.once('ready-to-show', () => created.show());
   window.on('closed', () => {
     window = undefined;
     app.dock?.hide();
   });
   app.dock?.show();
   void (async () => {
-    if (!client.token) await client.signIn().catch(() => {});
-    await window.loadURL(target).catch(() => {});
+    if (!preview && !client.token && (await client.health())) await client.signIn().catch(() => {});
+    if (!created.isDestroyed())
+      await created.loadURL(target).catch((error) => {
+        if (!created.isDestroyed()) dialog.showErrorBox('Cannot open Muster', error.message);
+      });
   })();
 }
 
@@ -132,6 +192,11 @@ function notify(thread) {
 }
 
 async function poll() {
+  if (preview) {
+    state = {up: true, error: '', threads: preview.threads, waiting: preview.threads.filter((t) => t.attention)};
+    render();
+    return;
+  }
   const up = await client.health();
   let error = '';
   let threads = [];
@@ -147,7 +212,7 @@ async function poll() {
     seen = next;
     for (const thread of fresh) notify(thread);
   }
-  state = {up, error, threads, waiting: threads.filter(thread => thread.attention)};
+  state = {up, error, threads, waiting: threads.filter((thread) => thread.attention)};
   debug('poll', JSON.stringify({up, error, threads: threads.length, waiting: state.waiting.length}));
   render();
 }
@@ -159,48 +224,90 @@ function render() {
   const items = [];
   if (!state.up) items.push({label: 'Muster isn’t running', enabled: false});
   else if (state.error) items.push({label: state.error, enabled: false});
-  else items.push({label: count ? `${count} waiting for you` : 'Nothing waiting', enabled: false});
+  else
+    items.push({
+      label: count ? (count === 1 ? '1 thread needs you' : `${count} threads need you`) : 'Nothing waiting',
+      enabled: false,
+    });
   for (const thread of state.waiting.slice(0, 8)) {
-    items.push({label: `${thread.title.slice(0, 48)} · ${thread.attention.label.slice(0, 40)}`, click: () => openWindow(thread.id)});
+    const project = thread.projects?.[0]?.name || path.basename(thread.cwd || '');
+    items.push({
+      label: thread.title.slice(0, 52),
+      sublabel: [project, thread.attention.label].filter(Boolean).join(' · '),
+      click: () => openWindow(thread.id),
+    });
   }
   items.push({type: 'separator'});
-  items.push({label: 'Open Muster', accelerator: 'CommandOrControl+O', enabled: state.up, click: () => openWindow()});
-  if (serviceInstalled()) {
+  items.push({label: 'Open Muster', accelerator: 'CommandOrControl+O', click: () => openWindow()});
+  items.push({label: 'New thread', accelerator: 'CommandOrControl+N', click: () => openWindow('')});
+  if (!preview && serviceInstalled()) {
     items.push({label: state.up ? 'Restart Muster' : 'Start Muster', click: () => void restartService()});
-  } else if (!state.up) {
+  } else if (!preview && !state.up) {
     items.push({label: 'Install Muster…', click: () => void shell.openExternal(INSTALL_URL)});
   }
   items.push({type: 'separator'});
   items.push({
     label: 'Notifications',
+    enabled: !preview,
     type: 'checkbox',
     checked: settings.notifications,
-    click: item => {
+    click: (item) => {
       settings.notifications = item.checked;
       saveSettings();
     },
   });
   items.push({
     label: 'Open at login',
+    enabled: !preview,
     type: 'checkbox',
     checked: app.getLoginItemSettings().openAtLogin,
-    click: item => app.setLoginItemSettings({openAtLogin: item.checked}),
+    click: (item) => app.setLoginItemSettings({openAtLogin: item.checked}),
   });
   items.push({type: 'separator'});
-  items.push({label: `Muster at ${where.url.replace(/^https?:\/\//, '')}`, enabled: false});
-  items.push({label: 'Quit', accelerator: 'CommandOrControl+Q', click: () => app.quit()});
+  items.push({
+    label: preview ? 'Offline preview · Sample data' : `Muster at ${where.url.replace(/^https?:\/\//, '')}`,
+    enabled: false,
+  });
+  items.push({label: 'Quit Muster', accelerator: 'CommandOrControl+Q', click: () => app.quit()});
   tray.setContextMenu(Menu.buildFromTemplate(items));
 }
 
 app.whenReady().then(() => {
   app.dock?.hide();
+  mountWorkspace();
+  ipcMain.handle('muster:choose-directory', async (event) => {
+    // A viewer, file preview, or secondary window must never trigger a native picker.
+    if (preview || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
+      return;
+    const url = new URL(event.senderFrame.url);
+    if (url.origin !== where.url || url.pathname !== '/__muster/') return;
+    const {canceled, filePaths} = await dialog.showOpenDialog(window, {
+      title: 'Choose a working directory',
+      properties: ['openDirectory'],
+      buttonLabel: 'Choose',
+    });
+    return canceled ? undefined : filePaths[0];
+  });
   // The usual app menu, so copy, paste, reload and close work in the window.
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate([{role: 'appMenu'}, {role: 'editMenu'}, {role: 'viewMenu'}, {role: 'windowMenu'}]),
+    Menu.buildFromTemplate([
+      {role: 'appMenu'},
+      {
+        label: 'File',
+        submenu: [
+          {label: 'New thread', accelerator: 'Cmd+N', click: () => openWindow('')},
+          {label: 'Open Muster', accelerator: 'Cmd+O', click: () => openWindow()},
+          {role: 'close'},
+        ],
+      },
+      {role: 'editMenu'},
+      {role: 'viewMenu'},
+      {role: 'windowMenu'},
+    ]),
   );
   // Notifications come from this app; the page's own would repeat them.
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
-    callback(['clipboard-sanitized-write', 'media'].includes(permission)),
+    callback(!preview && ['clipboard-sanitized-write', 'media'].includes(permission)),
   );
   const icon = nativeImage.createFromPath(path.join(ASSETS, 'trayTemplate.png'));
   icon.setTemplateImage(true);
@@ -209,7 +316,7 @@ app.whenReady().then(() => {
   void poll();
   setInterval(() => void poll(), POLL_MS);
   // Opened by hand, show Muster; started at login, stay in the menu bar.
-  if (!app.getLoginItemSettings().wasOpenedAtLogin) void client.health().then(up => up && openWindow());
+  if (preview || !app.getLoginItemSettings().wasOpenedAtLogin) openWindow();
 });
 // Opening the app again (Finder, Spotlight or the Dock) shows the window.
 app.on('activate', () => openWindow());

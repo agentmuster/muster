@@ -2,7 +2,7 @@
   "name": "muster-desktop",
   "productName": "Muster",
   "version": "0.1.0",
-  "description": "Muster in your menu bar: notifications when an agent needs you, and Muster in its own window.",
+  "description": "Muster workspace for Mac. Manage Pi threads, session history and incoming requests.",
   "license": "FSL-1.1-MIT",
   "author": "Rampradeep Dodda <rampradeep.d@gmail.com>",
   "homepage": "https://agentmuster.io",
@@ -11,13 +11,23 @@
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
-    "icons": "node scripts/make-icons.mjs",
+    "preview": "npm run ui && electron . --preview",
     "build": "electron-builder --mac --arm64 --x64",
-    "build:arm64": "electron-builder --mac --arm64"
+    "build:arm64": "electron-builder --mac --arm64",
+    "ui": "node bundle.mjs",
+    "prestart": "npm run ui",
+    "prebuild": "npm run ui",
+    "prebuild:arm64": "npm run ui"
   },
   "devDependencies": {
     "electron": "45.5.0",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "lucide-react": "0.525.0",
+    "esbuild": "0.28.2",
+    "marked": "12.0.2",
+    "dompurify": "3.4.18"
   },
   "build": {
     "appId": "io.agentmuster.desktop",
@@ -26,7 +36,11 @@
     "files": [
       "main.mjs",
       "muster.mjs",
-      "assets/**"
+      "preview.mjs",
+      "assets/**",
+      "renderer/**",
+      "ui/index.html",
+      "preload.cjs"
     ],
     "directories": {
       "output": "release"

@@ -2236,7 +2236,10 @@ function App() {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
-  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'learnings' | 'automations'>('');
+  // The Mac client opens the existing terminal in a separate window. Other browser URLs keep their usual behavior.
+  const [panel, setPanel] = useState<'' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'learnings' | 'automations'>(() =>
+    navigator.userAgent.includes('Electron/') && location.search === '?panel=terminal' ? 'terminal' : '',
+  );
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);

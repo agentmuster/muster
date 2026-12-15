@@ -1,21 +1,63 @@
-# Desktop app
+# Muster for Mac
 
-Muster's desktop app lives in the macOS menu bar. It shows how many threads are waiting for you, sends a notification when one starts waiting (a reply is ready, the agent has a question, it needs you in the browser, or a run stopped), and opens Muster in its own window. It doesn't run Muster itself: it connects to the Muster the installer set up, so install that first.
+Muster for Mac opens a two-pane workspace with an optional inspector for reviewing a thread's changes. The Mac client uses the same local service, session index and Pi jobs as the web app. Install the [local service](install.md) separately. If it is offline, the window retries automatically.
 
-## Install
+## Try the offline preview
 
-The app isn't signed with an Apple Developer ID yet, so build it yourself:
+From the repository root, run the following in Terminal. Only the desktop dependencies are required. The Electron version should print `v45.5.0`.
 
 ```sh
-cd ~/.muster/desktop
-npm install
-npm run build:arm64      # Intel Macs: npx electron-builder --mac --x64
+cd desktop
+npm ci
+./node_modules/.bin/install-electron
+./node_modules/.bin/electron --version
+npm run preview
+```
+
+The window says **Offline preview**. The sample service runs in memory. It does not read your Muster configuration or call Pi, Teams or a code host. Quit the preview to reset its sample conversations. Service controls and external links are unavailable.
+
+1. Open **Review changes**, switch files, expand the inspector and return to the thread.
+2. Press ⌘K and search for `region`. Step through the matches. Choose **New with context** to see the selected Codex session in a draft.
+3. Open **Inbox** and switch between **Prepare** and **Act**. Choose **Start thread** to see the unsent instructions.
+4. Use ⌘B to hide or show the sidebar. Choose a waiting thread from the Mac menu bar, then select **Hold off** in the export thread. The waiting count falls from two to one.
+
+## Connect to your local service
+
+Install and start the [local service](install.md) first. Check [its health endpoint](http://127.0.0.1:47831/api/health) for `{"ok":true}` on the default port.
+
+If you already ran the preview, quit it with ⌘Q and run `npm start` in the same `desktop/` directory. Otherwise, start at the repository root and run the following commands.
+
+```sh
+cd desktop
+npm ci
+./node_modules/.bin/install-electron
+npm start
+```
+
+Running `npm start` at the repository root starts the backend. Running it in `desktop/` builds the React interface and opens the Mac app. If you started the backend in Terminal, keep it running and use a second tab for the app.
+
+## Build a Mac installer
+
+The app is unsigned. To build it locally on Apple silicon, run these commands in `desktop/` after installing the dependencies above.
+
+```sh
+npm run build:arm64
 open release/*.dmg
 ```
 
-Drag Muster to Applications and open it. A copy you built on your own Mac opens normally. A copy downloaded from elsewhere is blocked by Gatekeeper until it's signed; until then, right-click it, choose **Open**, and confirm.
+Drag Muster to Applications and open it. For Intel support, use `npm run build` to package both architectures. Each build includes the shared views from `web/`.
 
-## Use
+## Workspace
+
+- **Threads** groups work by Needs you, Running and Recent. Filter by project or press ⌘B to hide the sidebar. Follow live replies, answer questions and queue follow-ups. Closing the window leaves the service and jobs running.
+- **Review changes** opens file diffs next to the conversation, or over it in narrow windows. Activity shows tool results. Pull requests uses the same provider modules, review checks and merge confirmations as the web app.
+- **History** searches indexed sessions with ⌘K. Continue writes to the original Pi session. Split forks a Pi session or imports a Claude Code or Codex conversation. New with context adds the session to a draft.
+- **New thread** opens with ⌘N. Choose a working folder with the folder button, select a model and attach images. Add up to six earlier sessions. Find sessions uses Pi to rank matches. Start thread or ⌘Enter sends the draft.
+- **Inbox** shows requests and their source messages. Start thread links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
+- **Workspace menu** opens Learnings, Automations, Modules and MCP connections. Open original workspace gives you the web controls for advanced features such as compaction settings. The terminal opens in a separate window using the installed web app. With older service builds, press Control and the backtick key in that window to show the terminal.
+- **Drafts** stay in memory while switching threads. Send or copy any unsent text before closing the window or reloading.
+
+## Menu bar
 
 - **Menu bar:** the icon shows a number while threads are waiting. The menu lists them; pick one to open it.
 - **Notifications:** one per thread each time it starts waiting, except for the thread you're looking at. Turn them off from the menu. macOS asks permission the first time.

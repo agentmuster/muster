@@ -33,7 +33,7 @@ function Linked({text}: {text: string}) {
   );
 }
 
-export function QuestionCard(props: {threadId: string; question: PendingQuestion; api: Api; report: (e: any) => void}) {
+export function QuestionCard(props: {desktop?: boolean; threadId: string; question: PendingQuestion; api: Api; report: (e: any) => void}) {
   const {question} = props;
   const [text, setText] = useState(question.prefill ?? '');
   const [sending, setSending] = useState(false);
@@ -49,7 +49,7 @@ export function QuestionCard(props: {threadId: string; question: PendingQuestion
   };
   return (
     <section className="question-card" role="group" aria-label="Question from the agent">
-      <span className="question-eyebrow">The agent is asking</span>
+      <span className="question-eyebrow">{props.desktop ? 'Pi is waiting for you' : 'The agent is asking'}</span>
       <p className="question-title">
         <Linked text={question.title} />
       </p>
@@ -102,7 +102,7 @@ export function QuestionCard(props: {threadId: string; question: PendingQuestion
         </form>
       )}
       <button className="quiet question-skip" disabled={sending} onClick={() => void send({skip: true})}>
-        Skip this question
+        {props.desktop ? 'Skip question' : 'Skip this question'}
       </button>
     </section>
   );
