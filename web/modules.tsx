@@ -157,6 +157,13 @@ function offers(module: ModuleInfo) {
 export function ModulesSettings(props: {api: Api; close: () => void; changed: (modules: ModuleInfo[]) => void; initial?: string}) {
   const [modules, setModules] = useState<ModuleInfo[] | null>(null);
   const [picked, setPicked] = useState(props.initial ?? '');
+  // A parked inspector can be reopened from a different provider's setup link.
+  useEffect(() => {
+    if (props.initial) {
+      setTab('installed');
+      setPicked(props.initial);
+    }
+  }, [props.initial]);
   const [tab, setTab] = useState<'installed' | 'browse'>('installed');
   const [review, setReview] = useState<InstallPreview | null>(null);
   const [installing, setInstalling] = useState(false);

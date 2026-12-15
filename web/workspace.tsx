@@ -590,7 +590,9 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
-  const [notify, setNotify] = useState(() => typeof Notification !== 'undefined' && Notification.permission === 'granted');
+  const [notificationsEnabled, setNotify] = usePref('notifications', true);
+  const [permission, setPermission] = useState(() => typeof Notification === 'undefined' ? 'denied' : Notification.permission);
+  const notify = notificationsEnabled && permission === 'granted';
 
   const [lightbox, setLightbox] = useState('');
   // null: Files panel closed; '' : the list; an id: that file's preview.
@@ -652,17 +654,34 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       const open = openThread_.current;
       if (!open) return;
       const prs = new Set(sessionPrLinks(open.messages, prProviders_.current).map((link) => link.url));
-      if (!open.files?.length && !prs.size) return;
       document.querySelectorAll<HTMLElement>('.copilotKitMessage code, .copilotKitMessage a').forEach((element) => {
         if (element.closest('pre')) return;
         const target = element.tagName === 'A' ? element.getAttribute('href') || '' : element.textContent || '';
         const file = open.files?.length ? matchFile(open, target) : undefined;
+        // React can reuse a text node after its attachment is unlisted or a provider is removed.
+        if (element.dataset.file && !file) {
+          element.classList.remove('file-link');
+          delete element.dataset.file;
+          if (element.tagName === 'CODE') {
+            element.removeAttribute('tabindex');
+            element.removeAttribute('role');
+          }
+        }
         if (file) {
           element.classList.add('file-link');
           element.dataset.file = file.id;
+          if (element.tagName === 'CODE') {
+            element.setAttribute('role', 'button');
+            element.tabIndex = 0;
+          }
           return;
         }
         const pr = element.tagName === 'A' && prs.size ? matchPrLink(target, prProviders_.current) : undefined;
+        if (element.dataset.pr && (!pr || !prs.has(pr.url))) {
+          element.classList.remove('file-link', 'pr-link');
+          delete element.dataset.pr;
+          element.removeAttribute('title');
+        }
         if (pr && prs.has(pr.url)) {
           element.classList.add('file-link', 'pr-link');
           element.dataset.pr = pr.url;
@@ -678,6 +697,13 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       event.stopPropagation();
       setFilesOpen(link.dataset.pr ? 'pr:' + link.dataset.pr : link.dataset.file!);
     };
+    const onFileKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const element = event.target;
+      if (!(element instanceof HTMLElement) || !element.matches('code.file-link[data-file]')) return;
+      event.preventDefault();
+      element.click();
+    };
     let pending = 0;
     const observer = new MutationObserver(() => {
       cancelAnimationFrame(pending);
@@ -685,10 +711,12 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     });
     observer.observe(document.body, {childList: true, subtree: true, characterData: true});
     document.addEventListener('click', onClick, true);
+    document.addEventListener('keydown', onFileKey, true);
     const interval = setInterval(mark, 2000);
     return () => {
       observer.disconnect();
       document.removeEventListener('click', onClick, true);
+      document.removeEventListener('keydown', onFileKey, true);
       clearInterval(interval);
     };
   }, []);
@@ -861,7 +889,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         !status?.preview &&
         notify &&
         document.visibilityState !== 'visible' &&
-        typeof Notification !== 'undefined'
+        typeof Notification !== 'undefined' && Notification.permission === 'granted'
       ) {
         const shown = new Notification(threadTitle(t).slice(0, 80), {body: attention.label, tag: t.id});
         shown.onclick = () => {
@@ -1019,9 +1047,10 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       setNotify(false);
       return;
     }
-    const permission = await Notification.requestPermission();
-    setNotify(permission === 'granted');
-    if (permission !== 'granted') setError('Notifications are blocked for this site in your browser settings.');
+    const result = await Notification.requestPermission();
+    setPermission(result);
+    setNotify(result === 'granted');
+    if (result !== 'granted') setError('Notifications are blocked for this site in your browser settings.');
   };
 
   const onChatProgress = useCallback((busy: boolean) => {
@@ -2292,6 +2321,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                       <>
                         {thread.question && (
                           <QuestionCard
+                            key={thread.id + ':' + thread.question.id}
                             threadId={thread.id}
                             question={thread.question}
                             api={async (url, body) => {
