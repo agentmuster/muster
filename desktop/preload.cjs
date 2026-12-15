@@ -5,5 +5,6 @@ ipcRenderer.on('muster:navigate', (_event, value) => {
 });
 contextBridge.exposeInMainWorld('musterMac', {
   switchMode: (sample) => ipcRenderer.invoke('muster:switch-mode', sample),
+  openPi: () => ipcRenderer.invoke('muster:pi-login'),
   chooseDirectory: () => ipcRenderer.invoke('muster:choose-directory'),
 });

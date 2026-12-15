@@ -24,6 +24,10 @@ main() {
   local bin_dir="${MUSTER_BIN_DIR:-$HOME/.local/bin}"
   local want_service="${MUSTER_SERVICE:-1}"
   local label="io.agentmuster.muster"
+  if [ "$want_service" = 1 ] && [ -f "$HOME/Library/Application Support/Muster Service/current.json" ]; then
+    printf '%s\n' 'This Mac already has a managed Muster service. Use Local service in the Mac menu or agentmuster managed. For a separate source checkout, set MUSTER_SERVICE=0.'
+    return 0
+  fi
 
   if [ -t 1 ]; then
     bold=$'\033[1m' dim=$'\033[2m' green=$'\033[32m' red=$'\033[31m' yellow=$'\033[33m' reset=$'\033[0m'
