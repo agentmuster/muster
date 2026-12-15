@@ -215,3 +215,68 @@ test('offline preview keeps replies in memory and rejects unsupported operations
   assert.equal((await req('/threads/1/pull-requests/123/merge', {})).status, 404);
   assert.equal((await req('/browser/takeover', {})).status, 404);
 });
+
+test('the desktop relay restores a missing Origin only on same-origin API posts from Muster pages', async () => {
+  // @ts-ignore: plain JavaScript shared with the Electron app.
+  const {serviceRequest} = await import('../desktop/muster.mjs');
+  const origin = 'http://127.0.0.1:47831';
+  const other = 'http://127.0.0.1:47832';
+  const url = origin + '/api/threads/a/queue';
+  const init = {method: 'POST', body: '{}', headers: {'content-type': 'application/json'}};
+  const referrer = origin + '/__muster/?thread=a';
+  const forwarded = serviceRequest(origin, new Request(url, {...init, referrer}));
+  assert.equal(forwarded.headers.get('origin'), origin);
+  assert.equal(forwarded.redirect, 'error');
+  assert.equal(await forwarded.text(), '{}');
+  for (const request of [
+    new Request(url, init),
+    new Request(url, {...init, referrer: other + '/__muster/'}),
+    new Request(url, {...init, referrer: origin + '/api/threads/a/files/f'}),
+    new Request(other + '/api/threads/a/queue', {...init, referrer}),
+    new Request(origin + '/outside', {...init, referrer}),
+    new Request(url, {...init, referrer, headers: {...init.headers, origin: other}}),
+    new Request(url, {...init, referrer, headers: {'content-type': 'text/plain'}}),
+    new Request(url, {referrer}),
+  ]) assert.equal(serviceRequest(origin, request), request);
+});
+
+test('preview keeps follow-ups ordered, isolated and held after stop, and delivers send-now once', async () => {
+  // @ts-ignore: plain JavaScript shared with the Electron app.
+  const {createPreview} = await import('../desktop/preview.mjs');
+  const demo = createPreview();
+  const post = async (path: string, body = {}) => demo.respond(new Request('http://muster.invalid/api/threads/3/' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const running = demo.threads.find((t: any) => t.id === '3');
+  const one = await (await post('queue', {text: 'First'})).json();
+  const now = await (await post('queue', {text: 'Now'})).json();
+  const remove = await (await post('queue', {text: 'Discard'})).json();
+  await post('queue', {text: 'Last'});
+  await post('queue/initial/remove');
+  await post('queue/' + remove.id + '/remove');
+  await post('queue/' + now.id + '/send');
+  assert.equal((await post('queue/' + now.id + '/send')).status, 404);
+  await post('stop');
+  assert.equal(running.queueHeld, true);
+  assert.equal(running.queue[0].id, one.id);
+  assert.deepEqual(running.queue.map((m: any) => m.text), ['First', 'Last']);
+  assert.equal(demo.threads[0].queue, undefined);
+  await post('queue/release');
+  assert.deepEqual(running.queue, []);
+  assert.deepEqual(running.messages.filter((m: any) => m.role === 'user').map((m: any) => m.content), ['Now', 'First', 'Last']);
+  assert.equal(createPreview().threads[2].queue.length, 1);
+});
+
+test('the health check rejects an unrelated listener before attempting desktop sign-in', async () => {
+  const where = {url: 'http://127.0.0.1:1'};
+  for (const response of [new Response('unrelated site'), Response.json({ok: false}), Response.json({other: true})]) {
+    let redirect;
+    const client = new MusterClient(where, async (_url: string, init: RequestInit) => {
+      redirect = init.redirect;
+      return response;
+    });
+    assert.equal(await client.health(), false);
+    assert.equal(redirect, 'error');
+  }
+  assert.equal(await new MusterClient(where, async () => Response.json({ok: true})).health(), true);
+});

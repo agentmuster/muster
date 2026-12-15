@@ -61,8 +61,9 @@ export class MusterClient {
 
   async health() {
     try {
-      const response = await this.fetch(this.where.url + '/api/health', {signal: AbortSignal.timeout(3000)});
-      return response.ok;
+      // Do not attempt desktop sign-in against an unrelated HTML listener or a redirect.
+      const response = await this.fetch(this.where.url + '/api/health', {signal: AbortSignal.timeout(3000), redirect: 'error'});
+      return response.ok && (await response.json())?.ok === true;
     } catch {
       return false;
     }
@@ -151,4 +152,20 @@ export function desktopAsset(origin, request) {
   const url = new URL(request.url);
   if (url.origin !== origin || request.method !== 'GET') return;
   return assets.get(url.pathname);
+}
+
+// Chromium supplies the initiating document as Request.referrer to a protocol handler, but
+// session.fetch does not generate the browser's Origin header when forwarding a POST.
+export function serviceRequest(origin, request) {
+  if (request.method !== 'POST' || request.headers.has('origin')) return request;
+  const url = new URL(request.url);
+  if (url.origin !== origin || !url.pathname.startsWith('/api/')) return request;
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return request;
+  if (!request.referrer) return request;
+  const page = new URL(request.referrer);
+  if (page.origin !== origin || !['/__muster/', '/', '/index.html', '/viewer', '/viewer.html'].includes(page.pathname))
+    return request;
+  const headers = new Headers(request.headers);
+  headers.set('origin', origin);
+  return new Request(request, {headers, redirect: 'error'});
 }

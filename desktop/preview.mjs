@@ -51,6 +51,19 @@ export function createPreview() {
       linesRemoved: i ? 1 : 2,
     })),
   });
+  // A running sample that stays put until the owner stops it or sends a follow-up now.
+  threads[2].queue = [{id: 'initial', text: 'Check the retry count for duplicate charges.', parts: [], created: ago(1)}];
+  const uploads = new Map();
+  let serial = 0;
+  const deliver = (thread, item) => {
+    thread.queue = thread.queue.filter(entry => entry !== item);
+    thread.messages.push({id: item.id, role: 'user', content: item.parts.length ? item.parts : item.text});
+    thread.messages.push({id: 'reply-' + item.id, role: 'assistant', content: 'Preview only. No action was taken.'});
+  };
+  const drain = thread => {
+    if (thread.run?.status === 'running' || thread.queueHeld) return;
+    for (const item of thread.queue || []) if (!item.held) deliver(thread, item);
+  };
   const sources = [
     'Map billing regions for exports',
     'Plan the region migration',
@@ -114,6 +127,10 @@ export function createPreview() {
       const path = url.pathname;
       const post = request.method === 'POST';
       const body = post ? await request.json() : {};
+      if (!post && uploads.has(path)) {
+        const {value, mimeType} = uploads.get(path);
+        return new Response(Buffer.from(value, 'base64'), {headers: {'Content-Type': mimeType}});
+      }
       if (path === '/api/status')
         return reply({preview: true, defaultCwd: cwd, workspaceRoots: [cwd, '/work/billing'], index: {sessions: 248}});
       if (path === '/api/models')
@@ -194,18 +211,58 @@ export function createPreview() {
             blockers: [],
             diff: 'diff --git a/accounts.ts b/accounts.ts\n' + patch,
           });
-        if (post && ['stop', 'queue', 'question'].includes(sub)) {
-          if (body.text) t.messages.push({id: String(t.messages.length), role: 'user', content: body.text});
-          t.messages.push({
-            id: String(t.messages.length),
-            role: 'assistant',
-            content: 'Preview only. No action was taken.',
+        if (post && sub === 'queue') {
+          const images = body.images || [];
+          if (!body.text?.trim() && !images.length) return reply({error: 'Nothing to queue.'}, {status: 400});
+          if (t.queue?.length >= 20) return reply({error: 'The queue is full.'}, {status: 400});
+          const parts = [];
+          for (const {source} of images) {
+            if (source?.type !== 'data' || !/^image\/(png|jpeg|gif|webp)$/.test(source.mimeType))
+              return reply({error: 'Invalid preview attachment.'}, {status: 400});
+            const value = '/api/uploads/' + ++serial + '.' + source.mimeType.slice(6).replace('jpeg', 'jpg');
+            uploads.set(value, source);
+            parts.push({type: 'image', source: {type: 'url', value, mimeType: source.mimeType}});
+          }
+          if (parts.length && body.text) parts.unshift({type: 'text', text: body.text});
+          const item = {id: 'q' + ++serial, text: body.text || '', parts, created: Date.now()};
+          (t.queue ??= []).push(item);
+          t.updated = Date.now();
+          drain(t);
+          return reply(item);
+        }
+        const action = /^queue\/([^/]+)\/(send|remove)$/.exec(sub);
+        if (post && action) {
+          const item = t.queue?.find(entry => entry.id === action[1]);
+          if (!item) return reply({error: 'That message is no longer queued.'}, {status: 404});
+          t.updated = Date.now();
+          if (action[2] === 'remove') {
+            t.queue = t.queue.filter(entry => entry !== item);
+            if (!t.queue.length) t.queueHeld = false;
+            return reply({ok: true});
+          }
+          deliver(t, item);
+          if (t.run?.status === 'running') return reply({steered: true});
+          t.queueHeld = false;
+          drain(t);
+          return reply({started: true});
+        }
+        if (post && sub === 'queue/release') {
+          t.queueHeld = false;
+          drain(t);
+          t.updated = Date.now();
+          return reply({ok: true});
+        }
+        if (post && ['stop', 'question'].includes(sub)) {
+          if (sub === 'stop') t.queueHeld = !!t.queue?.some(item => !item.held);
+          if (sub === 'question') t.messages.push({
+            id: 'answer-' + ++serial, role: 'assistant', content: 'Preview only. No action was taken.',
           });
           delete t.question;
           delete t.attention;
           delete t.run;
+          drain(t);
           t.updated = Date.now();
-          return reply({});
+          return reply({ok: true});
         }
       }
       return reply({error: 'This action requires a connected workspace.'}, {status: 404});

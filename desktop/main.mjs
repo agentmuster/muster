@@ -5,7 +5,7 @@ import {app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, se
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {desktopAsset, locate, MusterClient, newlyWaiting, running} from './muster.mjs';
+import {desktopAsset, serviceRequest, locate, MusterClient, newlyWaiting, running} from './muster.mjs';
 
 const ASSETS = path.join(import.meta.dirname, 'assets');
 const INSTALL_URL = 'https://agentmuster.io/#install';
@@ -89,7 +89,7 @@ function mountWorkspace() {
   ses.protocol.handle(new URL(where.url).protocol.slice(0, -1), (request) => {
     const asset = desktopAsset(where.url, request);
     if (!asset && preview) return preview.respond(request);
-    if (!asset) return ses.fetch(request, {bypassCustomProtocolHandlers: true});
+    if (!asset) return ses.fetch(serviceRequest(where.url, request), {bypassCustomProtocolHandlers: true});
     const [file, type] = asset;
     return new Response(readFileSync(path.join(import.meta.dirname, file)), {
       headers: {
