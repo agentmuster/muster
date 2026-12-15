@@ -1,5 +1,8 @@
+import {QueuePanel} from '../../web/queue';
+import {threadChannel} from '../../web/thread-channel';
+import {createThreadDrafts} from '../../web/thread-drafts';
 import {encodeImage} from './images';
-import {memo, useEffect, useRef, useState} from 'react';
+import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowUp,
   CircleSlash,
@@ -87,6 +90,23 @@ function Bubble({message: m}: {message: Message}) {
 
 function Inspector({thread, close, settings}: {thread: Thread; close: () => void; settings: () => void}) {
   const [expanded, setExpanded] = useState(false);
+  const pane = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(() => Number(localStorage.macInspectorWidth) || 0);
+  const [available, setAvailable] = useState(0);
+  useLayoutEffect(() => {
+    const container = pane.current!.parentElement!;
+    setAvailable(container.clientWidth);
+    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+  const max = Math.max(360, available - 420);
+  const size = Math.min(max, Math.max(360, width || Math.min(525, Math.max(400, innerWidth * 0.355))));
+  const resize = (value: number) => {
+    const next = Math.round(Math.min(max, Math.max(360, value)));
+    setWidth(next);
+    localStorage.macInspectorWidth = String(next);
+  };
   const [tab, setTab] = useState('Changes');
   const [links, setLinks] = useState<{number: string; url: string; repository: string}[]>([]);
   const [focus, setFocus] = useState<string>();
@@ -126,7 +146,29 @@ function Inspector({thread, close, settings}: {thread: Thread; close: () => void
     };
   }, [url, selected?.mtime, tab]);
   return (
-    <aside className={'mac-inspector' + (expanded ? ' expanded' : '')}>
+    <aside ref={pane} className={'mac-inspector' + (expanded ? ' expanded' : '')} style={{flexBasis: size}}>
+      <div
+        className="inspector-resize"
+        role="separator"
+        tabIndex={0}
+        aria-label="Resize inspector"
+        aria-orientation="vertical"
+        aria-valuemin={360}
+        aria-valuemax={max}
+        aria-valuenow={Math.round(size)}
+        onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={e => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(pane.current!.getBoundingClientRect().right - e.clientX);
+        }}
+        onKeyDown={e => {
+          if (e.key === 'ArrowLeft') resize(size + 24);
+          else if (e.key === 'ArrowRight') resize(size - 24);
+          else if (e.key === 'Home') resize(360);
+          else if (e.key === 'End') resize(max);
+          else return;
+          e.preventDefault();
+        }}
+      />
       <nav>
         {(tab === 'Pull requests' ? ['Changes', 'Activity', 'Pull requests'] : ['Changes', 'Activity']).map((label) => (
           <button aria-current={tab === label} key={label} onClick={() => setTab(label)}>
@@ -223,7 +265,7 @@ function Inspector({thread, close, settings}: {thread: Thread; close: () => void
   );
 }
 export type DraftMessage = {text: string; images: (File | string)[]};
-const drafts = new Map<string, DraftMessage>();
+const drafts = createThreadDrafts<DraftMessage>({text: '', images: []}, d => !d.text && !d.images.length);
 export function Conversation(p: {
   id: string;
   picker: Picker;
@@ -238,9 +280,9 @@ export function Conversation(p: {
 }) {
   const url = '/threads/' + p.id;
   const [thread, setThread] = useState<Thread>();
-  const [message, setMessage] = useState<DraftMessage>(() => p.prefill || drafts.get(p.id) || {text: '', images: []});
+  const channel = useMemo(() => threadChannel<Thread>(p.id, api), [p.id]);
+  const {draft: message, setDraft: setMessage, saving: busy, submit} = drafts.useDraft(p.id);
   const [stream, setStream] = useState({id: '', text: ''});
-  const [busy, setBusy] = useState(false);
   const [background, setBackground] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -249,22 +291,17 @@ export function Conversation(p: {
   const refresh = useRef(() => {});
   const [failed, setFailed] = useState('');
   useEffect(() => {
+    if (p.prefill) setMessage(p.prefill);
     p.consumed();
   }, []);
   useEffect(() => {
-    if (message.text || message.images.length) drafts.set(p.id, message);
-    else drafts.delete(p.id);
-  }, [message, p.id]);
-  useEffect(() => {
-    let live = true,
-      seq = 0,
-      seen = 0;
+    let live = true;
+    let seen = 0;
     let userMessageId: string | undefined;
     const load = async () => {
-      const n = ++seq;
       try {
-        const data = await api(url);
-        if (!live || seq !== n) return;
+        const data = await channel.read();
+        if (!live || !data) return;
         setThread(data);
         setFailed('');
         if (!active(data)) setStream({id: '', text: ''});
@@ -281,50 +318,54 @@ export function Conversation(p: {
     refresh.current = () => void load();
     void load();
     const timer = setInterval(load, 5000);
-    const events = new EventSource('/api' + url + '/events');
-    events.onmessage = ({data}) => {
-      if (!live) return;
-      const event = JSON.parse(data);
-      if (event.type === 'TEXT_MESSAGE_START' && event.role === 'user') userMessageId = event.messageId;
-      if (event.type === 'RUN_STARTED') setStream({id: '', text: ''});
-      if (event.type === 'TEXT_MESSAGE_CONTENT' && userMessageId && event.messageId === userMessageId) return;
-      if (event.type === 'snapshot' && event.output && event.run?.status === 'running') {
-        const saved = (event.messages || [])
-          .filter((m: Message) => m.role === 'assistant' && typeof m.content === 'string')
-          .map((m: Message) => m.content);
-        let text = String(event.output);
-        for (const content of saved) if (content && text.startsWith(content)) text = text.slice(content.length);
-        setStream({id: '', text});
-      }
-      if (event.type === 'TEXT_MESSAGE_CONTENT') {
-        setStream((last) => ({
-          id: event.messageId,
-          text: (!last.id || last.id === event.messageId ? last.text : '') + event.delta,
-        }));
-      } else if (
-        [
-          'RUN_STARTED',
-          'RUN_FINISHED',
-          'RUN_ERROR',
-          'SERVER_RUN',
-          'QUEUE',
-          'QUESTION',
-          'FILES',
-          'BACKGROUND',
-          'NOTE',
-          'snapshot',
-        ].includes(event.type)
-      ) {
-        void load();
-      }
-    };
+    const unsubscribe = channel.subscribe(
+      state => setThread(open => open ? {...open, ...state} : open),
+      event => {
+        if (!live) return;
+        if (event.type === 'QUEUE' && event.error) p.report(new Error(event.error));
+        if (event.type === 'TEXT_MESSAGE_START' && event.role === 'user') userMessageId = event.messageId;
+        if (event.type === 'RUN_STARTED') setStream({id: '', text: ''});
+        if (event.type === 'TEXT_MESSAGE_CONTENT' && userMessageId && event.messageId === userMessageId) return;
+        if (event.type === 'snapshot' && event.output && event.run?.status === 'running') {
+          const saved = (event.messages || [])
+            .filter((m: Message) => m.role === 'assistant' && typeof m.content === 'string')
+            .map((m: Message) => m.content);
+          let text = String(event.output);
+          for (const content of saved) if (content && text.startsWith(content)) text = text.slice(content.length);
+          setStream({id: '', text});
+        }
+        if (event.type === 'TEXT_MESSAGE_CONTENT') {
+          setStream((last) => ({
+            id: event.messageId,
+            text: (!last.id || last.id === event.messageId ? last.text : '') + event.delta,
+          }));
+        } else if (
+          [
+            'RUN_STARTED',
+            'RUN_FINISHED',
+            'RUN_ERROR',
+            'SERVER_RUN',
+            'QUEUE',
+            'MESSAGES',
+            'QUESTION',
+            'FILES',
+            'BACKGROUND',
+            'NOTE',
+            'snapshot',
+          ].includes(event.type)
+        ) {
+          void load();
+        }
+      },
+      refresh.current,
+    );
     return () => {
       live = false;
       clearInterval(timer);
-      events.close();
+      unsubscribe();
       refresh.current = () => {};
     };
-  }, [url]);
+  }, [channel]);
   useEffect(() => {
     const box = scroll.current;
     if (box && pinned.current) box.scrollTop = box.scrollHeight;
@@ -335,18 +376,14 @@ export function Conversation(p: {
       .catch(p.report);
   const send = async () => {
     if (busy || p.paused || (!message.text.trim() && !message.images.length)) return;
-    setBusy(true);
     try {
-      const images = await Promise.all(message.images.map(encodeImage));
-      await api(url + '/queue', {text: message.text, images, ...p.picker.settings});
-      drafts.delete(p.id);
-      setMessage({text: '', images: []});
-      pinned.current = true;
-      refresh.current();
+      await submit(async () => {
+        const images = await Promise.all(message.images.map(encodeImage));
+        await channel.enqueue({text: message.text, images, ...p.picker.settings});
+        pinned.current = true;
+      });
     } catch (e) {
-      p.report(e as Error);
-    } finally {
-      setBusy(false);
+      if (editor.current) p.report(e as Error);
     }
   };
   const attach = (files: FileList) => {
@@ -412,22 +449,7 @@ export function Conversation(p: {
             />
           )}
           <BackgroundStrip background={thread.background} open={() => setBackground(true)} />
-          {!!thread.queue?.length && (
-            <div className="queued">
-              {thread.queueHeld && <button onClick={() => void update('/queue/release')}>Resume queue</button>}
-              {thread.queue.map((item) => (
-                <div key={item.id}>
-                  <span title={item.text}>
-                    {item.held || 'Queued'} · {item.text || 'Image'}
-                  </span>
-                  <button onClick={() => void update('/queue/' + item.id + '/send')}>Send now</button>
-                  <button aria-label="Remove from queue" onClick={() => void update('/queue/' + item.id + '/remove')}>
-                    <X />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+          <QueuePanel thread={thread} running={running} act={channel.act} report={p.report} />
           <div className="composer">
             {message.images.map((f, i) => (
               <button

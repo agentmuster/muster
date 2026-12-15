@@ -1,3 +1,4 @@
+import {threadChannel} from '../../web/thread-channel';
 import {encodeImage} from './images';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -381,7 +382,7 @@ export function Draft(
       const {id} = await api('/threads', {cwd: p.folder.cwd, sources: p.sources.map((s) => s.id), automatic: false});
       localStorage.macFolder = p.folder.cwd;
       try {
-        if (text || images.length) await api('/threads/' + id + '/queue', {text, images, ...p.picker.settings});
+        if (text || images.length) await threadChannel(id, api).enqueue({text, images, ...p.picker.settings});
       } catch (e) {
         p.open(id, text, p.images);
         p.report(e as Error);

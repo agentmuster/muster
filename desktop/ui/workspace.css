@@ -215,7 +215,6 @@
 .mac-row strong,
 .mac-row small,
 .mac-file code,
-.queued span,
 .source-line strong,
 .mac-source small,
 .mac-source strong,
@@ -439,7 +438,6 @@
 .mac-dir,
 .context-title,
 .source-line,
-.queued > div,
 .mac-reply > strong {
   display: flex;
   align-items: center;
@@ -775,24 +773,33 @@
   background: var(--green);
   color: #182413;
 }
-.queued {
-  max-height: 120px;
-  overflow: auto;
+.mac .queue-panel {
+  width: 100%;
 }
-.queued > div {
-  padding: 4px 0;
-}
-.queued span {
-  flex: 1;
-  color: var(--muted);
-}
-.queued button {
-  padding: 4px 9px;
+.mac .queue-summary {
+  justify-content: flex-start;
 }
 .mac-inspector {
   flex: 0 0 clamp(400px, 35.5vw, 525px);
   border-left: 1px solid var(--border);
   background: var(--panel);
+}
+.inspector-resize {
+  position: absolute;
+  z-index: 1;
+  left: -5px;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.inspector-resize:hover,
+.inspector-resize:focus-visible {
+  background: linear-gradient(to right, transparent 4px, var(--green) 4px 6px, transparent 6px);
+}
+.expanded .inspector-resize {
+  display: none;
 }
 .mac-inspector nav {
   padding: 0 10px;
@@ -863,6 +870,9 @@
   }
 }
 @media (max-width: 1170px) {
+  .mac:not(.collapsed) .inspector-resize {
+    display: none;
+  }
   .mac:not(.collapsed) .mac-inspector {
     position: absolute;
     z-index: 6;
@@ -872,6 +882,9 @@
   }
 }
 @media (max-width: 960px) {
+  .inspector-resize {
+    display: none;
+  }
   .mac-inspector {
     position: absolute;
     z-index: 6;

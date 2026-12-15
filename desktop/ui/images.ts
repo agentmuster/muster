@@ -1,5 +1,6 @@
-type ImagePart = {type: 'image'; source: {type: 'data'; value: string; mimeType: string}};
-export async function encodeImage(image: File | string): Promise<ImagePart> {
+import type {QueueImage} from '../../shared/queue';
+
+export async function encodeImage(image: File | string): Promise<QueueImage> {
   let blob: Blob;
   if (typeof image === 'string') {
     if (!/^\/api\/uploads\/[a-f0-9-]+\.(png|jpg|gif|webp)$/.test(image)) throw new Error('Invalid image link.');

@@ -1,3 +1,5 @@
+import type {QueueEvent, QueueItem, QueueState} from '../shared/queue.js';
+export type {QueueItem} from '../shared/queue.js';
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {applyPatch, parsePatch, reversePatch} from 'diff';
 import {chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
@@ -189,7 +191,7 @@ export type PendingQuestion = {
   prefill?: string;
   at: number;
 };
-export type Thread = {
+export type Thread = QueueState & {
   id: string;
   title: string;
   cwd: string;
@@ -224,10 +226,6 @@ export type Thread = {
   piIdentity?: PiSession;
   /** Each file as it was before this thread first wrote or edited it, by resolved path. */
   baselines?: Record<string, {created: boolean; file?: string; at: number}>;
-  /** Messages sent while the thread was busy, run in order when it is free. Saved with the thread. */
-  queue?: QueueItem[];
-  /** Set when a run failed, was stopped or was interrupted with messages queued; they wait for the owner. */
-  queueHeld?: boolean;
   /** The Inbox request this thread works on. */
   /** The Inbox request it works on; kind is what its first message was, such as chat or email. */
   request?: {id: string; title: string; people: string[]; source: string; kind?: string};
@@ -239,27 +237,6 @@ export type Thread = {
 
 export type SessionAction = 'continue' | 'split' | 'new';
 
-export type QueueItem = {
-  id: string;
-  text: string;
-  /** Where a message came from when it was not typed here, such as "Teams · Dana Reyes". */
-  from?: string;
-  parts: any[];
-  model?: string;
-  thinking?: string;
-  created: number;
-  /** Sent into the running reply with "send now"; shown in the chat once Pi hands it to the model. */
-  steering?: boolean;
-  /**
-   * Waits for the owner instead of running in turn: still being discussed, a change of scope, or sent here with no
-   * automation to act on it. Held messages never block the ones behind them.
-   */
-  held?: 'discussion' | 'scope' | 'owner';
-  /** Why it is here or held, shown with it, such as "Same ticket TIC400123". */
-  note?: string;
-  /** Follow-ups of one request waiting together go to the agent as one message. */
-  group?: string;
-};
 export const MAX_QUEUE = 20;
 
 /** A thread title from its first message: pasted blocks are named, not quoted. */
@@ -1862,7 +1839,7 @@ export class Jobs {
   }
 
   private queueChanged(thread: Thread, extra: object = {}) {
-    this.threadBus(thread.id).emit('event', {type: 'QUEUE', queue: thread.queue ?? [], held: !!thread.queueHeld, ...extra});
+    this.threadBus(thread.id).emit('event', {type: 'QUEUE', queue: thread.queue ?? [], held: !!thread.queueHeld, ...extra} satisfies QueueEvent);
   }
 
   enqueue(
@@ -1958,8 +1935,9 @@ export class Jobs {
   private queuedImages(item: QueueItem): PiImage[] {
     const images: PiImage[] = [];
     for (const part of item.parts) {
-      const name = typeof part?.source?.value === 'string' ? part.source.value.split('/').pop() : '';
-      const file = part?.type === 'image' && name ? uploadPath(name) : undefined;
+      if (part?.type !== 'image') continue;
+      const name = part.source?.value?.split('/').pop();
+      const file = name ? uploadPath(name) : undefined;
       if (file) images.push({type: 'image', data: readFileSync(file).toString('base64'), mimeType: part.source.mimeType || 'image/png'});
     }
     return images;

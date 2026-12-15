@@ -1105,6 +1105,10 @@ button.context-meter:hover {
 .queue-images {
   display: flex;
   gap: 4px;
+  max-width: 35%;
+  overflow-x: auto;
+}
+.queue-images a {
   flex-shrink: 0;
 }
 .queue-images img {

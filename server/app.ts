@@ -1175,7 +1175,10 @@ app.get('/api/threads/:id/events', (req, res, next) => {
     res.write(`id: ${++sequence}\ndata: ${JSON.stringify(event)}\n\n`);
   };
   // Reconnects get the saved state, then live events from any run on this thread.
-  write({type: 'snapshot', messages: thread.messages, run: thread.run, output: thread.output || ''});
+  write({
+    type: 'snapshot', messages: thread.messages, run: thread.run, output: thread.output || '',
+    queue: thread.queue ?? [], held: !!thread.queueHeld,
+  });
   const bus = jobs.threadBus(thread.id);
   bus.on('event', write);
   const heartbeat = setInterval(() => {

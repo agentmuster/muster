@@ -1,3 +1,7 @@
+import {QueuePanel} from './queue';
+import {threadChannel} from './thread-channel';
+import {createThreadDrafts} from './thread-drafts';
+import type {QueueImage, QueueState} from '../shared/queue';
 import {createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
@@ -55,22 +59,8 @@ const DiffView = lazy(() => import('./diff-view'));
 const TerminalPanel = lazy(() => import('./terminal').then(module => ({default: module.TerminalPanel})));
 type Attention = {kind: 'help' | 'question' | 'queue' | 'reply' | 'stopped'; label: string; at: number};
 type Notice = {id: string; thread: string; title: string; attention: Attention};
-type QueuedMessage = {
-  id: string;
-  text: string;
-  parts: any[];
-  model?: string;
-  created: number;
-  steering?: boolean;
-  from?: string;
-  /** Waiting for the owner: still being discussed, a change of scope, or nobody set to act on it. */
-  held?: 'discussion' | 'scope' | 'owner';
-  /** Why it is here, such as "Same ticket TIC400123". */
-  note?: string;
-};
-const HELD_LABEL = {discussion: 'Being discussed', scope: 'Changes the scope', owner: 'Waiting for you'};
 type Run = {id: string; status: string; activity: string; error?: string; truncated?: boolean; task?: 'compact' | 'stats'};
-type Thread = {
+type Thread = QueueState & {
   /** The automation that started the thread. */
   automation?: {id: string; name: string};
   /** The Inbox request the thread works on. */
@@ -89,7 +79,6 @@ type Thread = {
   thinking?: string;
   origin?: {action: string; engine: string; title: string; path: string};
   contextUsage?: {tokens: number | null; contextWindow: number | null; percent: number | null; at: number};
-  queue?: QueuedMessage[];
   /** What the agent asked the owner to do in the browser, while it waits. */
   help?: {at: number; text: string};
   /** The Pi session file the thread writes, when it continues or forked one. */
@@ -101,7 +90,6 @@ type Thread = {
   /** Ticket numbers it is about, such as TIC400123. */
   tickets?: string[];
   seenAt?: number;
-  queueHeld?: boolean;
   files?: SharedFile[];
 };
 
@@ -638,7 +626,8 @@ type FinderState = {
 /** What the chat box needs to queue messages while the thread is busy. */
 const QueueContext = createContext<{
   busy: boolean;
-  enqueue: (text: string, images: any[]) => Promise<void>;
+  id: string;
+  enqueue: (text: string, images: QueueImage[]) => Promise<void>;
   /** Runs the last message again on a branch without the reply it got. */
   retry?: () => void;
   /** The thread's queued messages, shown just above the box. */
@@ -651,6 +640,7 @@ const QueueContext = createContext<{
   savedImages?: Map<string, any[]>;
 }>({
   busy: false,
+  id: '',
   enqueue: async () => {},
 });
 
@@ -727,16 +717,19 @@ async function attachmentsReady(timeoutMs = 60_000) {
 }
 
 function takeAttachments() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('.copilotKitAttachmentQueueRemoveButton');
   const images = [...document.querySelectorAll<HTMLImageElement>('.copilotKitAttachmentQueueItem img')]
     .map(img => /^data:([^;]+);base64,(.+)$/.exec(img.getAttribute('src') || ''))
     .filter((match): match is RegExpExecArray => !!match)
-    .map(match => ({type: 'image', source: {type: 'data', value: match[2], mimeType: match[1]}}));
+    .map((match): QueueImage => ({type: 'image', source: {type: 'data', value: match[2], mimeType: match[1]}}));
   return {
     images,
-    clear: () =>
-      document.querySelectorAll<HTMLButtonElement>('.copilotKitAttachmentQueueRemoveButton').forEach(button => button.click()),
+    clear: () => buttons.forEach(button => button.click()),
   };
 }
+
+type ChatDraft = {text: string; snippets: {id: string; text: string}[]};
+const chatDrafts = createThreadDrafts<ChatDraft>({text: '', snippets: []}, d => !d.text && !d.snippets.length);
 
 /**
  * The chat box. It keeps CopilotKit's structure and class names (its paste handler looks for a textarea
@@ -752,12 +745,12 @@ function ChatInput(props: {
   chatReady?: boolean;
 }) {
   const queueing = useContext(QueueContext);
-  const [text, setText] = useState('');
-  // Large pastes wait beside the box as snippets and are added to the message when it is sent.
-  const [snippets, setSnippets] = useState<{id: string; text: string}[]>([]);
+  const {id} = queueing;
+  const {draft, setDraft, saving, submit} = chatDrafts.useDraft(id);
+  const {text, snippets} = draft;
+  const setText = (text: string) => setDraft({...chatDrafts.get(id), text});
   const [viewing, setViewing] = useState<{id: string; text: string} | null>(null);
   const [attached, setAttached] = useState(0);
-  const [saving, setSaving] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const voice = useRef<Dictation | null>(null);
@@ -779,7 +772,7 @@ function ChatInput(props: {
   useEffect(() => {
     const session = new Dictation(
       recognitionConstructor(),
-      words => setText(draft => appendDictation(draft, words)),
+      words => setText(appendDictation(chatDrafts.get(id).text, words)),
       setDictation,
       navigator.language || 'en-US',
     );
@@ -823,34 +816,24 @@ function ChatInput(props: {
     if (!canSend) return;
     const prompt = message();
     if (prompt.length > MAX_MESSAGE_CHARS) return void queueing.report?.(new Error(MESSAGE_TOO_LONG));
-    if (document.querySelector('.copilotKitAttachmentQueuePreviewPlaceholder, .copilotKitAttachmentQueueOverlay')) {
-      // A pasted image is still loading: wait for it rather than sending without it.
-      setSaving(true);
-      const ready = await attachmentsReady();
-      setSaving(false);
-      if (!ready) return void queueing.report?.(new Error('An image is still loading. Try sending again in a moment.'));
-    }
-    if (!busy) {
-      void props.onSend(prompt).catch(error => queueing.report?.(error));
-      setText('');
-      setSnippets([]);
-      box.current?.focus();
-      return;
-    }
-    const {images, clear} = takeAttachments();
-    if (images.length !== document.querySelectorAll('.copilotKitAttachmentQueueItem').length) {
-      return void queueing.report?.(new Error('An image is not ready. Remove it and attach it again. Your message has not been sent.'));
-    }
-    setSaving(true);
     try {
-      await queueing.enqueue(prompt, images);
-      setText('');
-      setSnippets([]);
-      clear();
-    } catch {
-      // enqueue reports the error. Leave the draft and its attachments in place.
+      await submit(async () => {
+        if (!(await attachmentsReady())) throw new Error('An image is still loading. Try sending again in a moment.');
+        if (!box.current) throw new Error('Return to the thread to finish sending.');
+        if (!busy) {
+          void props.onSend(prompt).catch(error => queueing.report?.(error));
+          return;
+        }
+        const {images, clear} = takeAttachments();
+        if (images.length !== document.querySelectorAll('.copilotKitAttachmentQueueItem').length) {
+          throw new Error('An image is not ready. Remove it and attach it again. Your message has not been sent.');
+        }
+        await queueing.enqueue(prompt, images);
+        if (box.current) clear();
+      });
+    } catch (error) {
+      if (box.current) queueing.report?.(error);
     } finally {
-      setSaving(false);
       box.current?.focus();
     }
   };
@@ -877,7 +860,7 @@ function ChatInput(props: {
                 <button
                   className="snippet-chip-remove"
                   aria-label="Remove pasted text"
-                  onClick={() => setSnippets(list => list.filter(item => item.id !== snippet.id))}
+                  onClick={() => setDraft({...draft, snippets: snippets.filter(item => item.id !== snippet.id)})}
                 >
                   ×
                 </button>
@@ -889,6 +872,7 @@ function ChatInput(props: {
         {menuItems && <SlashMenu items={menuItems} active={menuActive} pick={pickCommand} hover={setMenuActive} />}
         <textarea
           ref={box}
+          readOnly={saving}
           rows={1}
           value={text}
           onPaste={event => {
@@ -897,7 +881,7 @@ function ChatInput(props: {
             const pasted = event.clipboardData.getData('text/plain');
             if (!isLargePaste(pasted)) return;
             event.preventDefault();
-            setSnippets(list => [...list, {id: crypto.randomUUID(), text: pasted}]);
+            setDraft({...draft, snippets: [...snippets, {id: crypto.randomUUID(), text: pasted}]});
           }}
           placeholder={busy ? 'Queue a message for after this reply…' : 'Message, ticket or image… (/ for commands)'}
           onChange={event => setText(event.target.value)}
@@ -1029,111 +1013,6 @@ function RequestBanner(props: {request: NonNullable<Thread['request']>; status?:
         <button className="quiet" onClick={() => props.mark('done')} title="Mark the request done in the Inbox">
           Mark done
         </button>
-      )}
-    </div>
-  );
-}
-
-/** Messages waiting for the thread, at the top of the chat. Survives reloads: the queue lives on the server. */
-function QueuePanel(props: {
-  thread: Thread;
-  running: boolean;
-  act: (url: string) => Promise<void>;
-}) {
-  const queue = props.thread.queue ?? [];
-  const [open, setOpen] = useState(true);
-  const [busy, setBusy] = useState('');
-  if (!queue.length) return null;
-  const base = '/threads/' + props.thread.id + '/queue';
-  const run = async (key: string, url: string) => {
-    setBusy(key);
-    try {
-      await props.act(url);
-    } finally {
-      setBusy('');
-    }
-  };
-  const held = queue.filter(item => item.held);
-  const allHeld = held.length === queue.length;
-  return (
-    <div className={'queue-panel' + (props.thread.queueHeld || allHeld ? ' held' : '')}>
-      <button className="queue-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <span className="queue-count">{queue.length}</span>
-        <span>
-          {allHeld
-            ? held.every(item => item.held === 'discussion')
-              ? `Being discussed · held back from the agent. Send with ⚡ once it's decided, or remove`
-              : 'Waiting for you · send to the agent with ⚡, or remove'
-            : props.thread.queueHeld && queue[0]?.from
-            ? `New message from ${queue[0].from} · send it to the agent with ⚡, or remove it`
-            : props.thread.queueHeld
-            ? 'Queued messages are on hold after an interrupted or failed run'
-            : props.running
-              ? `queued · sent in order after the current reply`
-              : 'queued · starting shortly'}
-        </span>
-        <span className="queue-caret">{open ? '▴' : '▾'}</span>
-      </button>
-      {open && (
-        <ol>
-          {queue.map((item, index) => {
-            const images = item.parts
-              .filter(part => part.type === 'image' && typeof part.source?.value === 'string' && part.source.value.startsWith('/api/uploads/'))
-              .map(part => part.source.value as string);
-            return (
-              <li key={item.id} className={item.held ? 'held ' + item.held : undefined}>
-                <span className="queue-text" title={item.text}>
-                  {item.held && <small className={'queue-held ' + item.held}>{HELD_LABEL[item.held]} · </small>}
-                  {item.from && <small className="queue-from">From {item.from} · </small>}
-                  {item.held ? (
-                    <span className="queue-message">{item.text.replace(/\s+/g, ' ')}</span>
-                  ) : (
-                    item.text.replace(/\s+/g, ' ') || (images.length ? '' : 'Image only')
-                  )}
-                  {item.note && <small className="queue-note">{item.note}</small>}
-                </span>
-                {images.length > 0 && (
-                  <span className="queue-images">
-                    {images.map(src => (
-                      <a key={src} href={src} target="_blank" rel="noopener" title="Open the image">
-                        <img src={src} alt="Queued image" loading="lazy" />
-                      </a>
-                    ))}
-                  </span>
-                )}
-                {item.steering ? (
-                  <small className="queue-steering">Sent · the agent reads it after its current step</small>
-                ) : (
-                  <>
-                    <button
-                      className="icon-button"
-                      disabled={!!busy}
-                      title={props.running ? 'Send now: the agent reads it after its current step' : 'Send now'}
-                      aria-label="Send now"
-                      onClick={() => void run(item.id + 'send', `${base}/${item.id}/send`)}
-                    >
-                      {busy === item.id + 'send' ? '…' : '⚡'}
-                    </button>
-                    <button
-                      className="icon-button"
-                      disabled={!!busy}
-                      title="Remove from the queue"
-                      aria-label="Remove from the queue"
-                      onClick={() => void run(item.id + 'remove', `${base}/${item.id}/remove`)}
-                    >
-                      ×
-                    </button>
-                  </>
-                )}
-                {index === 0 && props.thread.queueHeld && (
-                  <button className="quiet" disabled={!!busy} onClick={() => void run('release', `${base}/release`)}>
-                    Resume queue
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ol>
       )}
     </div>
   );
@@ -1748,7 +1627,7 @@ function FinderPanel(props: {
         automatic: props.selected.length > 0,
       });
       if (text) {
-        await api(`/threads/${created.id}/queue`, {text, model: props.model || undefined, thinking: props.thinking || undefined});
+        await threadChannel(created.id, api).enqueue({text, model: props.model || undefined, thinking: props.thinking || undefined});
         sessionStorage.removeItem('muster.finderQuery');
         sessionStorage.removeItem('muster.finderId');
       }
@@ -2206,6 +2085,9 @@ function urlWith(changes: Record<string, string>) {
 
 function App() {
   const [signed, setSigned] = useState<boolean | undefined>();
+  useEffect(() => {
+    if (signed === false) chatDrafts.clear();
+  }, [signed]);
   const [status, setStatus] = useState<any>();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [thread, setThread] = useState<Thread | null>(null);
@@ -2335,7 +2217,9 @@ function App() {
   }, []);
   // Set while a compaction started from the header runs, so the chat reloads to show its note.
   const compacting = useRef('');
-  const steered = useRef(false);
+  const channel = useMemo(() => thread ? threadChannel<Thread>(thread.id, api) : null, [thread?.id]);
+  const selectedChannel = useRef(channel);
+  selectedChannel.current = channel;
   // Bumping this remounts the chat, which reconnects and reloads the thread's latest messages.
   const [chatVersion, setChatVersion] = useState(0);
   const [model, setModel] = usePref('model', '');
@@ -2405,10 +2289,10 @@ function App() {
       setCwd(value => value || nextStatus.defaultCwd);
       setThreads(await api('/threads'));
       // A reply that comes back after the owner opened another thread must not switch the view back.
-      const id = current.current?.id;
-      if (id) {
-        const next = await api('/threads/' + id);
-        if (current.current?.id === id) setThread(next);
+      const active = selectedChannel.current;
+      if (active) {
+        const next = await active.read();
+        if (next && selectedChannel.current === active) setThread(next);
       }
     } catch (e: any) {
       if (signed) setError(e.message);
@@ -2628,58 +2512,60 @@ function App() {
     setMenu(false);
     setShowContext(false);
     setBackgroundOpen(false);
-    if (!thread) return;
+    if (!channel || !signed) return;
     setActivity('');
-    const stream = new EventSource('/api/threads/' + thread.id + '/events');
-    stream.onmessage = message => {
-      const event = JSON.parse(message.data);
-      if (event.type === 'snapshot') setActivity(event.output || '');
-      if (event.type === 'FILES') setThread(open => (open ? {...open, files: event.files} : open));
-      if (event.type === 'ACTIVITY' && typeof event.activity === 'string') {
-        setThread(open => (open?.run ? {...open, run: {...open.run, activity: event.activity}} : open));
-      }
-      if (event.type === 'QUESTION') {
-        setThread(open => (open ? {...open, question: event.question ?? undefined} : open));
-        void refresh();
-      }
-      if (event.type === 'BACKGROUND') {
-        setThread(open => (open ? {...open, background: event.background} : open));
-        void refresh();
-      }
-      if (event.type === 'QUEUE') {
-        setThread(open => (open ? {...open, queue: event.queue, queueHeld: event.held} : open));
-        // The chat showed a message that the server queued instead; reload to show the real state.
-        if (event.fallback) reloadRef.current();
-        if (event.steered) steered.current = true;
-        if (event.error) setError(event.error);
-      }
-      // The server started a queued message; reconnect the chat so it streams that reply.
-      if (event.type === 'SERVER_RUN') reloadRef.current();
-      // Muster added a note after the reply, such as a lesson learned from the owner's message.
-      if (event.type === 'NOTE') reloadRef.current();
-      // A message sent into the running reply carried images, which the stream does not: fetch the saved thread,
-      // whose copy of the message has them.
-      if (event.type === 'MESSAGES') void refresh();
-      if (event.type === 'RUN_STARTED') {
-        setActivity('');
-        void refresh();
-      }
-      if (event.type === 'TEXT_MESSAGE_CONTENT') setActivity(text => (text + event.delta).slice(-50_000));
-      if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
-        // A steered message is saved in the thread but was never part of the chat's own stream.
-        if (steered.current) {
-          steered.current = false;
-          reloadRef.current();
-        } else if (compacting.current === current.current?.id) {
-          compacting.current = '';
-          reloadRef.current();
-        } else {
+    let steered = false;
+    return channel.subscribe(
+      state => setThread(open => open?.id === channel.id ? {...open, ...state} : open),
+      event => {
+        if (selectedChannel.current !== channel) return;
+        if (event.type === 'snapshot') setActivity(event.output || '');
+        if (event.type === 'FILES') setThread(open => (open ? {...open, files: event.files} : open));
+        if (event.type === 'ACTIVITY' && typeof event.activity === 'string') {
+          setThread(open => (open?.run ? {...open, run: {...open.run, activity: event.activity}} : open));
+        }
+        if (event.type === 'QUESTION') {
+          setThread(open => (open ? {...open, question: event.question ?? undefined} : open));
           void refresh();
         }
-      }
-    };
-    return () => stream.close();
-  }, [thread?.id]);
+        if (event.type === 'BACKGROUND') {
+          setThread(open => (open ? {...open, background: event.background} : open));
+          void refresh();
+        }
+        if (event.type === 'QUEUE') {
+          // The chat showed a message that the server queued instead; reload to show the real state.
+          if (event.fallback) reloadRef.current();
+          if (event.steered) steered = true;
+          if (event.error) setError(event.error);
+        }
+        // The server started a queued message; reconnect the chat so it streams that reply.
+        if (event.type === 'SERVER_RUN') reloadRef.current();
+        // Muster added a note after the reply, such as a lesson learned from the owner's message.
+        if (event.type === 'NOTE') reloadRef.current();
+        // A message sent into the running reply carried images, which the stream does not: fetch the saved thread,
+        // whose copy of the message has them.
+        if (event.type === 'MESSAGES') void refresh();
+        if (event.type === 'RUN_STARTED') {
+          setActivity('');
+          void refresh();
+        }
+        if (event.type === 'TEXT_MESSAGE_CONTENT') setActivity(text => (text + event.delta).slice(-50_000));
+        if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
+          // A steered message is saved in the thread but was never part of the chat's own stream.
+          if (steered) {
+            steered = false;
+            reloadRef.current();
+          } else if (compacting.current === current.current?.id) {
+            compacting.current = '';
+            reloadRef.current();
+          } else {
+            void refresh();
+          }
+        }
+      },
+      () => void refreshRef.current(),
+    );
+  }, [channel, signed]);
 
   const report = (e: any) => setError(e.message);
   const compact = async () => {
@@ -2700,6 +2586,7 @@ function App() {
   const threadBusy = !!thread?.run && ACTIVE.includes(thread.run.status) && thread.run.task !== 'stats';
   const queueing = useMemo(
     () => ({
+      id: thread?.id ?? '',
       busy: threadBusy || !!status?.takeover,
       retry: async () => {
         if (!thread) return;
@@ -2714,24 +2601,12 @@ function App() {
           report(e);
         }
       },
-      enqueue: async (text: string, images: any[]) => {
-        if (!thread) return;
-        try {
-          const body = {text, images, model: model || undefined, thinking: thinking || undefined};
-          const added = await api('/threads/' + thread.id + '/queue', body);
-          // The queue event may have arrived first.
-          setThread(open =>
-            open && open.id === thread.id && !open.queue?.some(item => item.id === added.id)
-              ? {...open, queue: [...(open.queue ?? []), added]}
-              : open,
-          );
-        } catch (e) {
-          report(e);
-          throw e;
-        }
+      enqueue: async (text: string, images: QueueImage[]) => {
+        if (!channel) throw new Error('Open a thread to queue a message.');
+        await channel.enqueue({text, images, model: model || undefined, thinking: thinking || undefined});
       },
     }),
-    [thread?.id, threadBusy, status?.takeover, model, thinking],
+    [channel, threadBusy, status?.takeover, model, thinking],
   );
   // Pull-request links count only when an installed module provides them, such as Bitbucket pull requests.
   const prProviders: PrProvider[] = moduleList.filter(m => m.providers?.pullRequests).map(m => ({module: m.id, links: m.providers!.pullRequests!.links}));
@@ -2786,8 +2661,6 @@ function App() {
 
   /** Reloads the open chat from the server, keeping any draft in the message box. */
   const reloadChat = () => {
-    const draft = document.querySelector<HTMLTextAreaElement>('.copilotKitInput textarea')?.value ?? '';
-    if (draft && current.current) setPrefillFor({thread: current.current.id, text: draft});
     setChatVersion(version => version + 1);
     void refresh();
   };
@@ -3441,18 +3314,7 @@ function App() {
                         {thread.question && <QuestionCard threadId={thread.id} question={thread.question} api={api} report={report} />}
                         <ActivityStrip running={running && !thread.question} activity={thread.run?.activity} />
                         <BackgroundStrip background={thread.background} open={() => setBackgroundOpen(true)} />
-                        <QueuePanel
-                          thread={thread}
-                          running={running}
-                          act={async url => {
-                            try {
-                              await api(url, {});
-                            } catch (e) {
-                              report(e);
-                            }
-                            void refresh();
-                          }}
-                        />
+                        {channel && <QueuePanel thread={thread} running={running} act={channel.act} report={report} />}
                       </>
                     ),
                   }}

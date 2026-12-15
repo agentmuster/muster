@@ -233,10 +233,14 @@ test('search accepts queries that look like options, and a dead indexer is repor
   assert.equal(status.index.phase, 'interrupted');
 });
 
-test('an open event stream sees runs started after it connected', async () => {
+test('an open event stream sees runs started after it connected', async t => {
   const thread = await post('/api/threads', {cwd: dir, automatic: false}).then(r => r.json());
   const controller = new AbortController();
-  const stream = await fetch(base + `/api/threads/${thread.id}/events`, {headers: {cookie}, signal: controller.signal});
+  // A failed assertion must not leave an open stream keeping the server alive.
+  t.after(() => controller.abort());
+  const stream = await fetch(base + `/api/threads/${thread.id}/events`, {
+    headers: {cookie}, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+  });
   const reader = stream.body!.getReader();
   const decoder = new TextDecoder();
   let received = '';
@@ -249,7 +253,12 @@ test('an open event stream sees runs started after it connected', async () => {
       received += decoder.decode(value);
     }
   };
-  await readUntil('"type":"snapshot"');
+  await readUntil('\n\n');
+  const data = received.split('\n').find(line => line.startsWith('data: '))!;
+  const snapshot = JSON.parse(data.slice(6));
+  assert.equal(snapshot.type, 'snapshot');
+  assert.deepEqual(snapshot.queue, []);
+  assert.equal(snapshot.held, false);
   for (const prompt of ['first run', 'second run']) {
     received = '';
     assert.equal((await post(`/api/threads/${thread.id}/run`, {prompt})).status, 200);

@@ -1,3 +1,4 @@
+import type {QueueState} from '../../shared/queue';
 import type {PendingQuestion} from '../../web/question';
 import type {ThreadBackground} from '../../web/background';
 
@@ -26,7 +27,7 @@ export type Message = {
   role: string;
   content?: string | {type: string; text?: string; source?: {value: string}}[];
 };
-export type Thread = {
+export type Thread = QueueState & {
   id: string;
   title: string;
   updated: number;
@@ -39,8 +40,6 @@ export type Thread = {
   files?: FileEntry[];
   messages?: Message[];
   contextUsage?: {percent: number | null};
-  queue?: {id: string; text: string; held?: string}[];
-  queueHeld?: boolean;
   piSession?: {path?: string};
   request?: {title: string};
 };
