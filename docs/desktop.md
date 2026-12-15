@@ -20,6 +20,7 @@ The window says **Offline preview**. The sample service runs in memory. It does 
 2. Press ⌘K and search for `region`. Step through the matches. Choose **New with context** to see the selected Codex session in a draft.
 3. Open **Inbox** and switch between **Prepare** and **Act**. Choose **Start thread** to see the unsent instructions.
 4. Use ⌘B to hide or show the sidebar. Choose a waiting thread from the Mac menu bar, then select **Hold off** in the export thread. The waiting count falls from two to one.
+5. Select **Check webhook retries**. One sample message is already queued. Add two follow-ups, send one with **⚡** and remove another with **×**. Stop the sample run, then choose **Resume queue**. The preview simulates delivery in memory.
 
 ## Connect to your local service
 
@@ -50,7 +51,8 @@ Drag Muster to Applications and open it. For Intel support, use `npm run build` 
 ## Workspace
 
 - **Threads** groups work by Needs you, Running and Recent. Filter by project or press ⌘B to hide the sidebar. Follow live replies, answer questions and queue follow-ups. Closing the window leaves the service and jobs running.
-- **Review changes** opens file diffs next to the conversation, or over it in narrow windows. Activity shows tool results. Pull requests uses the same provider modules, review checks and merge confirmations as the web app.
+- **Queue** shows follow-ups above the composer. Choose **⚡ Send now** to steer the agent after its current step, or **×** to remove a waiting message. After a stop or failure, **Resume queue** runs eligible messages in order. Individual Inbox holds still need your decision.
+- **Review changes** opens file diffs next to the conversation, or over it in narrow windows. Drag the divider or focus it and use the left and right arrow keys. Home and End select the minimum and maximum widths. The app remembers your width when you close the inspector. Activity shows tool results. Pull requests uses the same provider modules, review checks and merge confirmations as the web app.
 - **History** searches indexed sessions with ⌘K. Continue writes to the original Pi session. Split forks a Pi session or imports a Claude Code or Codex conversation. New with context adds the session to a draft.
 - **New thread** opens with ⌘N. Choose a working folder with the folder button, select a model and attach images. Add up to six earlier sessions. Find sessions uses Pi to rank matches. Start thread or ⌘Enter sends the draft.
 - **Inbox** shows requests and their source messages. Start thread links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
@@ -78,6 +80,10 @@ The app reads the port from `~/.muster/.env` and finds the data folder the way t
 ```
 
 `serviceLabel` is the launchd label used by Start and Restart. Every field is optional.
+
+## Check the shared queue locally
+
+From the repository root, install both sets of dependencies and Electron as above. Use Chrome and a Python environment with the project requirements. Run `npm run build`, `npm --prefix desktop run ui` and `npm run smoke:queue`. The test opens Chrome and, on macOS, Electron with disposable profiles. It starts its own service on a temporary loopback port and uses fake Pi. No provider sign-in is needed.
 
 ## Limits
 

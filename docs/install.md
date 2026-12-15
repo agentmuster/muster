@@ -1,5 +1,7 @@
 # Installing Muster
 
+To try the [offline Mac preview](desktop.md#try-the-offline-preview), install only the desktop dependencies described there. The preview uses sample data and runs without a local service or provider. The live Mac app still needs the separate service described below.
+
 ```sh
 curl -fsSL https://agentmuster.io/install.sh | bash
 ```

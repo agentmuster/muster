@@ -33,7 +33,7 @@ Choose a command from the same `desktop/` directory.
 | `npm run preview` | An offline workspace with sample threads that reset when you quit | Optional |
 | `npm start` | Your threads, session history and inbox | Required |
 
-Press **⌘K** to search sessions or open **Review changes** to see the diff beside a conversation. The menu bar shows how many threads need your input. See the [Mac guide](docs/desktop.md) for packaging, shortcuts and connection settings.
+Press **⌘K** to search sessions or open **Review changes** to see the diff beside a conversation. Drag the divider to resize the inspector. While a reply runs, queue follow-ups, send one immediately or remove it. The menu bar shows how many threads need your input. See the [Mac guide](docs/desktop.md) for packaging, shortcuts and connection settings.
 
 <picture>
   <source srcset="docs/images/overview.webp" media="(prefers-reduced-motion: reduce)">

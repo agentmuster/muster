@@ -1,0 +1,328 @@
+# Muster Wave 2 | Codex handoff
+
+**15 December 2026 · Design and implementation plan · First iteration preserved, Wave 2A in progress**
+
+**Decision.** Build on the web application and keep the Mac split view. Both clients should use the same React components, state transitions and service contracts. Electron handles the parts that need macOS. A developer should be able to try Muster without a provider account, connect their own work when ready and return to the same thread from the web.
+
+**Product promise.** Find work across Claude Code, Codex and Pi, bring the relevant context into a Pi thread, review the result and teach Muster what to do differently next time.
+
+## Implementation log
+
+### 15 December 2026 · 2A
+
+- Fetched upstream. PR #1 was open and mergeable. Created `feat/wave-2-shared-workspace` from its tip `5aae161`, with `origin/main` at `24cfb48`. Keep the stack separate until #1 lands.
+- The [action inventory](WAVE_2_ACTIONS.md) tracks 246 actions and checks across both renderers. Of those, 42 are marked as Mac gaps. Shared code alone does not count as tested parity.
+- Built a disposable archive of the base before testing. All 178 Node and 23 Python tests passed, including the two-run HTTP event stream. Run with a synthetic home outside `/tmp`, which the file-sharing tests deliberately allow.
+
+**Clean branch validation.** Exported the staged source into an empty directory. Root and desktop `npm ci`, both TypeScript checks, both renderer builds, all 13 standalone desktop tests, `npm test` (184 Node tests including desktop, 23 Python tests) and `npm run smoke:queue` passed. The web build still warns about large chunks and third-party directives. The HTTP event-stream test passed on both revisions. The historical stall did not reproduce. The test now closes its stream even after failure and checks the queue snapshot.
+
+**First slice implemented.** [Queue controls](../web/queue.tsx), the [thread channel](../web/thread-channel.ts), [in-memory drafts](../web/thread-drafts.ts) and [queue contracts](../shared/queue.ts) now serve both layouts. The service owns queue order and includes the queue and hold flag in reconnect snapshots. Each selection has one thread event stream. A slow poll cannot overwrite a newer queue event, and the client never appends a late POST response. CopilotKit still owns the web conversation. Mac keeps its split view, with a draggable, keyboard-adjustable divider that remembers its width locally.
+
+**Parity evidence.** `npm run smoke:queue` exercised production builds with synthetic data on desktop Chrome, touch-emulated mobile Chrome and Electron. Queue during streaming, collapse, expand, inspect an image, remove, send now, stop, resume and reload all passed. The test checks ordered and unique saved messages, a retained draft after switching threads, a distinct second editor, inspector resize and reopening the Mac thread on web. Mobile also exercised a failed send, the offline shell and recovery. [Checklist and tests](WAVE_2_ACTIONS.md#queue).
+
+**Live-only defect found.** Electron's protocol forwarding omitted Origin, so the service rejected the first real Mac queue POST with 403. The [host relay](../desktop/muster.mjs) now restores a missing header only for JSON API posts from recognized pages on the configured origin. The service's Host, Origin and session checks remain in force. Unsupported origins and missing referrers are covered in [desktop tests](../test/desktop.test.ts).
+
+**Next increment.** Start 2B with the shared composer and attachment lifecycle. Keep web CopilotKit in place, confirm the one-React-per-renderer setup from clean installs, and share slash command selection, long pastes and image drafts before expanding the streaming work. Both locks currently resolve React 19.3.1. The desktop bundler still aliases React and substitutes its patch viewer. Verify unsent web images across navigation, long disconnects, display preferences, tool events and a real installed phone PWA. Keep Open original workspace available.
+
+### Installer feasibility · 15 December 2026
+
+Exploratory measurements on one Apple silicon Mac, macOS 15, with isolated homes, loopback ports and synthetic data. These were separate local experiments. The release format and production install path remain open.
+
+| Check | Result and follow-up |
+| --- | --- |
+| Independent desktop | Built an unsigned arm64 app with Electron 45.5.0 and electron-builder in directory mode. With a fresh app profile, no service and only system binaries on PATH, launching with `--preview` reached the sample queue in 2.11 s and Send now worked. The app occupied about 269 MiB on disk. Its ZIP was 116 MiB. The timing included automation startup and one navigation. |
+| Private service | Staged the 0.1.0 service from `npm pack` on the built PR #1 base. Included `tsx` in production dependencies for this experiment, since the service entry is TypeScript. Launched with a private arm64 Node 24.24.0 and standalone CPython 3.12.16 with the requirements installed. The service tree with runtimes occupied about 1.2 GiB and compressed to 252 MiB before pruning. Pi and Electron were separate. No release assets were published. |
+| Startup and discovery | On first start the HTTP probe passed after 1.05 s and desktop-key sign-in plus status after 1.32 s. A second client discovered the same service from the temporary install's custom port and data folder. Existing Pi 1.5.2 in a clean home returned zero models, separately from healthy service and sign-in. No live prompt was sent. |
+| Busy port | A second service failed with `EADDRINUSE`. The original desktop check accepted an unrelated 200 response. The updated check rejected that listener, disallows redirects and accepted the staged service. A generic JSON success response still cannot prove identity or compatibility. Add version and installation checks before automatic reuse in 2D. |
+| Native terminal | Direct node-pty 1.1.0 loaded, but spawning failed with a non-executable helper. The existing [terminal loader](../server/terminal.ts) repaired the mode in a writable copy. A fixture shell produced the expected marker and exited 0. Set execute permissions before signing a read-only bundle. |
+| Indexer | The private interpreter indexed one synthetic Pi transcript with two chunks and zero errors. Searching for `region` returned the expected excerpt. A one-session corpus skips semantic indexing. Check a larger fixture before sizing retrieval. |
+| Redistribution and signing | Inspected local Node, Python, node-pty, Electron and wheel notices and Pi package metadata. Preserve third-party notices, including native libraries bundled in scientific wheels. Complete the transitive license review before distribution. Test Intel separately, sign nested executables and libraries, enable hardened runtime and follow [Apple’s notarization process](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/). The desktop build still has `identity: null`. |
+| Still open | A clean macOS account or VM, signed download, Intel build, managed Pi installation, authenticated provider, compatibility negotiation, launchd upgrade, rollback and uninstall remain untested. No login service or user install was changed. |
+
+## 1. Start here in a new Codex chat
+
+Open the **inner** repository folder, `~/playground/muster/muster`. Paste this into the new conversation.
+
+> Read `docs/MUSTER_WAVE_2_HANDOFF.md` in full. This is the agreed plan for Muster Wave 2. Check the current branch, working tree, upstream main and PR #1 before editing. Preserve existing work. Read the implementation log and action inventory first. Continue from the next increment on the existing Wave 2 branch. Recheck the stack before changing its base. Keep the Mac split view, offline preview and mobile web experience working. Use the web implementation as the behavior reference. Report the branch and base, files changed, parity evidence, unresolved risks and the next increment. Keep PR #1 separate. Do not merge or publish a release as part of this work.
+
+### Repository checkpoint
+
+| Item | Verified at handoff |
+| --- | --- |
+| Repository | [agentmuster/muster](https://github.com/agentmuster/muster) |
+| First iteration | [PR #1](https://github.com/agentmuster/muster/pull/1) was open and mergeable into `main` |
+| Mac workspace | `feat/mac-desktop-workspace` at `5aae1616120827ee0d88facf7cd85586279af18a` |
+| Upstream main | `24cfb48` at handoff. It did not yet contain the Mac workspace. |
+| Handoff scope | The original handoff was local documentation written after the PR commit. The Wave 2 branch tracks this file and its implementation log. |
+
+The branch creation instructions below describe the original starting point. If the Wave 2 branch exists, preserve its commits and continue there. From the inner repository, recheck the live state. The branch may have moved since this document was written.
+
+```sh
+git status -sb
+git fetch origin
+git log -1 --oneline
+gh pr view 1 --repo agentmuster/muster --json state,baseRefName,headRefName,headRefOid,mergedAt
+```
+
+- If PR #1 has merged, verify the Mac UI is present and branch from updated `origin/main`.
+- If still open, branch from its latest feature commit. Suggested branch name is `feat/wave-2-shared-workspace`. Target the first branch for a stacked PR so the diff shows only Wave 2. After #1 lands, reconcile with `main` and check the diff before retargeting, especially after a squash merge.
+- If closed without merging, inspect the reason and the latest tree before selecting the base. Preserve the first iteration and any local changes. Carry this document into a new worktree if using one.
+
+## 2. Product direction
+
+The first iteration demonstrated that conversation and review work well side by side. The gap is that Mac users lose web capabilities when they stay in that view. The second problem appears even earlier. A developer must assemble multiple dependencies before reaching the product.
+
+The release should make three outcomes obvious.
+
+1. **Discover.** Find a decision, failed attempt or unfinished task across coding tools.
+2. **Continue.** Start work with the right context and inspect exactly which sources the agent used.
+3. **Improve.** Turn a correction into a reviewable lesson or a recurring task into an automation.
+
+A creator should be able to demonstrate all three with safe sample data. A returning developer should land directly in their work.
+
+### Why choose Option 2
+
+| Approach | Benefit | Cost | Decision |
+| --- | --- | --- | --- |
+| 1. Open the complete web UI in Electron | Fastest route to existing actions | Inherits the web layout and modal workflow. The best parts of Mac review would need to be added back. | Retain temporarily as a fallback during migration. |
+| 2. Share web features and compose them in a desktop layout | Preserves the split inspector and makes future features available across clients | Requires extracting features from the current web entry point and testing two layouts | **Selected.** Migrate one workflow at a time. |
+
+The current Mac app already uses parts of the web UI. Preserve those investments. Remove **Open original workspace** only after every action has a replacement or an explicit platform-specific alternative.
+
+## 3. Unified architecture
+
+```mermaid
+flowchart TD
+    Web["Responsive web and mobile PWA"] --> UI["Shared React features"]
+    Mac["Mac workspace and inspector"] --> UI
+    Mac --> Host["Narrow Electron bridge"]
+    Host --> Native["Windows, files, notifications and service lifecycle"]
+    UI --> State["Thread state, drafts, commands and navigation"]
+    State --> Client["Typed API and event handling"]
+    Client --> Live["Local Muster service"]
+    Client --> Demo["Isolated sample workspace"]
+    Live --> Pi["Pi jobs and model providers"]
+    Live --> History["Local session index"]
+    Live --> Tools["Modules, MCP, learning and automations"]
+```
+
+### Implementation boundaries
+
+| Layer | Responsibilities |
+| --- | --- |
+| Shared features | Thread, new thread, composer, session finder, inbox, questions, files, PR review, background tasks, actions, terminal, browser, automations, learnings, modules and MCP. Export content separately from modal or panel containers. |
+| Shared state | One implementation for API calls, typed events, snapshots, reconnects, queued messages, per-thread drafts, settings and selected sources. Keep live jobs and history authoritative on the service. Keep layout preferences local to each client. |
+| Web and PWA | Preserve narrow screens, touch controls, browser navigation, sign-in, notification preferences and existing routes. Use a sheet or full-screen view when the inspector cannot fit. |
+| Mac | Own split panes, keyboard shortcuts, native folder selection, tray, notifications, deep links, login at startup and window lifecycle. Keep the renderer sandboxed and use a small, typed preload bridge. |
+| Service and installer | Own indexing, Pi, access checks, approvals, persistent preferences, setup state, diagnostics and lifecycle. Browser and desktop connect to one service and one data directory. |
+| Preview | Provide a sample implementation of the same feature contracts. Keep demo state in memory with no real credentials, session reads, provider calls, external actions or background jobs. |
+
+**Migration approach.** Start by extracting from `web/main.tsx` into reusable feature modules under `web/`. Keep shared data contracts in `shared/` where appropriate. Retain the web CopilotKit integration and current event semantics. Move rendering, state and transport boundaries one at a time. No new state library or separate desktop backend is required by this plan.
+
+- Resolve the React and CopilotKit dependency graph before migrating the full composer. The current desktop build aliases React and substitutes a small diff viewer. Choose a shared build or explicit dependency strategy that produces one React runtime per renderer. Test a clean checkout.
+- Use one event subscription per active thread per renderer. Reconcile snapshots with streaming deltas, queued messages and final persisted messages by stable IDs. Drop updates from previously selected threads. Verify reconnect and double-submit behavior.
+- Preserve the desktop session exchange, same-origin checks, browser cookie flow, content restrictions and explicit review confirmations. Keep credentials in the host or service. Never expose generic shell execution or unrestricted IPC to the renderer.
+- A shared component can have different containers. For example, the same automation editor can appear in a Mac inspector and a web sheet. Switching containers should retain edits and the selected item.
+
+### Code map for the next chat
+
+| Start with | What to inspect |
+| --- | --- |
+| [Web entry](../web/main.tsx) | `App`, `ChatMessage`, `ChatInput`, `QueuePanel`, `ContextMeter`, `AutoCompact`, `FinderPanel`, file viewers, CopilotKit and event handling |
+| [Mac workspace](../desktop/ui/workspace.tsx) · [Conversation](../desktop/ui/conversation.tsx) · [Sources](../desktop/ui/sources.tsx) · [State](../desktop/ui/state.ts) | Existing split layout, custom composer and stream, local routes, separate thread types, history, drafts and inbox |
+| [Modules](../web/modules.tsx) · [Automations](../web/automations.tsx) · [Learnings](../web/lessons.tsx) · [Inbox](../web/inbox.tsx) | Shared content currently coupled to modal presentation, first-run learning offer and richer web inbox actions |
+| [Electron host](../desktop/main.mjs) · [Preload](../desktop/preload.cjs) · [Client](../desktop/muster.mjs) · [Bundle](../desktop/bundle.mjs) · [Preview](../desktop/preview.mjs) | Native lifecycle, local authentication, asset routing, bundling and synthetic scenarios |
+| [Server](../server/app.ts) · [Jobs](../server/jobs.ts) · [Pi config](../server/pi-config.ts) · [Indexer](../engine/indexer.py) | Session APIs, server events, retrieval, automatic indexing, provider discovery and local storage |
+| [Installer](../install.sh) · [CLI](../bin/agentmuster.mjs) · [Desktop packaging](../desktop/package.json) | Existing install, update, service management and unsigned packaging paths |
+| [Guide](guide.md) · [Mac guide](desktop.md) · [Install](install.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) | User-visible behavior, assumptions and test expectations |
+
+The parent project's `Designs/` folder also contains `Muster-Review.png` and `Muster-for-Mac.pdf`. Use them for visual context if available. They are outside the Git checkout.
+
+## 4. Desktop experience
+
+**Layout rule.** Keep the current conversation visible while users inspect work or manage settings. The inspector is optional. Give the conversation the space when the inspector is closed.
+
+| Left navigation | Center workspace | Right inspector |
+| --- | --- | --- |
+| New thread, search, Inbox, Threads, History and project filters | New thread, live conversation, rich replies, agent questions, attachments and queue | Sources, files, changes, PRs, activity, background tasks, terminal, browser and actions |
+| Automations, Learnings, Modules, MCP and Settings | Retain the active thread or draft while workspace tools are open | Lists, selected item details, editable forms, run history and setup checks |
+| Service health and indexing progress | Guided setup or recoverable offline state on first use | Environment checks, project choices, provider and data choices |
+
+### Inspector behavior
+
+| When the developer… | Show on the right |
+| --- | --- |
+| Starts a thread | Project folder, model, thinking level and selected context. Keep common controls accessible from the composer. |
+| Searches history | Matching excerpts, engine, project, timestamps and available Continue, Split or New with context actions |
+| Selects an Inbox request | Original messages, attachments, grouping reason, linked thread and editable Prepare or Act draft |
+| Reviews a change | File list with counts, diff, full file or artifact preview, download and PR review |
+| Inspects a run | Tool calls, results, test output, background jobs and failure details |
+| Needs a shell or browser | Docked terminal or BrowserOS view with explicit takeover and return controls |
+| Selects Automations | List with trigger, enabled state, last result and linked run. Open details, edit, run, disable or delete. |
+| Selects Learnings | New and active lessons, evidence and history, scope, Coach settings, learning schedule and Toolsmith proposals |
+| Selects Modules, MCP or Actions | Installed and available integrations, connection health, configuration, action preview, confirmations and recent runs |
+
+**Interaction details**
+
+- Make Automations and Learnings visible navigation destinations. Open a list first, then show the selected detail with a clear way back. Preserve list position, filters, the thread draft and unsaved form edits.
+- Support resize, collapse, expand and restore. Remember widths locally. On smaller windows open the inspector over the center, restore focus when closed and avoid nested modal stacks.
+- Never replace a pinned preview or an unfinished edit when a tool event arrives. Signal new changes with a count. Keep the selected diff and scroll position stable during streaming.
+- Keep ⌘N for new thread, ⌘K for search, ⌘B for the sidebar, native back/forward, notification deep links and existing terminal shortcuts. Give every action a keyboard path, accessible name and visible focus.
+- Design empty, loading, reconnecting, failed, unavailable and permission-denied states. State what happened and offer the next useful action.
+
+## 5. Functional parity checklist
+
+Treat this as the starting inventory. In 2A, walk the live web UI and its menus, shortcuts, conditional actions and error states. Add one row per action to a tracked checklist with web location, Mac location, shared component, test, status and any platform exception. Test both clients against the same synthetic cases.
+
+| Area | Required behavior and acceptance evidence |
+| --- | --- |
+| Thread list and navigation | Preserve Needs you, Running and Recent, project and ticket labels, filtering, attention counts, seen state and deep links. Selecting a notification opens the correct thread once. |
+| New thread and finder | Pick a folder, model and thinking level. Start directly or find prior sessions, show progress, cancel and retry. Attach up to six manually selected sources and inspect cited context. |
+| History and continuity | Search Pi, Claude Code and Codex. Continue appends only to an eligible Pi session. Split forks Pi or imports cited Claude Code or Codex context into Pi. New with context leaves the original untouched. Preserve warnings for active or recently edited sessions. |
+| Conversation | Use shared rich Markdown, tables, code, images, Coach and learning cards. Preserve supported thinking and tool display preferences, stop, retry, reload, streaming, questions and background job controls. |
+| Composer | Searchable slash commands with keyboard selection, paste and drop images, long-paste chips with preview and copy, editable draft and attachment recovery on failure. Confirm Mac dictation support or provide a working OS dictation alternative. |
+| Queue and context | Queue while running, send now, remove, resume held messages, show why a message is held and keep attachment previews. Show context details, selected sources, manual compaction and per-model automatic compaction settings. |
+| Files and pull requests | Distinguish changes from artifacts. Support linked paths, rich diff views, inline previews where safe, open, download and remove from the list. Preserve provider setup, review checks, preview and merge confirmation. |
+| Inbox | Refresh, regroup, promote, surface held discussions, show new lessons, inspect sources, mark done or reopen, link threads and run the configured automation. Preserve Prepare and Act choices. |
+| Terminal, browser and actions | Keep terminal opt-in and session controls, browser takeover, return control, unavailable states, module forms, action previews and existing approval checks. |
+| Automations | Create and edit interval, daily and Inbox triggers. Show scope, autonomy, limits, stop conditions, disabled state, failures, manual runs where supported and thread links. |
+| Learnings | Review source evidence, add, keep, edit, retire and restore lessons. Preserve user-authored lessons, learning consent, history, Coach controls and Toolsmith proposal approval. |
+| Modules and MCP | Browse, install, configure, connect, disconnect and diagnose providers with the same permission disclosures and actions as the web UI. |
+| Platform essentials | Verify browser sign-in, desktop automatic sign-in, tray, native notifications, restart with active jobs, reconnect, keyboard access, responsive web and mobile PWA. |
+
+## 6. One installer and service lifecycle
+
+**Target experience.** Download a signed, notarized Mac disk image, drag Muster into Applications, open it and choose demo or live setup. No Terminal commands or Muster account should be required for the normal Mac path. A model provider may require authentication for live execution.
+
+Developers should retain the existing entry point.
+
+```sh
+curl -fsSL https://agentmuster.io/install.sh | bash
+```
+
+Today the script checks Git, Node, Python and Pi, builds the service, creates a Python environment and registers a login service. The Mac app is built separately. Keep the source checkout workflow documented for contributors. For public distribution, use a common versioned release manifest and lifecycle implementation behind the GUI and CLI.
+
+| Concern | Implementation plan |
+| --- | --- |
+| Distribution | Publish prebuilt assets for Apple silicon and Intel where supported. Sign nested binaries, notarize and verify a clean download on each supported architecture. Preserve the existing Linux CLI path without promising a Linux desktop client. |
+| Dependencies | Bundle or privately manage the service Node runtime, native terminal module, Python interpreter and indexer dependencies. Detect existing Pi and offer a managed install if absent. Verify redistribution terms and binary compatibility during the feasibility check. |
+| Discovery | Detect an existing service, installation directory, version, data folder, configured port and login service. Distinguish a healthy compatible install from an unrelated process on the same port. |
+| Install and startup | Reuse a compatible service, offer migration for older installs and avoid competing services. Verify health, desktop sign-in and provider readiness separately. A healthy HTTP listener alone is insufficient. |
+| Update and repair | Verify release integrity, stage updates, check version compatibility and preserve settings. Warn about active jobs before a restart. Roll back a failed update and show a redacted diagnostic report with retry and repair actions. |
+| Uninstall | Remove managed components, offer to retain user data by default and leave unrelated developer tools and source repositories intact. |
+
+**Installer feasibility check in 2A.** On a clean Mac profile, prove the demo can boot independently of the service. Run a packaged service with its own runtime, load the native terminal module and run the Python indexer on a fixture. Repeat with an existing install, a busy port and a provider that has not signed in. Record package size, cold start, architecture constraints and signing dependencies before committing to the release format. Keep the GUI and CLI on the same service version and data layout.
+
+## 7. Guided onboarding in the conversation
+
+Use the central conversation for guidance and the inspector for check results, choices and previews. Make the default experience work entirely through local checks and predefined actions. Once a provider is connected and the user agrees, Pi can suggest tasks and explain relevant history.
+
+> **Welcome to Muster.** Find where you left off across coding tools, bring the right context into a new thread and review the result here.
+>
+> **Explore a sample workspace** · **Set up my workspace**
+
+| Step | Conversation and right panel | Completion or recovery |
+| --- | --- | --- |
+| 1. Choose | Offer a resettable demo or live setup. Returning users resume their workspace. | Demo works offline without Pi, a provider, real transcripts or a running service. Provide a clear exit to live setup. |
+| 2. Check the environment | Show the service state, installed tools, available session sources and suggested folders. Explain what each check reads. | Reuse a healthy install. Offer repair, retry, skip optional steps or continue in demo. |
+| 3. Choose data | Let users select project folders and session sources. Explain what stays on disk and what a later model request can send. | Save choices locally. Allow no history, empty projects and later changes. Show accurate counts only after an approved scan. |
+| 4. Connect a provider | Display configured Pi providers and models. Explain what needs a provider. Use the provider's supported sign-in flow. | Verify model availability. Keep local history browsing and demo available without credentials. Never ask for API keys in the conversation. |
+| 5. Find work | Index approved sources locally with progress and retry. Offer recent sessions immediately when available. Request consent before provider-assisted analysis. | Show evidence-linked suggestions such as an unfinished export fix. If there is no history, open a starter task in the selected project. |
+| 6. Start the first thread | Offer Continue, Split or New with context when applicable. Preview the folder, sources, provider and editable first message. | Create the thread once. Let the user send the message, review the response and open a change or source beside it. |
+| 7. Personalize | After the first useful result, offer learning from corrections. Name the scope, time window, provider, Coach behavior and daily schedule. | Allow decline, review, later opt-in and revocation. Keep the existing learning choice for returning users. |
+| 8. Automate | Suggest a relevant template, such as a weekday summary of unfinished work. Preview the trigger, scope, prompt and expected actions. | Save an editable, disabled draft. Require a deliberate enable action and link subsequent runs to their threads. |
+
+### Behavior the implementation must enforce
+
+- **Respect the difference between indexing and learning.** The current service starts local indexing shortly after launch and on a timer. The web learning offer comes after indexing. For fresh installs, enforce selected sources before startup, scheduled, manual and search-triggered indexing. A consent screen alone cannot enforce this. Preserve existing users' choices and make migration explicit.
+- **Keep data use understandable.** Local search, Pi-assisted session discovery, context supplied with a live request, Coach and scheduled learning are distinct. Show when excerpts or prompts go to a model provider. Never treat consent to local indexing as permission for background analysis.
+- **Make recovery predictable.** Persist a small, versioned setup record locally with completed steps, selected sources, consent decisions and recoverable failures. Recheck actual service and provider state on resume. Installing twice or retrying after a crash must not duplicate jobs, lessons or automations.
+- **Keep setup actions bounded.** Define typed actions such as check service, choose folder, verify provider and start approved index. The model may recommend an action. The host or service validates and executes it. Preserve explicit confirmations for consequential actions. Prepare and Act are agent instructions, not an operating-system sandbox.
+- **Reuse existing APIs.** Start with `/api/health`, `/api/status`, `/api/models`, `/api/index`, `/api/search`, `/api/finder`, `/api/threads/from-session`, `/api/lessons/learning` and `/api/automations`. Add only missing setup contracts. These endpoints do not currently constitute a complete onboarding workflow.
+
+## 8. Creator experience and launch
+
+**Opening line to test.** “Your coding agents forget each other. Muster brings their work together.”
+
+Use one coherent example throughout the demo. The existing offline preview already includes a nightly export that missed 64 accounts, earlier sessions about region mapping, a sample code change and a question about staging. Build on those fixtures. Clearly label simulated activity and results.
+
+| Time | What the creator does | What the audience sees |
+| --- | --- | --- |
+| 0–10 seconds | Open a preinstalled demo or the proposed browser demo | A recognizable problem and a workspace marked Sample data |
+| 10–20 seconds | Open history | Related work across Codex, Claude Code and Pi |
+| 20–30 seconds | Search for `region` | The earlier mapping decision with highlighted excerpts and provenance |
+| 30–40 seconds | Pick two sources and start a Pi thread | An editable task that carries forward the earlier reasoning |
+| 40–50 seconds | Open Review changes | Conversation, relevant diff and simulated test results together. The sample shows 64 missing accounts reduced to zero. |
+| 50–60 seconds | Choose Hold off on staging, then open the suggested lesson and automation | The developer retains control and can reuse a correction or schedule a follow-up. |
+
+The recording starts with a ready demo. Measure download and setup time separately. Do not imply that a synthetic result came from a live customer run.
+
+### Make it easy to demonstrate and share
+
+- **Demo mode.** Offer repeatable scenarios, reset, pause and replay. Add working sample endpoints for lessons, Coach and automation drafts, which the existing preview does not fully simulate. Test that demo actions cannot reach the live service.
+- **Privacy mode.** Hide personal paths, identities, project names, private history, notification text and sensitive previews. Default to synthetic content for recordings. Show when redaction cannot guarantee safe sharing.
+- **Shareable automation templates.** Export a versioned definition stripped of credentials, machine paths, transcripts and private identifiers. Show a human-readable import preview, remap local folders and connections, then require explicit enablement.
+- **Before and after.** Show the same task without prior context and with selected sources, then demonstrate a reviewed lesson affecting the next run. Label illustrative results. Avoid unsupported performance claims.
+- **Distribution.** Put the Mac download, interactive demo, developer installer and short recording near the top of the README or landing page. Provide a reproducible creator script. An optional browser demo should reuse the same synthetic fixtures and UI.
+
+## 9. Delivery sequence
+
+| Wave | Priority | Work and exit criteria |
+| --- | --- | --- |
+| **2A · Shared foundation** | P0 | Record the web action inventory, establish shared types, transport and feature boundaries, and prove one end-to-end interaction on both clients. Check installer feasibility in parallel. Keep first-iteration behavior intact. |
+| **2B · Thread workspace** | P0 | Share new thread, history, finder, composer, streaming, queue, context and thread actions. Deliver the resizable inspector. Verify reconnect, draft recovery, keyboard navigation and narrow layouts. |
+| **2C · Review and management** | P0 | Complete files, PRs, activity, terminal, BrowserOS, Inbox, Actions, Automations, Learnings, Modules and MCP. Verify the complete action inventory and remove fallback dependence. |
+| **2D · Install and first run** | P0 | Deliver the common installation lifecycle, managed dependencies, local setup flow, discovery, scoped indexing, consent, first useful thread and recovery. Test clean installs and in-place upgrades. |
+| **2E · Creator release** | P1 | Finish interactive scenarios, reset, privacy mode, template sharing, onboarding polish and launch materials. Validate the walkthrough with developers unfamiliar with Muster. |
+
+**First implementation slice.** Use a running thread with a queued follow-up. Extract the web queue state and controls, render them in the Mac conversation and exercise queue, send now, remove and resume after a hold. Open and resize the inspector mid-stream, switch threads and return. Assert a single message, correct queue order, intact draft and no cross-thread leakage. Include a synthetic fixture and regression tests. This small slice checks the architecture before moving the complete conversation.
+
+Keep each increment independently reviewable. Update the checklist, README, desktop guide and installer instructions as behavior changes. Avoid documenting proposed features as shipped.
+
+## 10. Validation and release gates
+
+Run from the inner repository root with the required development dependencies installed. Use a disposable test environment for installer and provider scenarios.
+
+```sh
+npm ci
+python3 -m venv .data/test-venv
+source .data/test-venv/bin/activate
+python -m pip install -r requirements.txt
+npm --prefix desktop ci
+npm run typecheck
+./node_modules/.bin/tsc -p desktop/tsconfig.json
+npm --prefix desktop run ui
+node --test test/desktop.test.ts
+npm run build
+npm test
+# Requires Chrome. On Mac, install Electron first as described below.
+npm run smoke:queue
+```
+
+For the interactive Mac preview, run `./desktop/node_modules/.bin/install-electron` and `npm --prefix desktop run preview`. For live testing, start the service at the repository root with `npm start` only if it is not already running. In a second terminal at the root, run `npm --prefix desktop start`. Use a test profile and synthetic data. See [desktop instructions](desktop.md).
+
+**Known baseline.** For PR #1, both type checks, web and desktop builds, 10 desktop tests and 23 Python tests passed. The web build emitted bundle warnings. The normal Node launcher hit an IPC permission error. A separate run hit file and process permission errors, including `/bin/ps`, and an HTTP event-stream test failed before the suite stalled. Reproduce on the base commit and the new branch under comparable conditions. Investigate the event-stream failure before relying on it for parity. Record any unverified results.
+
+**Minimum regression coverage**
+
+- Exercise shared workflows in desktop, wide web, narrow web and mobile PWA. Include keyboard-only use, resizing, navigation, reload, disconnect and recovery.
+- Verify no double sends, missing tool results or lost queued follow-ups. Confirm desktop and browser display the same persisted thread after reconnect.
+- Test no provider, no sessions, index failure, declined consent, provider unavailable, interrupted onboarding and reinstall. Verify the sample workspace does not read real history or contact a provider.
+- Exercise clean installation, existing service reuse, custom port, incompatible version, active jobs, failed update, rollback and uninstall with retained data. Verify signing and notarization on a clean Mac before public release.
+
+### Proposed public beta targets
+
+These are goals to validate with timed trials, not current performance claims.
+
+| Measure | Target | How to check |
+| --- | --- | --- |
+| Download to interactive sample | Under 60 seconds on a documented typical connection | Measure download start through first usable sample interaction. Record network and machine details. |
+| Launch to first useful experience | Under 2 minutes | Time first launch to a relevant session opened, a context-backed draft or a completed sample review. Track live and demo separately. |
+| Manual commands for standard Mac installation | Zero | Observe a clean Mac install without Terminal. |
+| Mandatory Muster signup | Zero | Start a demo and local workspace without a Muster account. Distinguish provider sign-in. |
+| Web action coverage | 100% accounted for | Each action passes on both clients or has a documented, tested platform exception. Report exceptions separately. |
+| Duplicated core feature implementations | Zero | Confirm both clients import the same feature logic and state transitions. |
+| Creator walkthrough | Under 90 seconds, aiming for 60 | Have a new developer complete the scenario without coaching or private data. |
+| Existing user data lost on upgrade | Zero | Compare seeded threads, settings, lessons, automations and history before update, after update and after rollback. |
+
+**Definition of done.** A new user can demonstrate the product without credentials, bring their own work into a live thread with clear consent, review a change beside the conversation and carry the result into a lesson or automation. Existing users can upgrade without losing data or access to web features.
