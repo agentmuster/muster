@@ -4,15 +4,30 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
+import {createServer as serveFixture} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {checkModule} from './smoke-module.mjs';
+import {mcpFixture} from '../test/fixtures/mcp.ts';
 import {chromium, _electron} from 'playwright-core';
 
 const root = path.resolve(import.meta.dirname, '..');
 const home = mkdtempSync(path.join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'muster-sample-'));
 const env = {HOME: home, CFFIXED_USER_HOME: home, MUSTER_FIXTURE_HOME: home, PATH: process.env.PATH, TMPDIR: home};
 const data = path.join(home, 'data');
+const adapter = mcpFixture(home);
+const driver = path.join(home, 'pi-driver');
+writeFileSync(
+  driver,
+  `#!/bin/sh
+case " $* " in
+  *" --no-extensions "*" --mcp-config "*) exec "$FIXTURE_ADAPTER" "$@" ;;
+  *) exec "$FIXTURE_PI" "$@" ;;
+esac
+`,
+  {mode: 0o700},
+);
 const portProbe = createServer().listen(0, '127.0.0.1');
 await once(portProbe, 'listening');
 const {port} = portProbe.address();
@@ -21,7 +36,7 @@ await once(portProbe, 'close');
 const origin = 'http://127.0.0.1:' + port;
 const button = (page, name) => page.getByRole('button', {name, exact: true});
 const mac = process.platform === 'darwin';
-let server, browser, desktop, viewer;
+let server, browser, desktop, viewer, fixture, target;
 const errors = [];
 
 async function until(check, message) {
@@ -59,6 +74,41 @@ async function panels(page, desktop) {
     } else await button(page, label).click();
     await page.getByRole('dialog', {name: selector, exact: true}).waitFor();
     await delay(300);
+    if (label === 'Modules') {
+      await page.getByRole('tab', {name: 'Browse'}).click();
+      await page.locator('.module-browse-bar button').click();
+      await page.getByPlaceholder('Search modules').fill('sample');
+      await capture(page, name + '-registry');
+      await page.getByRole('tab', {name: /Installed/}).click();
+    }
+    if (label === 'MCP connections') {
+      const row = page.locator('.mcp-connection').filter({has: page.getByText('acme', {exact: true})});
+      await button(row, 'Disable').click();
+      await button(row, 'Enable').click();
+      await button(row, 'Check connection').click();
+      await row.getByText(/Last check passed/).waitFor();
+      assert.doesNotMatch(await row.innerText(), /dummy-private|access-value/);
+      const dialog = page.locator('.mcp-operation');
+      await button(row, 'Sign in again').click();
+      await dialog.locator('a').waitFor();
+      assert.equal(await dialog.locator('a').getAttribute('href'), adapter.approval);
+      await button(dialog, 'Cancel').click();
+      await dialog.waitFor({state: 'hidden'});
+      await button(row, 'Sign in again').click();
+      await dialog.locator('summary').click();
+      await dialog.getByLabel('OAuth callback address').fill(adapter.callback);
+      await button(dialog, 'Complete sign-in').click();
+      await dialog.waitFor({state: 'hidden'});
+      await button(page, 'Add server').click();
+      const add = page.locator('.mcp-add');
+      await button(add, 'Cancel').click();
+      await button(page, 'Add server').click();
+      await add.getByLabel('Name').fill('sample-' + name);
+      await add.getByLabel('MCP URL').fill('https://sample-' + name + '.example/mcp');
+      await add.locator('select').selectOption('none');
+      await button(add, 'Save server').click();
+      await page.getByText('sample-' + name, {exact: true}).waitFor();
+    }
     if (label === 'Automations') {
       await button(page, 'Weekday summary').click();
       await button(page, 'Save disabled draft').click();
@@ -73,6 +123,7 @@ async function panels(page, desktop) {
     await capture(page, name + '-management-' + label.toLowerCase().replaceAll(' ', '-'));
     await close();
   }
+  await checkModule({page, home, name, button, close, capture});
   await page.keyboard.press('Control+Backquote');
   await page.locator('.terminal-panel').waitFor();
   await delay(300);
@@ -87,6 +138,13 @@ async function panels(page, desktop) {
   await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('muster-terminal-check'));
   await button(page, 'New terminal').click();
   await button(page, 'Close terminal 2').waitFor();
+  const terminalOne = page.locator('.terminal-tabs [role=tab]').first();
+  await terminalOne.click();
+  assert.equal(await terminalOne.getAttribute('aria-selected'), 'true');
+  await button(page, 'Hide terminal').click();
+  await button(page, 'Terminal').click();
+  await button(page, 'Close terminal 2').waitFor();
+  assert.equal(await page.locator('.terminal-tabs [role=tab]').count(), 2);
   for (const index of [2, 1]) {
     page.once('dialog', (dialog) => dialog.accept());
     await button(page, 'Close terminal ' + index).click();
@@ -98,9 +156,73 @@ async function panels(page, desktop) {
   await button(page, 'Open BrowserOS').click();
   await page.locator('.browser-panel iframe').waitFor();
   assert.equal((await api('/status')).takeover, true);
-  await page.frameLocator('.browser-panel iframe').locator('body').waitFor();
-  await delay(500);
+  const remote = page.frameLocator('.browser-panel iframe');
+  const url = 'http://127.0.0.1:' + fixture.address().port;
+  await target.goto(url + '/review');
+  await remote.locator('#refresh').click();
+  const option = remote.locator('#tabs option').filter({hasText: 'Sample export'}).first();
+  await option.waitFor({state: 'attached'});
+  await remote.locator('#tabs').selectOption(await option.getAttribute('value'));
+  await remote.locator('#notice').filter({hasText: 'Human control active'}).waitFor();
+  const layout = remote.locator('#layout');
+  const initial = await layout.innerText();
+  await layout.click();
+  assert.notEqual(await layout.innerText(), initial);
+  await layout.click();
+  await remote.locator('#screen').dispatchEvent('wheel', {ctrlKey: true, deltaY: -60, clientX: 160, clientY: 220});
+  await remote.locator('#fit').click();
+  await remote.locator('#fit').waitFor({state: 'hidden'});
+  await remote.locator('#url').fill(url + '/input');
+  await remote.locator('#go').click();
+  await target.waitForURL('**/input');
+  await target.locator('input').waitFor();
+  await remote.locator('#notice').filter({hasText: 'Human control active'}).waitFor();
+  await target.locator('input').focus();
+  await target.waitForFunction(() => document.activeElement === document.querySelector('input'));
+  await remote.locator('#text').fill('Checked!');
+  await remote.locator('#typing button').first().click();
+  await until(async () => (await target.locator('input').inputValue()) === 'Checked!', 'viewer did not enter fixture text');
+  assert.equal(await remote.locator('#text').inputValue(), '');
+  await remote.locator('#back').click();
+  await until(async () => (await target.locator('input').inputValue()) === 'Checked', 'viewer backspace did not reach the fixture');
+  await remote.locator('#tab').click();
+  await until(async () => target.locator('button').evaluate((el) => document.activeElement === el), 'viewer Tab did not move focus');
+  await remote.locator('#enter').click();
+  await target.getByText('Review complete').waitFor();
+  await delay(300);
   await capture(page, name + '-browser');
+  // Only the isolated Chrome page opens a dialog. Its response must stay out of the underlying input.
+  const keepOpen = () => {};
+  target.on('dialog', keepOpen);
+  try {
+    await target.evaluate(() => {
+      setTimeout(() => (document.title = 'Answered ' + prompt('Fixture note?')), 50);
+    });
+    await remote.locator('#dialog-text').fill('reviewed');
+    await capture(page, name + '-browser-prompt');
+    await remote.locator('#dialog-ok').click();
+    await target.waitForFunction(() => document.title === 'Answered reviewed');
+    await target.evaluate(() => {
+      setTimeout(() => (document.title = 'Confirmed ' + confirm('Fixture confirmation?')), 50);
+    });
+    await remote.locator('#dialog-cancel').click();
+    await target.waitForFunction(() => document.title === 'Confirmed false');
+    assert.equal(await target.locator('input').inputValue(), 'Checked');
+  } finally {
+    target.off('dialog', keepOpen);
+  }
+  await remote.locator('#url').fill(url + '/new-tab-' + name);
+  await remote.locator('#new').click();
+  // CDP creates a tab in Chrome's default context, separate from Playwright's target context.
+  await until(async () => {
+    await remote.locator('#refresh').click();
+    return (
+      (await remote
+        .locator('#tabs option')
+        .filter({hasText: 'Fresh tab ' + name})
+        .count()) === 1
+    );
+  }, 'new tab missing in viewer');
   await button(page, 'Hide').click();
   assert.equal((await api('/status')).takeover, true);
   await page.getByRole('button', {name: /Browser paused/}).click();
@@ -221,7 +343,10 @@ async function walkthrough(page, mac) {
   await page.locator('.lesson-card q').first().waitFor();
   await snap('05-lesson');
   await button(page, 'Off').click();
+  await page.getByLabel('Coach model').selectOption({index: 1});
   await button(page, 'On').click();
+  await button(page, 'Off').waitFor();
+  assert.ok(await page.getByLabel('Coach model').isDisabled());
   await button(page, 'Off').waitFor();
   await page.getByLabel('How far back to learn').selectOption('90');
   await button(page, 'Learn now').click();
@@ -229,6 +354,7 @@ async function walkthrough(page, mac) {
   assert.ok(await page.getByLabel('Daily', {exact: true}).isChecked());
   await page.getByLabel('Daily', {exact: true}).click();
   await page.locator('.learn-daily input:not(:checked)').waitFor();
+  await page.getByRole('tab', {name: /To review/}).click();
   await button(page, 'Keep').first().click();
   if (!mac) await button(page, 'Close').click();
   await button(page, 'Review automation draft').click();
@@ -296,6 +422,8 @@ async function walkthrough(page, mac) {
   await button(page, 'Add').click();
   const lesson = page.locator('.lesson-card').filter({hasText: 'Do a local check.'});
   await button(lesson, 'Edit').click();
+  await button(page, 'Cancel').click();
+  await button(lesson, 'Edit').click();
   await page.locator('.lesson-edit textarea').first().fill('Run local checks first.');
   await page.locator('.lesson-edit input').last().fill('/work/acme-api');
   await button(page, 'Save').click();
@@ -311,6 +439,8 @@ async function walkthrough(page, mac) {
   await button(page, mac ? 'Close inspector' : 'Close').click();
   await button(page, 'Automations').click();
   if (mac) await button(page, 'Cancel').click();
+  await button(page, 'New automation').click();
+  await button(page, 'Cancel').click();
   await button(page, 'New automation').click();
   const form = page.locator('.automation-form');
   await form.locator('input').first().fill('Local summary');
@@ -520,7 +650,17 @@ async function exercise(page, label, isMac, mobile) {
   await page.reload();
   for (const text of expected.slice(1)) {
     const message = page.getByText(text, {exact: true});
-    await message.waitFor();
+    try {
+      await message.waitFor({timeout: 20000});
+    } catch (error) {
+      console.error('Failed to restore the queued conversation', label, {
+        sameThread: new URL(page.url()).searchParams.get('thread') === id,
+        visibleUserMessages: await page.locator('.copilotKitUserMessage').count(),
+        pending: await queued.count(),
+        errors,
+      });
+      throw error;
+    }
     assert.equal(await message.count(), 1);
   }
   assert.equal(await queued.count(), 0);
@@ -556,7 +696,16 @@ try {
   await once(viewerPort, 'close');
   const cdpUrl = 'http://127.0.0.1:' + cdpPort;
   viewer = await chromium.launch({channel: 'chrome', args: ['--remote-debugging-port=' + cdpPort]});
-  const target = await viewer.newPage();
+  fixture = serveFixture((_req, res) => {
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+    const title = _req.url === '/new-tab-mac' ? 'Fresh tab mac' : _req.url === '/new-tab-web' ? 'Fresh tab web' : 'Sample export';
+    res.end(`<title>${title}</title><style>body{margin:36px;font:20px system-ui;background:#f3f7fc;color:#142438}input,button{padding:10px;font:inherit}button{color:white;background:#226349;border:none}</style>
+      <h1>Export review</h1><p>Sample data · 64 missing accounts reduced to zero.</p>
+      <input autofocus aria-label="Note"><button onclick="this.textContent='Review complete'">Review</button>`);
+  }).listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  target = await viewer.newPage();
+  target.setDefaultTimeout(9000);
   await target.setContent('<title>Sample export</title><h1>Export review</h1><p>Fixture only · 64 missing accounts reduced to zero.</p>');
   server = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(root, 'server/index.ts')], {
     cwd: home,
@@ -569,7 +718,10 @@ try {
       MUSTER_WORKSPACE_ROOTS: home,
       MUSTER_INBOX_DISABLED: '1',
       MUSTER_MODULE_REGISTRIES: 'file:///nonexistent-muster-registry',
-      PI_BIN: path.join(root, 'test/fake-pi.mjs'),
+      PI_BIN: driver,
+      PI_CODING_AGENT_DIR: adapter.agent,
+      FIXTURE_ADAPTER: adapter.bin,
+      FIXTURE_PI: path.join(root, 'test/fake-pi.mjs'),
       FAKE_PI_SCENARIO: 'queue',
     },
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -604,6 +756,12 @@ try {
   await sample.close();
   await web.goto(origin);
   const login = web.locator('input[type=password]');
+  await login.fill('incorrect-fixture-password');
+  await login.press('Enter');
+  await web
+    .getByRole('alert')
+    .filter({hasText: /incorrect/i})
+    .waitFor();
   await login.fill(password);
   await login.press('Enter');
   await button(web, 'Set up my workspace').waitFor();
@@ -690,6 +848,7 @@ try {
   await desktop?.close();
   await browser?.close();
   await viewer?.close();
+  fixture?.close();
   if (server && server.exitCode === null) {
     server.kill();
     await once(server, 'exit');
