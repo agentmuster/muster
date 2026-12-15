@@ -34,7 +34,9 @@ const expand = (value, home) => (value.startsWith('~/') ? path.join(home, value.
  */
 export function locate(home = os.homedir()) {
   const config = readJson(path.join(home, '.config/muster/desktop.json'));
-  const env = readEnvFile(path.join(config.installDir ? expand(config.installDir, home) : path.join(home, '.muster'), '.env'));
+  const env = readEnvFile(
+    path.join(config.installDir ? expand(config.installDir, home) : path.join(home, '.muster'), '.env'),
+  );
   const port = config.port ?? env.PORT ?? '47831';
   const url = (config.url ?? `http://127.0.0.1:${port}`).replace(/\/+$/, '');
   let dataDir = config.dataDir ?? env.MUSTER_DATA_DIR ?? env.META_DATA_DIR;
@@ -66,9 +68,21 @@ export class MusterClient {
     }
   }
 
-  async signIn() {
+  // Opening the window and polling the menu can coincide on launch. Issue only one cookie.
+  signIn() {
+    if (!this.signingIn)
+      this.signingIn = this.createSession().finally(() => {
+        this.signingIn = undefined;
+      });
+    return this.signingIn;
+  }
+
+  async createSession() {
     const keyFile = path.join(this.where.dataDir, 'desktop-key');
-    if (!existsSync(keyFile)) throw Object.assign(new Error(`No desktop key in ${this.where.dataDir}. Update Muster, then try again.`), {code: 'NO_KEY'});
+    if (!existsSync(keyFile))
+      throw Object.assign(new Error(`No desktop key in ${this.where.dataDir}. Update Muster, then try again.`), {
+        code: 'NO_KEY',
+      });
     const key = readFileSync(keyFile, 'utf8').trim();
     const response = await this.fetch(this.where.url + '/api/desktop/session', {
       method: 'POST',
@@ -76,11 +90,18 @@ export class MusterClient {
       body: '{}',
       signal: AbortSignal.timeout(5000),
     });
-    if (response.status === 404) throw Object.assign(new Error('This Muster is too old for the desktop app. Update it, then try again.'), {code: 'OLD'});
-    if (!response.ok) throw Object.assign(new Error((await response.json().catch(() => ({}))).error || `Sign-in failed (${response.status})`), {code: 'SIGN_IN'});
+    if (response.status === 404)
+      throw Object.assign(new Error('This Muster is too old for the desktop app. Update it, then try again.'), {
+        code: 'OLD',
+      });
+    if (!response.ok)
+      throw Object.assign(
+        new Error((await response.json().catch(() => ({}))).error || `Sign-in failed (${response.status})`),
+        {code: 'SIGN_IN'},
+      );
     const {token} = await response.json();
+    await this.onToken(token);
     this.token = token;
-    this.onToken(token);
     return token;
   }
 
@@ -97,7 +118,10 @@ export class MusterClient {
   }
 
   request(route) {
-    return this.fetch(this.where.url + '/api' + route, {headers: {cookie: 'meta_session=' + this.token}, signal: AbortSignal.timeout(5000)});
+    return this.fetch(this.where.url + '/api' + route, {
+      headers: {cookie: 'meta_session=' + this.token},
+      signal: AbortSignal.timeout(5000),
+    });
   }
 }
 
@@ -105,9 +129,26 @@ export class MusterClient {
 export function newlyWaiting(previous, threads) {
   const next = new Map();
   for (const thread of threads) if (thread.attention) next.set(thread.id, thread.attention.at);
-  const fresh = previous ? threads.filter(thread => thread.attention && previous.get(thread.id) !== thread.attention.at) : [];
+  const fresh = previous
+    ? threads.filter((thread) => thread.attention && previous.get(thread.id) !== thread.attention.at)
+    : [];
   return {next, fresh};
 }
 
 /** Threads with a reply or background work running, which a restart would stop. */
-export const running = threads => threads.filter(thread => ACTIVE.includes(thread.run?.status) || thread.background?.active > 0);
+export const running = (threads) =>
+  threads.filter((thread) => ACTIVE.includes(thread.run?.status) || thread.background?.active > 0);
+
+// The only renderer resources that can be read from the app bundle.
+const assets = new Map([
+  ['/__muster/', ['ui/index.html', 'text/html; charset=utf-8']],
+  ['/__muster/workspace.js', ['renderer/workspace.js', 'text/javascript; charset=utf-8']],
+  ['/__muster/workspace.css', ['renderer/workspace.css', 'text/css; charset=utf-8']],
+  ['/__muster/icon.png', ['assets/icon.png', 'image/png']],
+]);
+
+export function desktopAsset(origin, request) {
+  const url = new URL(request.url);
+  if (url.origin !== origin || request.method !== 'GET') return;
+  return assets.get(url.pathname);
+}

@@ -1,27 +1,58 @@
 # Muster
 
-The work hub for developers who work through agents. Muster reads your Teams chats, email, meetings and tickets, and runs your coding agents with a crew around them. The Dispatcher turns messages into work threads, the Coach keeps each run on your rules, and the Toolsmith fixes the skills and scripts agents keep tripping over. All three learn from the Claude Code, Codex and Pi sessions already on your computer. You answer the agent's questions and merge its pull requests, from your phone.
+Muster is a self-hosted workspace for coding agents. Search your Claude Code, Codex and Pi sessions, start a Pi thread from a ticket, and review the resulting changes on your Mac or phone. Closing the app leaves running jobs on your computer.
 
-[agentmuster.io](https://agentmuster.io) · [Modules](https://github.com/agentmuster/muster-modules) · [Source available](#license)
+[Website](https://agentmuster.io) · [Mac app](docs/desktop.md) · [User guide](docs/guide.md) · [Modules](https://github.com/agentmuster/muster-modules) · [License](#license)
 
-## Install
+## Install the local service
+
+The web app and the Mac app share one service. You need macOS, Git, Node.js 22.23 or later, Python 3.9 or later and [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) signed in to a model provider. Linux is untested.
 
 ```sh
 curl -fsSL https://agentmuster.io/install.sh | bash
 ```
 
-You need macOS (Linux is untested), git, Node 22.23+, Python 3.9+ and [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) signed in to a model provider. The installer checks for them and tells you what's missing; it doesn't install them itself. It sets Muster up in `~/.muster`, starts it at login and prints the address and where your password is. Run it again to update. [More install options](docs/install.md).
+The installer checks prerequisites, installs Muster in `~/.muster` and starts the service at login. Open [Muster in your browser](http://127.0.0.1:47831) and sign in with the password from the file shown by the installer. Run the installer again to update.
+
+To run the service from a checkout, follow the [manual setup instructions](docs/install.md).
+
+## Run the Mac app
+
+From the repository root, install the desktop dependencies once. If you used the installer, the repository root is `~/.muster`.
+
+```sh
+cd desktop
+npm ci
+./node_modules/.bin/install-electron
+```
+
+Choose a command from the same `desktop/` directory.
+
+| Command | What opens | Local service |
+| --- | --- | --- |
+| `npm run preview` | An offline workspace with sample threads that reset when you quit | Optional |
+| `npm start` | Your threads, session history and inbox | Required |
+
+Press **⌘K** to search sessions or open **Review changes** to see the diff beside a conversation. The menu bar shows how many threads need your input. See the [Mac guide](docs/desktop.md) for packaging, shortcuts and connection settings.
 
 <picture>
   <source srcset="docs/images/overview.webp" media="(prefers-reduced-motion: reduce)">
   <img src="docs/images/overview.svg" alt="Muster at the center of four parts. History and learnings: search every Pi, Claude Code and Codex session, and your corrections become lessons. Event Inbox and autonomous work: Teams messages, tickets and pull requests become requests that automations work on their own. Remote control and modules: drive the browser and merge pull requests from your phone, and add modules. Coach and learning loop: a dedicated model feeds skills and lessons to the working model at the right step, then scores whether they were followed.">
 </picture>
 
-## The crew
+## How Muster handles work
 
-The Dispatcher decides what the work is. The Coach keeps the agent on track while it works. The Toolsmith makes the next run cheaper.
+| Component | Role |
+| --- | --- |
+| Dispatcher | Groups messages into requests and connects follow-ups to existing threads. |
+| Coach | Reviews active runs against your project rules and lessons. |
+| Toolsmith | Finds repeated problems in completed runs and proposes fixes for your approval. |
 
-### Dispatcher: before the job
+<details>
+<summary>How the three components work together</summary>
+
+
+### Dispatcher
 
 Modules bring in Teams chats, Outlook email, Fathom meeting action items and tickets. The Dispatcher reads each message as part of its conversation, so a "yes" or "Correct" is read as the answer to what came before it, including your own replies.
 
@@ -30,7 +61,7 @@ Modules bring in Teams chats, Outlook email, Fathom meeting action items and tic
 - **Follow-ups find their thread.** A reply about work already under way goes into the thread doing it, whether the automation started that thread or you did. Screenshots in a message or ticket come along as images.
 - **Starts work within limits.** With the Inbox automation on, a new request starts a thread straight away. **Act** lets the agent change code on a branch, commit and open a pull request. **Prepare** limits it to investigating and drafting. Either way it's told never to merge, deploy, push to shared branches or message people. These limits are instructions to the agent, not a sandbox.
 
-### Coach: during the job
+### Coach
 
 Agents load skills, memory and rules files at the start of a session, then lose track of them deep in a long one. Muster runs a second, dedicated model beside each agent it runs. It knows your lessons, every skill on your computer grouped by project, and the `AGENTS.md` and `CLAUDE.md` rules of the projects the agent is working in.
 
@@ -44,7 +75,7 @@ The coach also learns. Corrections you send in Muster, and the ones in your Clau
 
 The coach runs on `gpt-6.3-astra` when your Pi has it, then `gpt-6.2-astra`, then `gpt-5.6-terra`; pick another or turn it off in Learnings. It covers agents Muster runs, not yet their subagents. [The coach and lessons in detail](docs/guide.md).
 
-### Toolsmith: between jobs
+### Toolsmith
 
 Agents repeat the same work and trip over the same gaps in your skills. The Toolsmith reads finished runs and proposes fixes. It never installs anything on its own.
 
@@ -55,28 +86,13 @@ Agents repeat the same work and trip over the same gaps in your skills. The Tool
 
 Proposals are under **⋮ → Learnings**, and the Toolsmith reads runs only while daily learning is on.
 
-## Use it from your phone
+</details>
 
-Muster only listens on `127.0.0.1`, so another device reaches it through a tunnel. Don't open the port to the internet. Both options below use Cloudflare's free `cloudflared` (`brew install cloudflared`).
+## Use Muster from your phone
 
-**No domain? Use a quick tunnel.** It needs no Cloudflare account.
+The service listens on `127.0.0.1`. Keep the port private. Follow the [remote access guide](docs/remote-access.md) to set up a tunnel, allow its hostname and sign in from your phone.
 
-1. Run `cloudflared tunnel --url http://127.0.0.1:47831`. It prints an address like `https://some-random-words.trycloudflare.com`.
-2. Allow that hostname: `echo some-random-words.trycloudflare.com >> ~/.local/share/muster/allowed-hosts`
-3. Open the address on your phone and sign in with your Muster password.
-
-The address changes every time `cloudflared` restarts, so you repeat step 2 and open the new one. Nothing but your Muster password stands in front of it, so keep the terminal off. Cloudflare offers quick tunnels for trying things out, without an uptime guarantee. If you have a `~/.cloudflared/config.yml`, move it aside first, or `cloudflared` runs that tunnel instead.
-
-**Have a domain on Cloudflare? Use a named tunnel with Access.** This is the setup for everyday use: a fixed address, and Cloudflare checks your email before anyone reaches Muster.
-
-1. Create a named tunnel with `cloudflared` that sends a hostname, say `muster.example.com`, to `http://127.0.0.1:47831`.
-2. In Cloudflare Zero Trust, add an Access application for that hostname that allows only your email.
-3. Allow the hostname: `echo muster.example.com >> ~/.local/share/muster/allowed-hosts`
-4. Open it on your phone and add it to the Home Screen. It runs full screen like an app.
-
-Either way, also set `MUSTER_TRUST_CF_CONNECTING_IP=1` in `~/.muster/.env` and run `agentmuster restart`, so failed sign-ins are counted per visitor instead of locking everyone out. **Tailscale** or another private network should work too: allow the address you'll use. [Remote access in detail](docs/remote-access.md), including signing in with your Cloudflare identity instead of the password.
-
-## What else it does
+## Workspace tour
 
 ![Muster on a desktop: past sessions from Claude Code, Codex and Pi on the left, a Pi thread on the right](docs/images/hero.webp)
 
@@ -107,7 +123,7 @@ Modules connect Muster to other services: Microsoft Teams, Outlook mail, Fathom 
 - [Remote access](docs/remote-access.md)
 - [Guide](docs/guide.md): finding sessions, threads, the coach and lessons, files, terminal, browser takeover
 - [Modules](docs/modules.md)
-- [Desktop app](docs/desktop.md): a menu-bar icon with notifications when an agent needs you (macOS)
+- [Desktop app](docs/desktop.md): Mac workspace with prioritized threads, session search, side-by-side diffs and menu-bar notifications
 - [Files, limits and development](docs/reference.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -117,4 +133,4 @@ Muster is source available under the [Functional Source License, MIT Future Lice
 
 Code published up to commit `9ac9c65` stays under MIT. The module SDK in `packages/module-sdk` and the modules in [muster-modules](https://github.com/agentmuster/muster-modules) stay MIT, so you can license your own modules however you like.
 
-To report a security problem, see `SECURITY.md`.
+To report a security problem, see the [security policy](SECURITY.md).
