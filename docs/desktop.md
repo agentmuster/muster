@@ -89,7 +89,7 @@ The app reads the port from `~/.muster/.env` and finds the data folder the way t
 
 ## Check the shared workspace locally
 
-Install both sets of dependencies, Electron, Chrome and the Python requirements. Run `npm run build`, `npm --prefix desktop run ui` and then `npm run smoke:queue`. Keep the compiled assets in place until the test finishes. The test runs the offline story, then starts a temporary service with an isolated home, a fixture Pi process and a separate Chrome target. It checks Mac and web workflows, mobile layout and offline recovery. Set `MUSTER_CAPTURE_DIR` to save screenshots. See the [action inventory](WAVE_2_ACTIONS.md) for coverage and remaining checks.
+Install both sets of dependencies, Electron, Chrome and the Python requirements. Build both renderers with `npm run build` and `npm --prefix desktop run ui`. Run `npm run smoke:queue` and `npm run smoke:actions`. Keep the compiled assets in place until the test finishes. The first suite runs the offline story, then starts a temporary service with an isolated home, a fixture Pi process and a separate Chrome target. It checks Mac and web workflows, mobile layout and offline recovery. The second suite checks saved conversations and conditional controls with local fixtures for provider decisions and OS permissions. Set `MUSTER_CAPTURE_DIR` for the first suite to save screenshots. See the [action inventory](WAVE_2_ACTIONS.md) for coverage and remaining checks.
 
 ## Limits
 

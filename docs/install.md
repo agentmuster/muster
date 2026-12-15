@@ -21,6 +21,8 @@ npm --prefix desktop run build:managed
 
 The first runtime preparation creates a private Node, CPython, indexer and Pi toolchain under `.data/release-runtime`. Reuse that folder for subsequent builds or move it aside to rebuild it. Packaging checks runtime architecture, native shell launch, Python imports, Pi version and symlink boundaries. The installer smoke test registers a temporary per-user login agent with a unique label and data directory, then removes it. The app and disk image go in `desktop/release/wave-2/`.
 
+To check migration from the first iteration, make sure the local Git history includes `5aae161`. Install the indexer test environment with `python3 -m venv .data/test-venv` and `.data/test-venv/bin/python -m pip install -r requirements.txt`. After packaging the service, run `npm run smoke:install -- --migrate`. This uses a temporary checkout and login agent. It checks both refusal to replace a running older service and explicit migration after stopping it.
+
 Open the app and choose the offline sample or local setup. A compatible running service can be reused. For a new managed service, choose bundled Pi or an existing installation. **Open Pi sign-in** opens Pi for provider authentication. Use `/login` there, then recheck models in Muster. Never paste credentials into a thread.
 
 The **Local service** menu offers diagnostics, update or repair, rollback and removal. These commands use the release bundled with the app. The CLI uses the same lifecycle. From a checkout with dependencies installed, supply a release directory containing `release.json` and `service.tgz` and an independently trusted SHA-256 for the archive.
