@@ -1,6 +1,6 @@
 # Muster for Mac
 
-Muster for Mac opens a two-pane workspace with an optional inspector for reviewing a thread's changes. The Mac client uses the same local service, session index and Pi jobs as the web app. Install the [local service](install.md) separately. If it is offline, the window retries automatically.
+Muster for Mac opens a two-pane workspace with an optional inspector for reviewing a thread's changes. The Mac client uses the same local service, session index and Pi jobs as the web app. The [managed test build](install.md#managed-mac-test-build) can set up the service. With a source checkout, install the [local service](install.md#source-installer) separately. If it is offline, the window retries automatically.
 
 ## Try the offline preview
 
@@ -39,7 +39,11 @@ npm start
 
 Running `npm start` at the repository root starts the backend. Running it in `desktop/` builds the React interface and opens the Mac app. If you started the backend in Terminal, keep it running and use a second tab for the app.
 
+To record the synthetic scenario with FFmpeg on your PATH, run `npm run record:demo` from the repository root after building the desktop UI. The script saves an MP4 and stills under `.data/walkthrough/`. Set `MUSTER_SAMPLE_APP` to the packaged executable to exercise a built app. For comparison, start the export task once without sources and then repeat it with two region matches. The first run asks about the missing mapping. The second shows the sample change. The interactive recorder measures neither network download nor a new user’s completion time.
+
 ## Build a Mac installer
+
+Use the [managed build instructions](install.md#managed-mac-test-build) to include the service. For the client-only build, follow the steps below.
 
 The app is unsigned. To build it locally on Apple silicon, run these commands in `desktop/` after installing the dependencies above.
 
@@ -56,8 +60,8 @@ Drag Muster to Applications and open it. Intel compatibility has not been verifi
 - **Queue** shows follow-ups above the composer. Choose **⚡ Send now** to steer the agent after its current step, or **×** to remove a waiting message. After a stop or failure, **Resume queue** runs eligible messages in order. Individual Inbox holds still need your decision.
 - **Review changes** opens file diffs next to the conversation, or over it in narrow windows. Drag the divider or focus it and use the left and right arrow keys. Home and End select the minimum and maximum widths. The app remembers your width when you close the inspector. Activity shows tool results. Pull requests uses the same provider modules, review checks and merge confirmations as the web app.
 - **History** searches indexed sessions with ⌘K. Continue writes to the original Pi session. Split forks a Pi session or imports a Claude Code or Codex conversation. New with context adds the session to a draft.
-- **New thread** opens with ⌘N. Choose a working folder with the folder button, select a model and attach images. Add up to six earlier sessions. Find sessions uses Pi to rank matches. Start thread or ⌘Enter sends the draft.
-- **Inbox** shows requests and their source messages. Prepare or Act links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
+- **New thread** opens with ⌘N. Choose a working folder with the folder button, select a model and attach images. Add up to six earlier sessions. Find sessions uses Pi to rank matches. ⌘Enter searches with Pi. Start now sends a task without sources. With selected sources, review the draft in the new thread and choose Send.
+- **Inbox** opens messages, grouping context and request actions in the inspector. Prepare or Act links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
 - **Workspace menu** opens Modules and MCP connections. Learnings and Automations are visible below the thread list. Use the terminal button or Ctrl+backtick for a docked shell.
 - **Drafts** stay in memory while switching threads. Send or copy any unsent text before closing the window or reloading.
 
@@ -83,9 +87,9 @@ The app reads the port from `~/.muster/.env` and finds the data folder the way t
 
 `serviceLabel` is the launchd label used by Start and Restart. Every field is optional.
 
-## Check the shared queue locally
+## Check the shared workspace locally
 
-From the repository root, install both sets of dependencies and Electron as above. Use Chrome and a Python environment with the project requirements. Run `npm run build`, `npm --prefix desktop run ui` and `npm run smoke:queue`. The test opens Chrome and, on macOS, Electron with disposable profiles. It starts its own service on a temporary loopback port and uses fake Pi. No provider sign-in is needed.
+Install both sets of dependencies, Electron, Chrome and the Python requirements. Run `npm run build`, `npm --prefix desktop run ui` and then `npm run smoke:queue`. Keep the compiled assets in place until the test finishes. The test runs the offline story, then starts a temporary service with an isolated home, a fixture Pi process and a separate Chrome target. It checks Mac and web workflows, mobile layout and offline recovery. Set `MUSTER_CAPTURE_DIR` to save screenshots. See the [action inventory](WAVE_2_ACTIONS.md) for coverage and remaining checks.
 
 ## Limits
 

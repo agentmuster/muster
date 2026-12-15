@@ -4,6 +4,14 @@ Muster is a self-hosted workspace for coding agents. Search your Claude Code, Co
 
 [Website](https://agentmuster.io) · [Mac app](docs/desktop.md) · [User guide](docs/guide.md) · [Modules](https://github.com/agentmuster/muster-modules) · [License](#license)
 
+## Try Wave 2
+
+[Watch the sample review](docs/images/muster-sample.mp4) · [Try the interactive Mac preview](docs/desktop.md#try-the-offline-preview) · [Build the Mac test image](docs/install.md#managed-mac-test-build) · [Developer installer](#install-the-local-service)
+
+Find the mapping decision that explains 64 missing accounts, inspect the fix and decide whether to touch staging. The walkthrough uses fictional data, simulated tests and a disabled automation. No provider account is needed for the preview. The managed Mac build is unsigned and available to build locally. There is no signed Wave 2 download yet.
+
+With this branch running locally, [open the browser sample](http://127.0.0.1:47831/?sample=1&thread=1) without signing in. Use **Reset & replay** to start over. For a recording, use a fresh offline preview and leave your own files and identifying text out of the demo.
+
 ## Install the local service
 
 The web app and the Mac app share one service. You need macOS, Git, Node.js 22.23 or later, Python 3.9 or later and [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) signed in to a model provider. Linux is untested.
@@ -18,9 +26,10 @@ To run the service from a checkout, follow the [manual setup instructions](docs/
 
 ## Run the Mac app
 
-From the repository root, install the desktop dependencies once. If you used the installer, the repository root is `~/.muster`.
+From the repository root, install both sets of dependencies once. If you used the installer, the repository root is `~/.muster`.
 
 ```sh
+npm ci
 cd desktop
 npm ci
 ./node_modules/.bin/install-electron

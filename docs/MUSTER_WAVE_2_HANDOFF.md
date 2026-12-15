@@ -16,7 +16,23 @@ The service now verifies a challenge tied to the data folder before exchanging a
 
 The in-memory walkthrough now covers two sources, an editable thread, the export diff, deferring staging, reviewing a lesson and a disabled automation, replay and applying a kept lesson. The browser sample rejects live API requests in the test harness. The Mac preview uses a separate profile and host. Template exports contain an allowlisted prompt preset and schedule only. Imports are local, editable and disabled.
 
-**Verification so far.** Both builds and TypeScript checks passed. The isolated suite passed 188 Node and 24 Python tests. The [cross-client smoke test](../scripts/smoke-queue.mjs) passed on Chrome, emulated mobile Chrome and Electron. It now checks all four previously reproduced defects, an interrupted setup, idle sends, queued follow-ups, the synthetic scenario and cross-client restoration. The [action inventory](WAVE_2_ACTIONS.md) tracks remaining acceptance coverage separately from shared implementation. Release gates remain open for independent newcomer trials, a physical mobile device, real provider and integration permissions, and public distribution.
+### 15 December 2026 · Acceptance and delivery
+
+[PR #2](https://github.com/agentmuster/muster/pull/2) is stacked on the unchanged first iteration at `5aae161`. No public release has been made. The entries below are the current status. Earlier entries are retained as a record of discoveries and fixes.
+
+| Phase | Evidence on this branch | Remaining validation |
+| --- | --- | --- |
+| 2A · P0 | Both entry points render the shared React workspace. A fresh dependency install, both TypeScript checks, both production builds, 13 standalone desktop tests and the full suite of 189 Node and 24 Python tests passed. The builds still emit bundle-size and dependency warnings. | Keep the action inventory current as more cases pass. |
+| 2B · P0 | Chrome, touch-emulated Chrome and Electron exercised live threads with fixture Pi. Ordered queue delivery, hold and resume, duplicate prevention, delayed navigation, switching with an unsent image, reload and the same persisted conversation across clients passed. Narrow Mac review restores focus after Escape. The context inspector shows the folder, model, thinking level and selected sources. | Physical-device PWA, native notification, microphone and real provider checks remain. One Mac reload exceeded the original 10-second UI wait during concurrent builds. The service had the complete ordered messages. A repeat passed with a 20-second diagnostic wait. |
+| 2C · P0 | The [action inventory](WAVE_2_ACTIONS.md) records 151 paired interactions, 84 shared actions pending paired checks and 11 platform cases. The [cross-client test](../scripts/smoke-queue.mjs) covers file and PR review, Inbox drafts, lessons, automations, MCP through a local adapter, a real disposable terminal and remote control of a separate Chrome fixture. The [module test](../scripts/smoke-module.mjs) installs a local fixture with no network permissions, checks its settings, previews and confirms an action, then updates, rolls back and removes it. The browser test caught a sandboxed form submission and a missing Enter keypress. Both now have regression coverage. | Finish paired checks for remaining actions and edge cases. Test real integration permissions separately. Keep **Open original workspace** until the inventory is closed. |
+| 2D · P0 | [GUI and CLI](install.md#managed-mac-test-build) share one versioned installer. It checks architecture, protocol, archive digest, service identity and sign-in. In an isolated macOS login agent, the [install test](../scripts/smoke-install.mjs) verified custom port, no provider, reuse, busy port, incompatible and corrupt releases, index failure, empty index, retry and scoped search. Staging, explicit rollback and uninstall preserved seeded data. [Lifecycle tests](../test/lifecycle.test.ts) simulate activation failure and active jobs. | Local replacement used separately staged copies of the same release. Verify migration from a deployed older version on a clean Mac. Verify redistribution, native code signing, notarization and supported architectures before distribution. |
+| 2E · P1 | The [recording](images/muster-sample.mp4) lasts 52.5 seconds. It uses the packaged Mac preview and sample data. Automated checks compare the same task without history and with two sources, keep a lesson, review a disabled draft and apply the lesson to the next run. Browser sample tests reject attempts to reach a live API. | Independent first-use and timed newcomer trials are still needed. The recording starts in a ready sample. It measures neither download time nor a first-time user. |
+
+**Local build.** On arm64 macOS 15.7.4 the unsigned disk image is about 407 MiB. The runtime includes Node 24.24.0, CPython 3.12.16, the indexer dependencies, a tested native terminal module and optional Pi 1.5.2. The installer smoke test checks thread, settings, credentials, a lesson, a disabled automation and a query against the selected history scope. It removes its test login agent. No existing service needs to be stopped to run this test. The test image is an engineering artifact. This Mac had no Developer ID Application identity available for distribution.
+
+**Reproduce.** Follow the installation commands in §10. Then run `npm run smoke:queue` with Chrome and Electron installed. Set `MUSTER_CAPTURE_DIR` to save sample and fixture screens. The [managed build instructions](install.md#managed-mac-test-build) cover packaging and lifecycle checks. With FFmpeg available, `npm run record:demo` records only the isolated sample. Sample mode replaces the live workspace with fictional content. Anything typed or attached by the presenter remains visible.
+
+The approved sequence defines P0 and P1. It does not list a separate P2 backlog. The remaining acceptance work above is part of the original definition of done.
 
 ### Historical checkpoint · Architecture and acceptance review
 
@@ -41,7 +57,7 @@ The in-memory walkthrough now covers two sources, an editable thread, the export
 | Type text and attach an image without sending. Switch to another thread and back. | On #2, Mac retained both and web retained only text. On #1, web lost both. The second editor stayed empty. Retain attachments per thread and clear them only after a successful send. |
 | At 1000 px on Mac, focus Close inspector and press Escape. | Focus went to the document body. Return focus to the control that opened the inspector. |
 
-### 15 December 2026 · 2A
+### Historical checkpoint · 2A
 
 - Fetched upstream. PR #1 was open and mergeable. Created `feat/wave-2-shared-workspace` from its tip `5aae161`, with `origin/main` at `24cfb48`. Keep the stack separate until #1 lands.
 - The [action inventory](WAVE_2_ACTIONS.md) tracks 246 actions and checks across both renderers. Of those, 42 are marked as Mac gaps. Shared code alone does not count as tested parity.
@@ -57,7 +73,7 @@ The in-memory walkthrough now covers two sources, an editable thread, the export
 
 **At the original checkpoint.** Start 2B by testing delayed navigation, image drafts and inspector focus. Share the composer and attachment lifecycle, slash command selection and long pastes. Keep web CopilotKit in place. Recheck the renderer dependency graphs after extraction, then verify stream reconciliation, long disconnects, display preferences, tool events and a real installed phone PWA.
 
-### Installer feasibility · 15 December 2026
+### Historical checkpoint · Installer feasibility
 
 Exploratory measurements on one Apple silicon Mac, macOS 15, with isolated homes, loopback ports and synthetic data. These were separate local experiments. The release format and production install path remain open.
 
