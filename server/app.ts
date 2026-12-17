@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {WebSocketServer} from 'ws';
 import path from 'node:path';
-import {existsSync,readFileSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {spawn, type ChildProcess} from 'node:child_process';
 import {CopilotRuntime, copilotRuntimeNodeHttpEndpoint} from '@copilotkit/runtime';
@@ -25,7 +25,7 @@ import {
   socketOriginFor,
   originFor,
 } from './security.js';
-import {canonicalCwd, jobs, LocalPiAgent, python, workspaceRoots} from './jobs.js';
+import {readGuidance, canonicalCwd, jobs, LocalPiAgent, python, workspaceRoots} from './jobs.js';
 import {ACTIVE_CONTENT} from './files.js';
 import {MODULES_HOME, modules, type InboxItem} from './modules.js';
 import {ModuleInstaller, OFFICIAL_REGISTRY} from './module-install.js';
@@ -47,6 +47,8 @@ import {cancelFinder, getFinder, startFinder} from './finder.js';
 import {messageWithImages, readUserContent, uploadPath} from './uploads.js';
 import {browserAction, cdp, takeover, viewerSocket} from './browser.js';
 import {redact} from './redact.js';
+import {connectionAction, providers, runtimeStatus} from './connections.js';
+import {projectOf} from './projects.js';
 import {setupStore} from './setup.js';
 import {processAlive} from './process-tree.js';
 
@@ -219,10 +221,11 @@ app.get('/api/status', async (req, res) => {
   }
   res.json({
     setup: setup.read(),
+    onboarding: {daily: lessons.list().learning === 'on', coach: coachSettings().enabled},
     tools: {
-      pi: existsSync(path.join(homedir(),'.pi/agent/sessions')),
-      claude: existsSync(path.join(homedir(),'.claude/projects')),
-      codex: ['sessions','archived_sessions'].some(dir=>existsSync(path.join(homedir(),'.codex',dir))),
+      pi: existsSync(path.join(homedir(), '.pi/agent/sessions')),
+      claude: existsSync(path.join(homedir(), '.claude/projects')),
+      codex: ['sessions', 'archived_sessions'].some(dir => existsSync(path.join(homedir(), '.codex', dir))),
     },
     index: readIndexStatus(),
     browser,
@@ -262,7 +265,10 @@ export function startIndex(full = false) {
   });
   child.on('close', code => {
     indexProcess = undefined;
-    if (code === 0) return;
+    if (code === 0) {
+      void continueImport();
+      return;
+    }
     const status = readIndexStatus();
     const lastLine = stderr.trim().split('\n').at(-1) || `Indexer exited with ${code}`;
     savePrivate(indexStatusFile(), {...status, running: false, phase: 'failed', error: status.error || redact(lastLine)});
@@ -274,12 +280,125 @@ const INDEX_INTERVAL_MS = Math.max(1, Number(process.env.MUSTER_INDEX_INTERVAL_M
 setInterval(() => startIndex(), INDEX_INTERVAL_MS).unref();
 setTimeout(() => startIndex(), 5_000).unref();
 
-app.post('/api/setup', (req, res) => {
+// The saved scope is the boundary for every import. Closing either client cannot
+// restart a job, and the first successful index is a prerequisite for learning.
+async function continueImport() {
+  const {scope, history, analysis} = setup.read();
+  if (
+    !history?.sources.length ||
+    !analysis?.model ||
+    !['pending', 'running'].includes(analysis.state) ||
+    lessons.running ||
+    readIndexStatus().phase !== 'ready'
+  )
+    return;
+  setup.analysis(scope, {state: 'running', error: undefined});
+  const active = () => {
+    const s = setup.read();
+    return s.scope === scope && s.analysis?.state === 'running';
+  };
   try {
+    const result = await lessons.run(0, {since: history.since || 0, model: analysis.model, active});
+    if (!active()) return;
+    if (!result.ok) throw Error();
+    setup.analysis(scope, {state: 'complete', count: result.learned});
+  } catch {
+    if (active())
+      setup.analysis(scope, {
+        state: 'failed',
+        error: 'Learning paused. Check provider access and quota, then retry. Local search is available.',
+      });
+  }
+}
+setTimeout(() => void continueImport(), 1200).unref();
+function onThisComputer(req: Request) {
+  return (
+    isLoopbackAddress(req.socket.remoteAddress) &&
+    /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '') &&
+    !PROXY_HEADERS.some(header => req.headers[header] !== undefined)
+  );
+}
+app.get('/api/setup/progress', async (req, res) => {
+  const {progress, running, learning} = lessons.list();
+  res.json({
+    setup: setup.read(),
+    index: readIndexStatus(),
+    progress,
+    running,
+    daily: learning === 'on',
+    coach: coachSettings().enabled,
+    runtime: onThisComputer(req) ? await runtimeStatus(ownerOf(req)) : {remote: true},
+  });
+});
+app.get('/api/setup/tasks', async (req, res, next) => {
+  try {
+    const current = setup.read();
+    if (!current.history?.sources.length) return res.json([]);
+    const rows = await python('recent', '', {limit: 20, contains: String(req.query.q || '').slice(0, 128)});
+    if (current.scope !== setup.read().scope) return res.json([]);
+    res.json(rows.map((row: any) => ({...row, project: projectOf(row.cwd)?.name || 'Unassigned'})));
+  } catch (error) {
+    next(error);
+  }
+});
+app.get('/api/setup/providers', async (req, res) => {
+  if (!onThisComputer(req)) return res.status(403).json({error: 'Connect accounts on the computer running Muster.'});
+  try {
+    res.json(await providers());
+  } catch {
+    res.status(503).json({error: 'Pi provider discovery failed. Repair Pi in setup.'});
+  }
+});
+app.post('/api/setup/connection', async (req, res) => {
+  if (!onThisComputer(req)) return res.status(403).json({error: 'Connect accounts on the computer running Muster.'});
+  try {
+    if (['default', 'install'].includes(req.body?.action) && lessons.running)
+      throw Error('Wait for the learning run before changing Pi.');
+    res.json(await connectionAction(ownerOf(req), req.body));
+  } catch (error) {
+    res.status(400).json({error: redact((error as Error).message).slice(0, 220)});
+  }
+});
+app.post('/api/setup/folder', (req, res) => {
+  try {
+    const folder = canonicalCwd(req.body?.folder);
+    if (!statSync(folder).isDirectory()) throw Error();
+    const own = projectOf(folder);
+    const children = own
+      ? []
+      : readdirSync(folder, {withFileTypes: true})
+          .filter(item => item.isDirectory() && !item.name.startsWith('.'))
+          .map(item => path.join(folder, item.name))
+          .filter(child => existsSync(path.join(child, '.git')))
+          .sort();
+    res.json({folder, project: own?.name, children});
+  } catch {
+    res.status(400).json({error: 'Choose an existing folder inside your workspace.'});
+  }
+});
+app.post('/api/setup', async (req, res) => {
+  try {
+    const input = req.body || {};
+    if (input.action === 'choose' && input.learn) {
+      if (!input.model || !(await listModels()).some(m => m.id === input.model)) throw Error('Choose a model for learning.');
+    }
     const before = setup.read();
-    const state = setup.update(req.body, !!indexProcess || !!readIndexStatus().running);
-    if (state.scope !== before.scope && state.history?.sources.length) startIndex(true);
-    res.json(state);
+    if (input.revision !== before.revision) throw Error('Setup changed in another window. Refresh to see the latest choices.');
+    if (input.action === 'retryLearn' || input.action === 'stopLearn') {
+      if (!before.analysis?.model) throw Error('Choose a provider and approve learning first.');
+      setup.analysis(before.scope, {state: input.action === 'retryLearn' ? 'pending' : 'skipped', error: undefined});
+      if (input.action === 'retryLearn') void continueImport();
+      return res.json(setup.read());
+    }
+    if (input.action === 'choose' && lessons.running) throw Error('Wait for learning to finish before changing history.');
+    const state = setup.update(input, !!indexProcess || !!readIndexStatus().running);
+    if (input.action === 'choose') {
+      if (typeof input.daily === 'boolean') lessons.schedule(input.daily && !!state.history?.sources.length);
+      if (typeof input.coach === 'boolean') saveCoachSettings({enabled: input.coach});
+      if (state.history?.sources.length && (state.scope !== before.scope || readIndexStatus().phase !== 'ready')) startIndex(true);
+      else void continueImport();
+    }
+    res.json(setup.read());
   } catch (error) {
     res.status(400).json({error: (error as Error).message});
   }
@@ -445,6 +564,36 @@ app.post('/api/finder/:id/cancel', (req, res) => {
   res.json({ok: true});
 });
 
+// One first draft per setup revision, even if two windows submit together or a reply is lost.
+let openingSetup = false;
+app.post('/api/setup/open', async (req, res) => {
+  if (openingSetup) return res.status(409).json({error: 'A draft is being opened. Please wait.'});
+  openingSetup = true;
+  try {
+    const {revision, cwd, sessionId, action} = req.body || {};
+    const current = setup.read();
+    if (current.step !== 'tasks' || current.revision !== revision) throw Error('Setup changed. Refresh this window.');
+    const folder = canonicalCwd(cwd);
+    if (!statSync(folder).isDirectory()) throw Error('Choose a working folder.');
+    if (
+      action !== 'blank' &&
+      (!['continue', 'new', 'split'].includes(action) || typeof sessionId !== 'string' || !SOURCE_ID.test(sessionId))
+    )
+      throw Error('Choose an available session.');
+    const prior = [...jobs.threads.values()].find(t => t.setupRevision === revision);
+    const thread =
+      prior ?? (action === 'blank' ? jobs.create(folder, [], false) : await jobs.createFromSession(sessionId, action, folder, true));
+    thread.setupRevision = revision;
+    jobs.save(thread);
+    const {events, output, ...view} = thread;
+    res.json(view);
+  } catch (error) {
+    res.status(400).json({error: (error as Error).message});
+  } finally {
+    openingSetup = false;
+  }
+});
+
 app.post('/api/threads/from-session', async (req, res, next) => {
   try {
     const {sessionId, action, cwd} = req.body || {};
@@ -454,7 +603,7 @@ app.post('/api/threads/from-session', async (req, res, next) => {
     }
     const fallback = typeof cwd === 'string' && cwd ? cwd : workspaceRoots[0];
     // Continue on a session that already has a thread returns that thread. Events and output travel over the event stream.
-    const {events, output, ...thread} = await jobs.createFromSession(sessionId, action, fallback);
+    const {events, output, ...thread} = await jobs.createFromSession(sessionId, action, fallback, req.body?.useFolder === true);
     res.json(thread);
   } catch (error) {
     next(error);
@@ -866,7 +1015,7 @@ const inboxView = () => {
 };
 
 // Lessons: the learning run reads the owner's short messages from the session index, and waits for idle agents.
-lessons.source = (since, limit) => python('guidance', '', {since, limit});
+lessons.source = readGuidance;
 lessons.sessions = ids => python('meta', '', {ids});
 lessons.busy = () => jobs.list().some(thread => ['running', 'preparing', 'paused'].includes(thread.run?.status ?? ''));
 lessons.start();
@@ -1407,6 +1556,18 @@ const coachDigest = (raw: any) => ({
   turns: Number(raw?.turns) || 0,
 });
 
+internal.post('/internal/lessons/applied', (req, res) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const thread = token ? jobs.threadForToken(token) : undefined;
+  if (!thread || !Array.isArray(req.body?.ids)) return res.status(403).end();
+  const ids = new Set(req.body.ids.slice(0, 25));
+  thread.appliedLessons = lessons
+    .list()
+    .lessons.filter(l => ids.has(l.id))
+    .map(({id, rule}) => ({id, rule}));
+  jobs.save(thread);
+  res.json({ok: true});
+});
 internal.post('/internal/coach/watch', async (req, res) => {
   const token = (req.headers.authorization || '').replace(/^Bearer /, '');
   const thread = token ? jobs.threadForToken(token) : undefined;

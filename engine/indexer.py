@@ -49,6 +49,12 @@ def history_scope(data, roots):
         if setup['version'] != 1 or not isinstance(history, dict) or not re.fullmatch(r'legacy|[a-f0-9-]{36}', scope):
             raise ValueError()
         sources, projects = history['sources'], history['projects']
+        since = history.get('since', 0)
+        aliases = history.get('aliases', {})
+        if (type(since) is not int or since < 0 or not isinstance(aliases, dict)
+                or any(not isinstance(child, str) or child not in projects or os.path.dirname(child) != parent
+                       for parent, child in aliases.items())):
+            raise ValueError()
         if not isinstance(sources, list) or not isinstance(projects, list) or not all(isinstance(p, str) and os.path.isabs(p) for p in projects):
             raise ValueError()
         return (data if scope == 'legacy' else data / 'indexes' / scope,
@@ -61,6 +67,18 @@ def history_scope(data, roots):
     return data / 'indexes' / 'pending', [], []
 
 
+def import_options(data):
+    try:
+        history = json.loads((data / 'setup.json').read_text())['history'] or {}
+        since = history.get('since', 0)
+        if type(since) is not int or since < 0:
+            raise ValueError('Invalid history start date')
+        return since, history.get('aliases', {})
+    except (OSError, KeyError, TypeError, AttributeError, ValueError):
+        return 0, {}
+
+
+SINCE, ALIASES = import_options(DATA)
 DATA, ROOTS, PROJECTS = history_scope(DATA, ALL_ROOTS)
 
 
@@ -89,7 +107,8 @@ def project_allowed(file, engine, projects):
                 cwd = row.get('cwd') if isinstance(row, dict) else None
                 if isinstance(cwd, str) and os.path.isabs(cwd):
                     folder = pathlib.Path(cwd).resolve()
-                    return any(folder == project or project in folder.parents for project in projects)
+                    return (any(folder == project or project in folder.parents for project in projects)
+                            or ALIASES.get(str(folder)) in {str(p) for p in projects})
     except (OSError, ValueError, RuntimeError):
         pass
     return False
@@ -283,13 +302,34 @@ def bridge_sessions():
     return _bridge_sessions
 
 
-def parse_session(path, engine):
+def message_time(record):
+    value = record.get('timestamp')
+    if value is None and isinstance(record.get('message'), dict):
+        value = record['message'].get('timestamp')
+    try:
+        if isinstance(value, str):
+            return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+        if type(value) in (int, float) and math.isfinite(value):
+            return value / 1000 if value > 1e12 else float(value)
+    except (ValueError, OSError, OverflowError):
+        pass
+    return None
+
+
+def parse_session(path, engine, since=0):
     meta = {'native_id': path.stem, 'cwd': '', 'title': '', 'name': '',
             'sidechain': int('/subagents/' in str(path)), 'branch': ''}
     # (line, role, text, branch, origin)
     entries = []
     for line, d in records(path):
         kind = d.get('type')
+        if since and kind not in ('session', 'session_meta'):
+            stamp = message_time(d)
+            if stamp is None or stamp < since:
+                meta['limited'] = True
+                if stamp is None:
+                    meta['undated'] = meta.get('undated', 0) + 1
+                continue
         branch = str(d.get('parentId') or d.get('parentUuid') or '')[:128]
         if engine == 'pi':
             if kind == 'session':
@@ -370,6 +410,8 @@ def parse_session(path, engine):
 
     name = redact(re.sub(r'\s+', ' ', meta.pop('name')).strip())[:180]
     meta['title'] = name or first_prompt or path.stem
+    if ALIASES and os.path.isabs(meta['cwd']):
+        meta['cwd'] = ALIASES.get(os.path.realpath(meta['cwd']), meta['cwd'])
     meta['cwd'] = redact(meta['cwd'])
     return meta, messages
 
@@ -417,7 +459,7 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
                              if p.is_file() and not p.is_symlink()
                              and (roots is not ROOTS or project_allowed(p, engine, PROJECTS)))
         state = {'running': True, 'pid': os.getpid(), 'total': len(files), 'processed': 0, 'updated': 0,
-                 'errors': 0, 'skipped': 0, 'started': time.time(), 'phase': 'reading'}
+                 'errors': 0, 'skipped': 0, 'undated': 0, 'outside': 0, 'started': time.time(), 'phase': 'reading'}
         status(data, state)
         paths = set()
         try:
@@ -437,7 +479,12 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
                         status(data, state)
                     continue
                 try:
-                    meta, messages = parse_session(path, engine)
+                    meta, messages = parse_session(path, engine, SINCE) if roots is ROOTS and SINCE else parse_session(path, engine)
+                    state['undated'] += meta.pop('undated', 0)
+                    if SINCE and roots is ROOTS and not messages and meta['sidechain'] != MIRROR:
+                        paths.discard(str(path))
+                        state['outside'] += 1
+                        continue
                     store_session(db, path, engine, st, meta, messages)
                     state['updated'] += 1
                 except FileNotFoundError:
@@ -464,8 +511,19 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
                 state['semantic'] = build_semantic(db, data)
             else:
                 state['semantic'] = 'pending' if stale else 'unchanged'
+            # Verify the keyword index with the actual content table before reporting readiness.
+            if force_semantic or model_age is None:
+                db.execute("INSERT INTO search(search,rank) VALUES('integrity-check',1)")
+                sample = db.execute("SELECT id, text FROM chunks WHERE text GLOB '*[A-Za-z0-9]*' LIMIT 1").fetchone()
+                if sample:
+                    db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_inspect USING fts5vocab(main, search, instance)")
+                    token = db.execute("SELECT term FROM search_inspect WHERE doc=? LIMIT 1", (sample['id'],)).fetchone()
+                    if token and not db.execute('SELECT rowid FROM search WHERE search MATCH ? AND rowid=?',
+                                                ('"' + token[0].replace('"', '""') + '"', sample['id'])).fetchone():
+                        raise RuntimeError('Could not retrieve an indexed message')
+            db.commit()
             state.update(
-                running=False, phase='ready', finished=time.time(),
+                keyword=True, running=False, phase='ready', finished=time.time(),
                 sessions=db.execute('SELECT count(*) FROM sessions WHERE sidechain != ?', (MIRROR,)).fetchone()[0],
                 mirrors=db.execute('SELECT count(*) FROM sessions WHERE sidechain = ?', (MIRROR,)).fetchone()[0],
                 chunks=db.execute('SELECT count(*) FROM chunks').fetchone()[0],
@@ -485,6 +543,7 @@ def store_session(db, path, engine, st, meta, messages):
     session_id = hashlib.sha256(str(path).encode()).hexdigest()[:24]
     with db:
         db.execute('DELETE FROM chunks WHERE session_id=?', (session_id,))
+        db.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', ('limited:' + session_id, '1' if meta.get('limited') else '0'))
         db.execute(
             'INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
             (session_id, meta['native_id'], engine, str(path), meta['cwd'], meta['title'],
@@ -667,12 +726,13 @@ def search(query, data=DATA, engine=None, limit=40):
     except StaleSchema as error:
         return {'results': [], 'warnings': [str(error)]}
     try:
+        limited_ids = {row[0][8:] for row in db.execute("SELECT key FROM meta WHERE key LIKE 'limited:%' AND value='1'")}
         terms = query_terms(query)
         tickets = ticket_hits(db, query)
         if not terms and not tickets:
             rows = db.execute('SELECT * FROM sessions WHERE sidechain != ? ORDER BY modified DESC LIMIT ?',
                               (MIRROR, limit)).fetchall()
-            results = [dict(r, score=0, excerpt='', ticket=False) for r in rows
+            results = [dict(r, score=0, excerpt='', ticket=False, limited=r['id'] in limited_ids) for r in rows
                        if not engine or r['engine'] == engine]
             return {'results': results, 'warnings': warnings}
         keyword = lexical(db, terms)
@@ -704,7 +764,7 @@ def search(query, data=DATA, engine=None, limit=40):
                 first = db.execute('SELECT text FROM chunks WHERE session_id=? ORDER BY id LIMIT 1',
                                    (session_id,)).fetchone()
                 excerpt = first['text'][:500] if first else ''
-            results.append(dict(row, score=round(score, 4), excerpt=excerpt, ticket=is_ticket,
+            results.append(dict(row, limited=session_id in limited_ids, score=round(score, 4), excerpt=excerpt, ticket=is_ticket,
                                 keyword=round(keyword_score, 3), semantic=round(semantic_score, 3)))
         results.sort(key=lambda r: (r['score'], r['modified']), reverse=True)
         return {'results': results[:limit], 'warnings': warnings}
@@ -718,7 +778,8 @@ def preview(session_id, data=DATA):
         row = db.execute('SELECT * FROM sessions WHERE id=?', (session_id,)).fetchone()
         if not row:
             return None
-        result = dict(row)
+        limited = db.execute('SELECT value FROM meta WHERE key=?', ('limited:' + session_id,)).fetchone()
+        result = dict(row, limited=bool(limited and limited[0] == '1'))
         chunks = db.execute(
             'SELECT line, role, text, branch FROM chunks WHERE session_id=? ORDER BY id DESC LIMIT 36',
             (session_id,)).fetchall()
@@ -782,7 +843,9 @@ def recent(data=DATA, limit=25, engine=None, contains='', include_subagents=Fals
                 continue
             if needle and needle not in (row['title'] + ' ' + row['cwd']).lower():
                 continue
-            out.append(dict(row))
+            snippet = db.execute("SELECT text FROM chunks WHERE session_id=? ORDER BY id DESC LIMIT 1", (row['id'],)).fetchone()
+            limited = db.execute('SELECT value FROM meta WHERE key=?', ('limited:' + row['id'],)).fetchone()
+            out.append(dict(row, excerpt=snippet[0][:280] if snippet else '', limited=bool(limited and limited[0] == '1')))
             if len(out) >= limit:
                 break
         return out
@@ -838,7 +901,8 @@ def meta(session_ids, data=DATA):
         for session_id in session_ids[:50]:
             row = db.execute('SELECT * FROM sessions WHERE id=?', (session_id,)).fetchone()
             if row:
-                out[session_id] = dict(row)
+                limited = db.execute('SELECT value FROM meta WHERE key=?', ('limited:' + session_id,)).fetchone()
+                out[session_id] = dict(row, limited=bool(limited and limited[0] == '1'), scoped=bool(SINCE))
         return out
     finally:
         db.close()
@@ -856,11 +920,7 @@ def _line_times(path):
                 stamp = None
                 if '"timestamp"' in raw:
                     try:
-                        value = json.loads(raw).get('timestamp')
-                        if isinstance(value, str):
-                            stamp = datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
-                        elif isinstance(value, (int, float)):
-                            stamp = value / 1000 if value > 1e12 else float(value)
+                        stamp = message_time(json.loads(raw))
                     except (ValueError, AttributeError):
                         stamp = None
                 times.append(stamp)
@@ -878,7 +938,7 @@ def _time_near(times, line, fallback):
     return fallback
 
 
-def guidance(since=0.0, limit=200, data=DATA):
+def guidance(since=0.0, limit=200, data=DATA, offset=0):
     """The owner's short messages that came after an agent reply, sent after `since`, oldest first, each with the
     time it was sent and the end of the reply before it. Corrections, rules and preferences are usually these. A
     long-running session counts only its messages from the window. Agent sessions copied from other tools
@@ -886,7 +946,7 @@ def guidance(since=0.0, limit=200, data=DATA):
     db = connect(data)
     try:
         sessions = db.execute(
-            'SELECT id, engine, title, cwd, modified, path FROM sessions WHERE modified > ? AND sidechain = 0', (since,)).fetchall()
+            'SELECT id, engine, title, cwd, modified, path FROM sessions WHERE sidechain = 0').fetchall()
         out = []
         for session in sessions:
             rows = db.execute('SELECT id, line, role, text FROM chunks WHERE session_id = ? ORDER BY id', (session['id'],)).fetchall()
@@ -905,12 +965,12 @@ def guidance(since=0.0, limit=200, data=DATA):
             times = _line_times(session['path'])
             for row, text, before in found:
                 at = _time_near(times, row['line'] or 0, session['modified'])
-                if at <= since:
+                if at < max(SINCE, since):
                     continue
                 out.append({'id': row['id'], 'session': session['id'], 'engine': session['engine'], 'title': session['title'],
                             'cwd': session['cwd'], 'file': session['path'], 'at': at, 'text': text, 'before': before})
         out.sort(key=lambda item: (item['at'], item['id']))
-        return out[:limit]
+        return out if limit is None else out[offset:offset + limit]
     finally:
         db.close()
 
@@ -928,8 +988,14 @@ def main():
         result = preview(args.value)
     elif args.command in ('recent', 'brief', 'meta', 'guidance'):
         request = json.loads(sys.stdin.read() or '{}')
+        if args.command == 'guidance' and request.get('stream'):
+            # One stable, chronological snapshot for the entire run. Do not rescan every
+            # source file per page or shift offsets when a new session is indexed.
+            for row in guidance(float(request.get('since') or 0), None):
+                print(json.dumps(row))
+            return
         if args.command == 'guidance':
-            result = guidance(float(request.get('since') or 0), min(int(request.get('limit') or 200), 20000))
+            result = guidance(float(request.get('since') or 0), min(int(request.get('limit') or 200), 20000), offset=max(0, int(request.get('offset') or 0)))
         elif args.command == 'recent':
             result = recent(limit=min(int(request.get('limit') or 25), 60), engine=request.get('engine') or None,
                             contains=str(request.get('contains') or ''))

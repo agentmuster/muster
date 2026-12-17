@@ -8,8 +8,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
  * Runs the owner's default Pi model once, with a single tool, and returns the arguments it submitted. Used for
  * background work such as grouping Inbox messages and learning lessons: no session, skills or context files.
  */
-export async function askWithTool(options: {prompt: string; system: string; extension: string; tool: string; timeoutMs?: number; thinking?: string}) {
-  const {model} = piDefaults();
+export async function askWithTool(options: {prompt: string; system: string; extension: string; tool: string; model?:string; timeoutMs?: number; thinking?: string}) {
+  const model=options.model||piDefaults().model;
   let needsExtensions = false;
   // A model that comes from an extension (such as a custom provider) needs the owner's extensions loaded.
   if (model) needsExtensions = !(await listCoreModels().catch(() => [])).some(entry => entry.id === model);

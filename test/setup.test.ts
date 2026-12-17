@@ -5,11 +5,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setupStore} from '../server/setup.ts';
 
-test('source changes are validated, resumable, isolated and safe against a stale setup window', (t) => {
+test('source changes are validated, resumable, isolated and safe against a stale setup window', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'setup-choice-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const store = () =>
-    setupStore(dir, (folder) => {
+    setupStore(dir, folder => {
       if (folder !== '/project') throw Error('Outside');
       return folder;
     });
@@ -29,11 +29,40 @@ test('source changes are validated, resumable, isolated and safe against a stale
   assert.throws(() => store().update(change, false), /Cannot read/);
 });
 
-test('an established index is retained and reported as migrated', (t) => {
+test('an established index is retained and reported as migrated', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'setup-old-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   for (const file of ['index-status.json', 'index.sqlite']) writeFileSync(path.join(dir, file), '');
-  const s = setupStore(dir, (folder) => folder);
+  const s = setupStore(dir, folder => folder);
   assert.equal(s.read().migrated, true);
   assert.equal(s.folder(s.read()), dir);
+});
+
+test('a date choice isolates the old index and only approved direct repository mappings survive a reload', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'setup-scope-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const setup = setupStore(dir, p => p);
+  const choose = {
+    action: 'choose',
+    revision: 0,
+    sources: ['codex'],
+    projects: ['/work/repo'],
+    aliases: {'/work': '/work/repo'},
+    since: 1700000000,
+  };
+  assert.throws(() => setup.update({...choose, since: -1}, false), /valid start/);
+  assert.throws(() => setup.update({...choose, aliases: {'/other': '/work/repo'}}, false), /inside/);
+  const first = setup.update(choose, false);
+  assert.equal(first.analysis?.state, 'skipped');
+  assert.deepEqual(setup.read().history?.aliases, choose.aliases);
+  const changed = setup.update({...choose, revision: 1, since: 0, learn: true, model: 'fixture/local'}, false);
+  assert.notEqual(first.scope, changed.scope);
+  assert.equal(changed.analysis?.state, 'pending');
+  setup.analysis(first.scope, {state: 'complete'});
+  assert.equal(setup.read().analysis?.state, 'pending');
+  setup.analysis(changed.scope, {state: 'running'});
+  assert.equal(setupStore(dir, p => p).read().analysis?.state, 'running');
+  const step = setup.update({revision: 2, action: 'tasks'}, false);
+  assert.equal(step.step, 'tasks');
+  assert.throws(() => setup.update({action: 'step', revision: 3, step: 'ready'}, false), /Invalid/);
 });

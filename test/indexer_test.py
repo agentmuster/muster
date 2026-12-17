@@ -367,3 +367,49 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual(idx.project_allowed(sample,'pi',projects),expected)
             (root / 'setup.json').write_text('{')
             self.assertEqual(idx.history_scope(root, roots)[1], [])
+
+
+class DateImportTests(unittest.TestCase):
+    def test_every_engine_filters_old_and_undated_messages_before_title_and_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for engine in ('pi','codex','claude'):
+                def row(text, stamp):
+                    r = {'timestamp': stamp, 'type': 'message', 'message': {'role': 'user', 'content': text}}
+                    if engine == 'codex':
+                        r.update(type='event_msg', payload={'type':'user_message','message':text})
+                    elif engine == 'claude':
+                        r.update(type='user')
+                    return r
+                f = root / (engine + '.jsonl')
+                f.write_text('\n'.join(json.dumps(r) for r in [
+                    row('Keep this old message private', 1600000000),
+                    row('No reliable time', None),
+                    row('Within range', 1700000000000),
+                    row('Another recent message', '2024-05-01T07:15:01Z'),
+                ]) + '\n')
+                meta, messages = idx.parse_session(f, engine, 1700000000)
+                self.assertEqual(meta['title'], 'Within range')
+                self.assertEqual(meta['undated'], 1)
+                self.assertTrue(meta['limited'])
+                self.assertEqual([m[2] for m in messages], ['Within range','Another recent message'])
+                data = root / 'index'
+                db = idx.connect(data)
+                idx.store_session(db, f, engine, f.stat(), meta, messages)
+                db.close()
+                session = idx.recent(data=data)[0]['id']
+                self.assertTrue(idx.preview(session, data)['limited'])
+                self.assertNotIn('private', json.dumps(idx.context([session],'private',data)))
+                self.assertNotIn('private', json.dumps(idx.brief(session,'private',data)))
+
+
+    def test_invalid_time_or_project_mapping_cannot_reopen_an_older_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for choice in ({'since': '90'}, {'since': -1}, {'aliases': {'/work': '/unapproved'}}):
+                state = {'version': 1, 'scope': 'legacy',
+                         'history': {'sources': ['codex'], 'projects': ['/work/repo'], **choice}}
+                (root / 'setup.json').write_text(json.dumps(state))
+                folder, sources, _ = idx.history_scope(root, [('codex', root)])
+                self.assertEqual(sources, [])
+                self.assertNotEqual(folder, root)

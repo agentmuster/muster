@@ -224,6 +224,22 @@ test('the internal listener accepts only direct loopback requests addressed to i
   assert.equal(await call({host: own, 'x-forwarded-for': '203.0.113.9'}), 403);
 });
 
+test('a signed-in remote browser cannot see account prompts, submit a key or trigger an installation', async () => {
+  for (const header of ['x-forwarded-for', 'cf-connecting-ip']) {
+    const headers = {cookie, [header]: '203.0.113.9'};
+    const progress = await fetch(base + '/api/setup/progress', {headers});
+    assert.deepEqual((await progress.json()).runtime, {remote: true});
+    assert.equal((await fetch(base + '/api/setup/providers', {headers})).status, 403);
+    assert.equal((await post('/api/setup/connection', {action: 'install'}, headers)).status, 403);
+    const answer = await post('/api/setup/connection', {action: 'answer', value: 'fixture-secret'}, headers);
+    assert.equal(answer.status, 403);
+    assert.doesNotMatch(await answer.text(), /fixture-secret/);
+  }
+  const expired = await post('/api/setup/connection', {action: 'answer', id: 'expired', value: 'fixture-secret'});
+  assert.equal(expired.status, 400);
+  assert.doesNotMatch(await expired.text(), /fixture-secret/);
+});
+
 test('fresh services decline indexing and finder calls until source selection, including after a skip', async () => {
   const status = () => fetch(base + '/api/status', {headers:{cookie}}).then(r=>r.json());
   const initial = (await status()).setup;

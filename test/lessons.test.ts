@@ -199,3 +199,41 @@ test('lessons learned before projects are scoped again from where their sessions
   assert.deepEqual(s.lessons.map((l: any) => [l.scope, l.scoped]), [['projects:bitbucket.org/acme/fa-server', SCOPE_VERSION], ['global', SCOPE_VERSION], ['global', undefined]]);
   assert.equal(unscoped(s as any).length, 0);
 });
+
+test('unknown scope is held for review instead of silently becoming an active global lesson',()=>{
+  const s=store();
+  const row={ref:'new',kind:'how-to-work',later:'Test another change',rule:'Check local test fixtures.',scope:'P99',evidence:['c1']};
+  applyLessons(s,{lessons:[row]},[candidate(1,'Check local test fixtures.')]);
+  assert.equal(s.lessons[0].reviewScope,true);
+  assert.match(s.lessons[0].attention.reason,/project/);
+});
+
+test('an initial import resumes after a quota failure and processes every correction, including a retry beyond 20,000 hashes', async () => {
+  const previous = lessons.infer;
+  const source=lessons.source;
+  const start=1796000000-365*86400;
+  const rows=Array.from({length:20005},(_,n)=>candidate(n,n<6004?'Check each test on branch '+n:'yes',''));
+  const options={since:start,model:'fixture/model',active:()=>true};
+  const calls:number[]=[];
+  lessons.source=async since=>{assert.equal(since,start);return rows;};
+  lessons.infer=async ({prompt,model})=>{
+    assert.equal(model,'fixture/model');
+    const first=Number(prompt.match(/test on branch (\d+)/)?.[1]);
+    calls.push(first);
+    if(calls.length===2)throw Error('Provider quota reached');
+    return {lessons:[{ref:'new',kind:'how-to-work',later:'shipping',rule:'Always test the branch.',scope:'global',evidence:['c1']}]};
+  };
+  try{
+    assert.equal((await lessons.run(0,options)).ok,false);
+    assert.equal((await lessons.run(0,options)).ok,true);
+    assert.deepEqual(calls.slice(0,3),[0,150,150]);
+    assert.equal(calls.at(-1),6000);
+    assert.equal(lessons.list().lessons.filter(l=>l.rule==='Always test the branch.').length,1);
+    const total=calls.length;
+    await lessons.run(0,options);
+    assert.equal(calls.length,total);
+  }finally{
+    lessons.source=source;
+    lessons.infer=previous;
+  }
+});
