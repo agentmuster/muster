@@ -8,6 +8,35 @@
 
 ## Implementation log
 
+### 17 December 2026 · Saved accounts after restart
+
+The isolated upgrade preserved the thread, model choice and Pi credential file, but initially showed the Codex account as disconnected. The provider list depended on Pi’s in-memory availability check. With the same stored account the SDK returned false when that check was disabled and true when enabled, without a network request or credential change. The [connection service](../server/connections.ts) now allows the initial local refresh and disables remote catalog requests. The [cold-start fixture](../test/fixtures/saved-provider.mjs) starts a separate process to check a saved provider, a provider without approval, zero fetches and unchanged credential bytes. A saved account and an explicit successful model request remain separate states. The optional test result is per service process.
+
+**Upgrade verification.** The corrected disk image was mounted and its application and embedded archive were checked against the build. The isolated Mac service and desktop app were then upgraded. The saved thread IDs, setup record and selected model matched before and after. Codex was recognized without a new sign-in or a second paid test. The desktop window reopened with History still off. Discovery distinguished the saved Muster session from the empty external tool folders. The regular service remained on its original process.
+
+**Post-build verification.** The unsigned Apple silicon image passed integrity checks and all nine stages of the [sequential test suite](../scripts/verify-onboarding.sh) without retries or timeout changes. This included both type checks, 198 Node tests, 29 Python tests, the shared wizard, web and desktop workspace scenarios, installation, rollback and both migration paths. The first setup progress response took 9 ms. First search after migration took 4,192 ms with the old service stopped and 1,573 ms with it running. Fixture accounts and a local model exercised project and global lessons. The live Codex sign-in, local transcript snapshot and upgrade checks are documented separately. A real Claude subscription and a fresh macOS installation remain unverified.
+
+### 17 December 2026 · Discovery, choice and return to work
+
+- The [shared wizard](../web/setup.tsx) and [directory check](../server/discovery.ts) count session files before import, separately identifying the workspace’s own Pi files. The check reads directory entries, caps the scan, reports incomplete results and never returns file names. The sample remains separate. **Start fresh** survives reloads and bypasses import. **History → Add history** opens the scope controls directly.
+- Local search is the primary action. Project filters and optional model-based learning are separate disclosures. A zero-result range can be widened for review before any new messages are indexed. Searching recent work now finds phrases and tickets inside approved messages as well as titles and folders.
+- Task suggestions use recorded activity and Git checkouts. If a session started above one or more repositories, choosing a child sets the draft’s folder. If the original folder is unavailable the user chooses a replacement. **Continue in Muster** defaults to an unsent copy, including for Pi. Resuming the original Pi session takes a separate choice.
+- **My work** holds saved conversations. The first draft points back to the sidebar. During visual review the History badge briefly showed zero against a populated index. The workspace now reloads the list on leaving setup and displays the indexed total when there is no search query.
+- The [archive scenario](../scripts/smoke-history.mjs) exposed copied files appearing newer than their messages. Recent tasks and history cards use the last included message date. File timestamps still detect active writers and changes. Earlier indexes fall back to a labeled file date until the next full refresh. A [regression test](../test/indexer_test.py) reverses file and conversation recency, checks that tool results do not move the date, and verifies a one-time backfill.
+- The [guide](guide.md#choose-what-to-share) covers the two live paths, the offline sample, location of the original data and the separate learning approval.
+
+**Local acceptance.** A metadata-only check found files from all three tools in the regular profile. A temporary service with its own home, an empty project folder and no provider access indexed a read-only snapshot of this development chat. A message-only query found the same Codex source in setup and in workspace search. The original working folder was outside the test workspace. Selecting a permitted folder produced an unsent, context-backed draft that appeared in My work. The copy and corresponding bytes of the active source had matching SHA-256 checksums before and after. The temporary profile and index were removed. No other personal conversations were imported. Real Claude subscription approval and an installation on a fresh operating system still require separate evidence.
+
+### 17 December 2026 · Plan for the first workspace
+
+Design for a developer installing Muster for the first time who already uses coding tools. The proportion with history is a hypothesis. The account holder has now also confirmed a first reply in a new Muster thread on the isolated profile.
+
+1. Check the service computer for session files, without opening conversations or contacting a provider. Distinguish missing, empty, incomplete and inaccessible sources. Show one recommended next step, a clean start and the separate sample.
+2. Remember the chosen path through installation, sign-in and restarts. Keep a 90-day default, offer date and project controls, and ask separately before model-based learning. Local search must work without credentials.
+3. After approval, report indexing results and teach people how to recover from an empty range. Use actual project and session evidence to suggest work. Let the user review an unsent draft while preserving the original conversation.
+4. Make My work, History and Learnings easy to find after setup. Support adding history later without repeating account setup or losing the first thread.
+5. Verify both entry paths, sample isolation, saved settings, scoped search and corrections, a real local history snapshot and desktop upgrades. Record live provider checks and a clean OS install separately from fixture results.
+
 ### 17 December 2026 · Live Codex approval and history discovery
 
 The account holder completed ChatGPT sign-in, selected a Codex model and ran **Send test request**. The isolated desktop service confirmed the selected model was verified. Setup reached History with indexing idle and no history approved. This verifies one live Codex connection. Claude subscription verification and a fresh macOS installation remain open.

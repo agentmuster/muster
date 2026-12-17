@@ -204,9 +204,12 @@ try {
   await page.goto(base);
   await page.locator('#password').fill(readFileSync(path.join(data, 'initial-password.txt'), 'utf8').trim());
   await page.locator('#password').press('Enter');
-  await button(page, 'Set up my workspace').waitFor();
+  await button(page, 'Use existing work').waitFor();
+  await page.locator('.discovery').getByText('1 file', {exact: true}).nth(2).waitFor();
+  assert.equal(JSON.parse(readFileSync(path.join(data, 'setup.json'), 'utf8')).history, null);
+  assert.equal(calls.length, 0);
   await shot('01-welcome');
-  await button(page, 'Set up my workspace').click();
+  await button(page, 'Use existing work').click();
   await button(page, 'Connect accounts').waitFor({timeout: 90000});
   const installed = JSON.parse(readFileSync(path.join(data, 'pi-runtime/installed.json'), 'utf8'));
   assert.equal(installed.fallback, true);
@@ -300,6 +303,14 @@ try {
   await button(page, 'Save API key').click();
   await page.getByText(/Sign-in saved\. Choose a model/).waitFor();
   assert(!JSON.stringify(JSON.parse(readFileSync(path.join(data, 'setup.json'), 'utf8'))).includes('fake-offline-key'));
+  // A new service has no in-memory record of the login. Read only the disposable
+  // fixture's Pi store in a separate process, with outbound fetches prohibited.
+  execFileSync(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(root, 'test/fixtures/saved-provider.mjs')], {
+    cwd: home,
+    env,
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  console.log('Verified saved account detection in a cold service without a provider request.');
   const models = page.getByLabel('Default model');
   await models.selectOption('fixture/access-denied');
   await button(page, 'Send test request').click();
@@ -315,6 +326,9 @@ try {
   assert.equal(calls.length, 1);
   assert(!calls[0].raw.includes('payment review'));
   await button(page, 'Use this model').click();
+  await page.locator('.discovery').getByText('1 file', {exact: true}).nth(2).waitFor();
+  assert.equal(await page.locator('.discovery input:checked').count(), 3);
+  await page.getByText('All projects · choose folders').click();
   await page.getByLabel('Project path').fill(parent);
   await button(page, 'Add folder').click();
   await button(page, repo).click();
@@ -324,6 +338,7 @@ try {
   assert.ok(await page.locator('.onboarding').evaluate(el => el.scrollWidth <= el.clientWidth), 'mobile setup overflows');
   await shot('04-mobile');
   await page.setViewportSize({width: 1180, height: 920});
+  await page.getByText('Learn from corrections · optional').click();
   await button(page, 'Build search and learn').click();
   await page.getByText('Preparing your workspace', {exact: true}).waitFor();
   await page.reload();
@@ -337,7 +352,13 @@ try {
   assert.equal(JSON.parse(readFileSync(path.join(data, 'lessons/lessons.json'), 'utf8')).learning, 'off');
   await button(page, 'Choose your first task').click();
   const task = label => page.locator('.setup-task').filter({hasText: label});
+  await page.getByLabel('Filter recent tasks').fill('shipping');
+  await task('Finish payment review').waitFor();
+  assert.equal(await task('Recheck the nightly export').count(), 0);
+  await page.getByLabel('Filter recent tasks').fill('');
   await task('Recheck the nightly export').click();
+  assert.equal(await page.getByLabel(/Continue in Muster/).isChecked(), true);
+  await page.getByLabel(/Resume original/).check();
   assert.equal(await page.getByLabel(/Resume original/).isChecked(), true);
   await task('Confirm invoice changes').click();
   assert.equal(await page.getByLabel(/Resume original/).count(), 0);
@@ -352,7 +373,13 @@ try {
   await page.waitForFunction(() => document.querySelector('.copilotKitInput textarea')?.value.includes('Summarize where we left off'));
   await page.getByText('Checking payments.', {exact: true}).filter({visible: true}).first().waitFor();
   await page.getByText('Loading messages…', {exact: true}).waitFor({state: 'hidden'});
+  await page.getByRole('region', {name: 'Your workspace'}).waitFor();
   await shot('07-draft');
+  await button(page, 'Browse history').click();
+  await page.locator('.source-card').filter({hasText: 'Finish payment review'}).waitFor();
+  assert.equal(await page.locator('.source-card').count(), 3, 'the sidebar should load the prepared history without a reload');
+  await page.getByRole('button', {name: /^My work/}).first().click();
+  await page.locator('.thread-card').filter({hasText: 'Finish payment review'}).waitFor();
   const thread = new URL(page.url()).searchParams.get('thread');
   const saved = JSON.parse(readFileSync(path.join(data, 'threads', thread + '.json'), 'utf8'));
   assert.equal(saved.cwd, repo);

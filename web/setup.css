@@ -237,3 +237,35 @@
 .onboarding .setup-auth button {
   white-space: normal;
 }
+.onboarding .discovery label {
+  justify-content: flex-start;
+  cursor: pointer;
+  margin: 0;
+}
+.onboarding .discovery .setup-help {
+  margin-left: auto;
+}
+.onboarding .discovery button {
+  font-size: 12px;
+  padding: 5px 10px;
+  margin: 0;
+}
+.onboarding .setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.onboarding .recent-tasks:empty {
+  display: none;
+}
+.onboarding .setup-task {
+  min-width: 0;
+}
+.onboarding .setup-task strong {
+  font-size: 15px;
+}
+.onboarding .setup-box label {
+  overflow-wrap: anywhere;
+}
+.onboarding button {
+  white-space: normal;
+}

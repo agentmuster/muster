@@ -146,7 +146,10 @@ function sdk() {
     ModelRuntime.create({
       authPath: path.join(AGENT_DIR, 'auth.json'),
       modelsPath: null,
-      refreshOnCreate: false,
+      // Pi populates hasConfiguredAuth during its first availability refresh.
+      // Load saved accounts from disk after a restart without requesting a remote catalog.
+      refreshOnCreate: true,
+      allowModelNetwork: false,
     }),
   ));
 }

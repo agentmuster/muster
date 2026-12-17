@@ -66,3 +66,21 @@ test('a date choice isolates the old index and only approved direct repository m
   assert.equal(step.step, 'tasks');
   assert.throws(() => setup.update({action: 'step', revision: 3, step: 'ready'}, false), /Invalid/);
 });
+
+test('starting fresh survives restarts without permission to import and supports adding work later', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'setup-fresh-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const store = () => setupStore(dir, p => p);
+  store().update({action: 'begin', startFresh: true, revision: 0}, false);
+  store().update({action: 'step', step: 'provider', revision: 1}, false);
+  assert.equal(store().read().startFresh, true);
+  assert.equal(store().read().history, null);
+  const blank = store().update({action: 'choose', sources: [], projects: [], revision: 2}, false);
+  assert.equal(blank.step, 'tasks');
+  assert.equal(blank.startFresh, undefined);
+  assert.equal(blank.analysis?.state, 'skipped');
+  store().update({action: 'finish', revision: 3}, false);
+  const later = store().update({action: 'choose', sources: ['codex'], projects: [], revision: 4}, false);
+  assert.equal(later.step, 'processing');
+  assert.notEqual(blank.scope, later.scope);
+});

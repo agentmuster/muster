@@ -323,12 +323,12 @@ def message_time(record):
 def parse_session(path, engine, since=0):
     meta = {'native_id': path.stem, 'cwd': '', 'title': '', 'name': '',
             'sidechain': int('/subagents/' in str(path)), 'branch': ''}
-    # (line, role, text, branch, origin)
+    # (line, role, text, branch, origin, timestamp)
     entries = []
     for line, d in records(path):
         kind = d.get('type')
+        stamp = message_time(d)
         if since and kind not in ('session', 'session_meta'):
-            stamp = message_time(d)
             if stamp is None or stamp < since:
                 meta['limited'] = True
                 if stamp is None:
@@ -346,9 +346,9 @@ def parse_session(path, engine, since=0):
                     meta['sidechain'] = 1
             elif kind == 'message':
                 m = d.get('message') or {}
-                entries.append((line, m.get('role'), text_content(m.get('content')), branch, 'message'))
+                entries.append((line, m.get('role'), text_content(m.get('content')), branch, 'message', stamp))
             elif kind in ('compaction', 'branch_summary'):
-                entries.append((line, 'summary', str(d.get('summary') or ''), branch, 'message'))
+                entries.append((line, 'summary', str(d.get('summary') or ''), branch, 'message', stamp))
         elif engine == 'claude':
             if d.get('cwd'):
                 meta['cwd'] = str(d['cwd'])
@@ -360,7 +360,7 @@ def parse_session(path, engine, since=0):
                 meta['sidechain'] = 1
             if kind in ('user', 'assistant'):
                 m = d.get('message') or {}
-                entries.append((line, m.get('role', kind), text_content(m.get('content')), branch, 'message'))
+                entries.append((line, m.get('role', kind), text_content(m.get('content')), branch, 'message', stamp))
                 if kind == 'assistant' and not meta.get('mirror'):
                     content = m.get('content')
                     if isinstance(content, list) and any(
@@ -373,10 +373,10 @@ def parse_session(path, engine, since=0):
                 meta['native_id'] = str(p.get('session_id') or p.get('id') or path.stem)
                 meta['cwd'] = str(p.get('cwd') or '')
             elif kind == 'response_item' and p.get('type') == 'message':
-                entries.append((line, p.get('role'), text_content(p.get('content')), branch, 'response'))
+                entries.append((line, p.get('role'), text_content(p.get('content')), branch, 'response', stamp))
             elif kind == 'event_msg' and p.get('type') in ('user_message', 'agent_message'):
                 role = 'user' if p['type'] == 'user_message' else 'assistant'
-                entries.append((line, role, str(p.get('message') or ''), branch, 'event'))
+                entries.append((line, role, str(p.get('message') or ''), branch, 'event', stamp))
 
     if engine == 'codex':
         # event_msg.user_message is the prompt the owner typed. The response_item copy also
@@ -390,7 +390,7 @@ def parse_session(path, engine, since=0):
         ]
 
     messages, seen, first_prompt = [], set(), ''
-    for line, role, text, branch, _origin in entries:
+    for line, role, text, branch, _origin, stamp in entries:
         if role not in ('user', 'assistant', 'summary') or not isinstance(text, str):
             continue
         # System/developer prompts, thinking, tool results and images are never indexed.
@@ -399,6 +399,8 @@ def parse_session(path, engine, since=0):
         text = redact(text.strip())[:MAX_MESSAGE]
         if not text:
             continue
+        if stamp is not None and 0 < stamp < 253402300800:
+            meta['lastMessageAt'] = max(stamp, meta.get('lastMessageAt', 0))
         key = (role, hashlib.sha256(text.encode()).hexdigest())
         if key in seen:
             continue
@@ -477,7 +479,10 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
                     state['skipped'] += 1
                     continue
                 paths.add(str(path))
-                previous = db.execute('SELECT modified, size FROM sessions WHERE path=?', (str(path),)).fetchone()
+                # Older indexes can backfill message dates on a full refresh without a schema reset.
+                previous = db.execute('''SELECT modified, size FROM sessions WHERE path=?
+                    AND (? = 0 OR EXISTS(SELECT 1 FROM meta WHERE key='activity:' || sessions.id))''',
+                                      (str(path), int(force_semantic))).fetchone()
                 if previous and previous['modified'] == st.st_mtime and previous['size'] == st.st_size:
                     if state['processed'] % 25 == 0:
                         status(data, state)
@@ -502,6 +507,7 @@ def index(data=DATA, roots=ROOTS, force_semantic=False):
                     if row['path'] not in paths:
                         db.execute('DELETE FROM chunks WHERE session_id=?', (row['id'],))
                         db.execute('DELETE FROM sessions WHERE id=?', (row['id'],))
+                        db.execute('DELETE FROM meta WHERE key IN (?,?)', ('activity:' + row['id'], 'limited:' + row['id']))
             model = data / 'semantic.npz'
             newest = db.execute('SELECT MAX(modified) FROM sessions').fetchone()[0] or 0
             model_age = time.time() - model.stat().st_mtime if model.exists() else None
@@ -547,6 +553,7 @@ def store_session(db, path, engine, st, meta, messages):
     session_id = hashlib.sha256(str(path).encode()).hexdigest()[:24]
     with db:
         db.execute('DELETE FROM chunks WHERE session_id=?', (session_id,))
+        db.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', ('activity:' + session_id, meta.get('lastMessageAt')))
         db.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', ('limited:' + session_id, '1' if meta.get('limited') else '0'))
         db.execute(
             'INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -723,7 +730,14 @@ def lexical(db, terms, limit=600):
     return scores
 
 
-def search(query, data=DATA, engine=None, limit=40):
+# File modification time is still needed to detect active writers and changes to a Pi session.
+# A copied transcript, however, belongs in recents by its last included message.
+SESSION_ACTIVITY = """SELECT sessions.*, CAST(meta.value AS REAL) AS lastMessageAt
+    FROM sessions LEFT JOIN meta ON meta.key = 'activity:' || sessions.id"""
+ACTIVITY_ORDER = ' ORDER BY COALESCE(lastMessageAt, modified) DESC, id'
+
+
+def search(query, data=DATA, engine=None, limit=40, *, keyword_only=False):
     warnings = []
     try:
         db = connect(data)
@@ -734,14 +748,14 @@ def search(query, data=DATA, engine=None, limit=40):
         terms = query_terms(query)
         tickets = ticket_hits(db, query)
         if not terms and not tickets:
-            rows = db.execute('SELECT * FROM sessions WHERE sidechain != ? ORDER BY modified DESC LIMIT ?',
+            rows = db.execute(SESSION_ACTIVITY + ' WHERE sidechain != ?' + ACTIVITY_ORDER + ' LIMIT ?',
                               (MIRROR, limit)).fetchall()
             results = [dict(r, score=0, excerpt='', ticket=False, limited=r['id'] in limited_ids) for r in rows
                        if not engine or r['engine'] == engine]
             return {'results': results, 'warnings': warnings}
         keyword = lexical(db, terms)
         try:
-            semantic = semantic_search(query, data)
+            semantic = {} if keyword_only else semantic_search(query, data)
         except Exception as error:  # Reported to the caller, never silently dropped.
             semantic = {}
             warnings.append(f'Related-area search unavailable ({type(error).__name__}: {error}). '
@@ -749,13 +763,13 @@ def search(query, data=DATA, engine=None, limit=40):
         now, phrase = time.time(), query.lower().strip()
         results = []
         for session_id in set(keyword) | set(semantic) | set(tickets):
-            row = db.execute('SELECT * FROM sessions WHERE id=?', (session_id,)).fetchone()
+            row = db.execute(SESSION_ACTIVITY + ' WHERE id=?', (session_id,)).fetchone()
             if not row or row['sidechain'] == MIRROR or (engine and row['engine'] != engine):
                 continue
             keyword_score, excerpt = keyword.get(session_id, (0.0, ''))
             semantic_score = max(0.0, semantic.get(session_id, 0.0))
             score = 0.65 * keyword_score + 0.35 * semantic_score
-            age_days = max(0.0, (now - row['modified']) / 86400)
+            age_days = max(0.0, (now - (row['lastMessageAt'] or row['modified'])) / 86400)
             score += 0.05 * math.exp(-age_days / 60)
             if phrase and phrase in (row['title'] + ' ' + row['cwd']).lower():
                 score += 0.1
@@ -770,7 +784,7 @@ def search(query, data=DATA, engine=None, limit=40):
                 excerpt = first['text'][:500] if first else ''
             results.append(dict(row, limited=session_id in limited_ids, score=round(score, 4), excerpt=excerpt, ticket=is_ticket,
                                 keyword=round(keyword_score, 3), semantic=round(semantic_score, 3)))
-        results.sort(key=lambda r: (r['score'], r['modified']), reverse=True)
+        results.sort(key=lambda r: (r['score'], r['lastMessageAt'] or r['modified']), reverse=True)
         return {'results': results[:limit], 'warnings': warnings}
     finally:
         db.close()
@@ -779,7 +793,7 @@ def search(query, data=DATA, engine=None, limit=40):
 def preview(session_id, data=DATA):
     db = connect(data)
     try:
-        row = db.execute('SELECT * FROM sessions WHERE id=?', (session_id,)).fetchone()
+        row = db.execute(SESSION_ACTIVITY + ' WHERE id=?', (session_id,)).fetchone()
         if not row:
             return None
         limited = db.execute('SELECT value FROM meta WHERE key=?', ('limited:' + session_id,)).fetchone()
@@ -837,7 +851,7 @@ def recent(data=DATA, limit=25, engine=None, contains='', include_subagents=Fals
     """Most recently changed sessions, optionally filtered by engine or a title/directory substring."""
     db = connect(data)
     try:
-        rows = db.execute('SELECT * FROM sessions ORDER BY modified DESC LIMIT 2000').fetchall()
+        rows = db.execute(SESSION_ACTIVITY + ACTIVITY_ORDER + ' LIMIT 2000').fetchall()
         needle = (contains or '').lower().strip()
         out = []
         for row in rows:
@@ -855,6 +869,21 @@ def recent(data=DATA, limit=25, engine=None, contains='', include_subagents=Fals
         return out
     finally:
         db.close()
+
+
+def setup_matches(query, data=DATA, limit=20):
+    """Include matches inside messages even when the title and project omit the query."""
+    matches = recent(data, limit=limit, contains=query)
+    if len(matches) >= limit or not query.strip():
+        return matches
+    seen = {row['id'] for row in matches}
+    for row in search(query, data, limit=limit * 2, keyword_only=True)['results']:
+        if row['id'] in seen or row['sidechain'] or not (row.get('ticket') or row.get('keyword')):
+            continue
+        matches.append(row)
+        if len(matches) >= limit:
+            break
+    return matches
 
 
 def brief(session_id, query='', data=DATA, budget=7000):
@@ -1000,6 +1029,8 @@ def main():
             return
         if args.command == 'guidance':
             result = guidance(float(request.get('since') or 0), min(int(request.get('limit') or 200), 20000), offset=max(0, int(request.get('offset') or 0)))
+        elif args.command == 'recent' and request.get('matchMessages'):
+            result = setup_matches(str(request.get('contains') or ''), limit=min(int(request.get('limit') or 20), 60))
         elif args.command == 'recent':
             result = recent(limit=min(int(request.get('limit') or 25), 60), engine=request.get('engine') or None,
                             contains=str(request.get('contains') or ''))

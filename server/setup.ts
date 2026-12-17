@@ -58,6 +58,7 @@ export function setupStore(data: string, validateFolder: (value: string) => stri
     const next = {...current, revision: current.revision + 1};
     switch (request.action) {
       case 'begin':
+        next.startFresh = request.startFresh === true && !current.history;
         next.step = 'install';
         break;
       case 'step':
@@ -105,6 +106,7 @@ export function setupStore(data: string, validateFolder: (value: string) => stri
           next.scope = randomUUID();
           mkdirSync(folder(next), {recursive: true, mode: 0o700});
         }
+        delete next.startFresh;
         next.history = choice;
         next.step = choice.sources.length ? 'processing' : 'tasks';
         next.analysis = {

@@ -4039,3 +4039,8 @@ img.mark {
 .source-choice button:first-child {flex:1;overflow-wrap:anywhere;text-align:left}
 .source-excerpt mark {background:#b5e983;color:#15200a;border-radius:2px}
 .finder-options .model-picker {position:static;max-width:100%;width:100%;box-shadow:none;margin-top:8px}
+
+.history-empty {padding: 14px 8px; color: #b7c1ca; line-height: 1.5; font-size: 14px}
+.workspace-guide {display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 9px 14px; background: #20292a; font-size: 13px}
+.workspace-guide span {flex: 1 1 160px}
+.workspace-guide button {font-size: 13px; padding: 5px 8px}

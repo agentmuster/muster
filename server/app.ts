@@ -49,6 +49,7 @@ import {browserAction, cdp, takeover, viewerSocket} from './browser.js';
 import {redact} from './redact.js';
 import {connectionAction, providers, revokeConnection, runtimeStatus} from './connections.js';
 import {projectOf} from './projects.js';
+import {discoverHistory} from './discovery.js';
 import {setupStore} from './setup.js';
 import {processAlive} from './process-tree.js';
 
@@ -318,6 +319,16 @@ function onThisComputer(req: Request) {
     !PROXY_HEADERS.some(header => req.headers[header] !== undefined)
   );
 }
+// Share a scan across windows, but let an explicit recheck see newly saved files.
+let discovering: ReturnType<typeof discoverHistory> | undefined;
+app.get('/api/setup/discovery', async (req, res, next) => {
+  try {
+    discovering ??= discoverHistory(homedir(), DATA).finally(() => { discovering = undefined; });
+    res.set('Cache-Control', 'no-store').json(await discovering);
+  } catch (error) {
+    next(error);
+  }
+});
 app.get('/api/setup/progress', async (req, res) => {
   const {progress, running, learning} = lessons.list();
   res.json({
@@ -334,9 +345,19 @@ app.get('/api/setup/tasks', async (req, res, next) => {
   try {
     const current = setup.read();
     if (!current.history?.sources.length) return res.json([]);
-    const rows = await python('recent', '', {limit: 20, contains: String(req.query.q || '').slice(0, 128)});
+    const query = String(req.query.q || '').trim().slice(0, 128);
+    const rows = await python('recent', '', {limit: 20, contains: query, matchMessages: !!query});
     if (current.scope !== setup.read().scope) return res.json([]);
-    res.json(rows.map((row: any) => ({...row, project: projectOf(row.cwd)?.name || 'Unassigned'})));
+    res.json(rows.map((row: any) => {
+      let folder = '';
+      try {
+        if (row.cwd && statSync(canonicalCwd(row.cwd)).isDirectory()) folder = row.cwd;
+      } catch {
+        // Moved checkouts and sessions outside the allowed folders remain searchable.
+      }
+      const project = folder && projectOf(folder);
+      return {...row, folder, project: project ? project.name : '', projectRoot: project ? project.root : ''};
+    }));
   } catch (error) {
     next(error);
   }

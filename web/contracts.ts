@@ -11,6 +11,7 @@ export type Source = {
   cwd: string;
   path: string;
   modified: number;
+  lastMessageAt?: number | null;
   excerpt: string;
   sidechain: number;
   ticket?: boolean;

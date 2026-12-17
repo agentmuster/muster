@@ -436,7 +436,7 @@ export function SourceCard(props: {
         <span className={'provider ' + source.engine}>{providerName(source.engine)}</span>
         <span>
           {source.ticket ? 'Ticket match · ' : ''}
-          {date(source.modified)}
+          {source.lastMessageAt ? date(source.lastMessageAt) : 'File updated ' + date(source.modified)}
           {source.sidechain ? ' · subagent' : ''}
         </span>
       </div>
@@ -490,7 +490,7 @@ export function Preview(props: {source: Source; close: () => void; use: () => vo
           </button>
         </header>
         <h2>{source.title}</h2>
-        <p>{source.cwd || "Unassigned"} · {date(source.modified)}</p><details><summary>Original session file</summary><code className="source-path">{source.path}</code></details>
+        <p>{source.cwd || "Unassigned"} · {source.lastMessageAt ? date(source.lastMessageAt) : 'File updated ' + date(source.modified)}</p><details><summary>Original session file</summary><code className="source-path">{source.path}</code></details>
         <div className="preview-actions">
           <SessionActions source={source} open={props.open} />
         </div>

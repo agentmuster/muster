@@ -539,7 +539,8 @@ function urlWith(changes: Record<string, string>) {
 }
 
 export function Workspace({desktop = false}: {desktop?: boolean}) {
-  const [configure, setConfigure] = useState(false);
+  const [configure, setConfigure] = useState<false | 'provider' | 'sources'>(false);
+  const [showWorkspaceGuide, setShowWorkspaceGuide] = useState(false);
   const [sidebar, setSidebar] = usePref('sidebar', true);
   const [review, setReview] = useState(false);
   const [signed, setSigned] = useState<boolean | undefined>();
@@ -1072,16 +1073,19 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     };
   }, []);
 
+  // Setup has its own scoped search. Always fetch the sidebar again on returning,
+  // even if indexing finished while the wizard was open and the scope did not change.
+  const workspaceReady = !configure && (!status?.setup || status.setup.step === 'ready');
   useEffect(() => {
-    if (!signed || (status?.setup && !status.setup.history?.sources.length)) {
+    if (!signed || !workspaceReady || (status?.setup && !status.setup.history?.sources.length)) {
       setResults([]);
       setWarnings([]);
       setSearching(false);
       return;
     }
     let live = true;
+    setSearching(true);
     const timer = setTimeout(() => {
-      setSearching(true);
       api('/search?q=' + encodeURIComponent(search))
         .then((found) => {
           if (!live) return;
@@ -1095,7 +1099,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       live = false;
       clearTimeout(timer);
     };
-  }, [search, signed, status?.setup?.scope, status?.index?.finished]);
+  }, [search, signed, workspaceReady, status?.setup?.scope, status?.index?.finished]);
 
   // The model list feeds the header chip, so load it once after signing in.
   useEffect(() => {
@@ -1386,6 +1390,13 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         editing={configure}
         cancel={() => setConfigure(false)}
         done={async (next, folder, chosen, created, draft) => {
+          if (!configure || created) {
+            setSidebar(true);
+            setTab('threads');
+            setShowWorkspaceGuide(true);
+          } else if (configure === 'sources') {
+            setTab(next.history?.sources.length ? 'history' : 'threads');
+          }
           if (chosen) setModel(chosen);
           if (created) {
             setProjectFilter('');
@@ -1395,10 +1406,10 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
           if (folder) setCwd(folder);
           setSelected([]);
           setPicked(new Map());
+          setSearch('');
           sessionStorage.removeItem(storagePrefix + 'finderQuery');
           sessionStorage.removeItem(storagePrefix + 'finderId');
           setPreview(null);
-          setResults([]);
           setConfigure(false);
           setModels(null);
           await refresh();
@@ -1740,7 +1751,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                       className="menu-item"
                       onClick={() => {
                         setAppMenu(false);
-                        setConfigure(true);
+                        setConfigure('provider');
                       }}
                     >
                       Workspace setup<small>History, projects and provider</small>
@@ -1893,7 +1904,14 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
             </button>
           )}
           <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>
-            History <span>{results.length}</span>
+            History{' '}
+            <span>
+              {status?.setup && !status.setup.history?.sources.length
+                ? 'Off'
+                : search.trim()
+                  ? searching ? '…' : results.length
+                  : index?.sessions ?? results.length}
+            </span>
           </button>
         </div>
         <div className="session-list">
@@ -1932,7 +1950,18 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                   open={(action) => void openFromSession(source, action)}
                 />
               ))}
-              {!searching && !results.length && <p className="muted">No matching sessions. Try a ticket number or a different area.</p>}
+              {status?.setup && !status.setup.history?.sources.length ? (
+                <div className="history-empty">
+                  <strong>History is off</strong>
+                  <p>Your Muster conversations are in My work. Add local Codex, Claude Code or Pi sessions to search them here.</p>
+                  <button onClick={() => setConfigure('sources')}>Add history</button>
+                </div>
+              ) : !searching && !results.length && (
+                <div className="history-empty">
+                  <p>{index?.running ? 'Reading local sessions…' : search ? 'No matches. Try another term or clear the search.' : 'No sessions in your current selection.'}</p>
+                  {status?.setup && !index?.running && <button onClick={() => setConfigure('sources')}>Review history choices</button>}
+                </div>
+              )}
             </>
           ) : (
             <>
@@ -2021,7 +2050,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
           <span>{status?.setup && !status.setup.history?.sources.length ? 'History off' : indexLabel}</span>
           <button
             className="quiet"
-            onClick={() => (status?.setup && !status.setup.history?.sources.length ? setConfigure(true) : void reindex())}
+            onClick={() => (status?.setup && !status.setup.history?.sources.length ? setConfigure('sources') : void reindex())}
           >
             {status?.setup && !status.setup.history?.sources.length ? 'Set up' : 'Refresh'}
           </button>
@@ -2030,6 +2059,18 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
 
       <div className="workspace-panes">
         <main className="workspace">
+          {showWorkspaceGuide && (
+            <div className="workspace-guide" role="region" aria-label="Your workspace">
+              <span>Return to your conversations in <b>My work</b>.</span>
+              <button onClick={() => {
+                setSidebar(true);
+                setMobile(true);
+                setTab('history');
+                setShowWorkspaceGuide(false);
+              }}>{status?.setup?.history?.sources.length ? 'Browse history' : 'Find local sessions'}</button>
+              <button aria-label="Dismiss workspace guide" onClick={() => setShowWorkspaceGuide(false)}>×</button>
+            </div>
+          )}
           {unreachable && (
             <div role="status" className="sample-tools">
               Connection interrupted. Retrying… <button onClick={() => void refresh()}>Reconnect</button>
