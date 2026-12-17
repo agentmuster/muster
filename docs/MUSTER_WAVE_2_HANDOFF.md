@@ -8,13 +8,19 @@
 
 ## Implementation log
 
+### 17 December 2026 · Live Codex approval and history discovery
+
+The account holder completed ChatGPT sign-in, selected a Codex model and ran **Send test request**. The isolated desktop service confirmed the selected model was verified. Setup reached History with indexing idle and no history approved. This verifies one live Codex connection. Claude subscription verification and a fresh macOS installation remain open.
+
+The [history indicators](../server/app.ts) check for local source directories under the service’s home folder. The [indexer](../engine/indexer.py) reads files under those directories after the user chooses a scope. The isolated profile had none of the three source folders. The normal Mac profile contained session files for all three tools. Only file metadata was checked. No personal sessions were copied or indexed for this check. A provider login does not synchronize transcripts across profiles.
+
 ### 17 December 2026 · First setup response
 
 On a cold launch two diagnostic reads exceeded the desktop client’s five-second deadline while Python loaded the search libraries. [Setup progress](../server/connections.ts) now starts a single background check, immediately reports **Checking…**, and keeps login and progress requests available. Python still imports the search libraries and the native terminal still launches a child before either check can pass. The [regression test](../test/setup-progress.test.ts) blocks a simulated cold check until two clients have received progress. The [managed installer test](../scripts/smoke-install.mjs) measured 10 ms to the first status response on this Mac and verified the final results separately.
 
 One earlier live migration check exceeded the same deadline during a run that included two macOS sleep periods. The logs establish overlap only. Two separate reruns returned the expected first search result in 4,605 and 4,254 ms. The subsequent complete recovery build passed all nine stages and returned the same result in 1,873 ms. No client timeout was increased.
 
-**Latest verification.** The rebuilt Apple silicon image and embedded service passed integrity checks. All nine stages of the [post-build run](../scripts/verify-onboarding.sh) passed sequentially without a retry, including 195 Node tests, 27 Python tests and both migration paths. The first search took 1,976 ms after a stopped migration and 1,884 ms after a running migration. These runs used local fixtures. An isolated desktop profile is ready for live subscription approval. A fresh macOS installation remains a separate acceptance test.
+**Latest verification.** The rebuilt Apple silicon image and embedded service passed integrity checks. All nine stages of the [post-build run](../scripts/verify-onboarding.sh) passed sequentially without a retry, including 195 Node tests, 27 Python tests and both migration paths. The first search took 1,976 ms after a stopped migration and 1,884 ms after a running migration. These automated runs used local fixtures. The separate live Codex check is recorded above.
 
 ### 17 December 2026 · Recovering an interrupted sign-in
 
