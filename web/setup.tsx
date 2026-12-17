@@ -42,6 +42,7 @@ type Runtime = {
   model: string;
   claude: boolean;
   login?: Login;
+  otherLoginSeconds?: number;
 };
 type Progress = {
   setup: SetupState;
@@ -402,6 +403,15 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       {!waiting && <p>Choose an account for new tasks. You can add more later or skip this step to search your history locally.</p>}
       {runtime?.remote ? (
         <p>Manage accounts on the computer running Muster.</p>
+      ) : runtime?.otherLoginSeconds ? (
+        <div className="setup-box">
+          <strong>Sign-in is open in another Muster window</strong>
+          <p>
+            Finish or cancel it in that window. If you closed it, you can start again here in at most{' '}
+            {Math.ceil(runtime.otherLoginSeconds / 60)} {runtime.otherLoginSeconds <= 60 ? 'minute' : 'minutes'}.
+          </p>
+          <p className="setup-help">This page updates automatically. Your history stays on this computer.</p>
+        </div>
       ) : !runtime?.versions ? (
         <>
           <p>Guided sign-in requires managed Pi. You can keep using any models you already configured.</p>

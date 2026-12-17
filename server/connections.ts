@@ -30,7 +30,8 @@ type Login = {
   id: string;
   provider: string;
   controller: AbortController;
-  state: 'waiting' | 'done' | 'failed';
+  expiresAt: number;
+  state: 'waiting' | 'done' | 'failed' | 'expired';
   url?: string;
   code?: string;
   prompt?: Prompt;
@@ -39,6 +40,29 @@ type Login = {
   message?: string;
 };
 let login: Login | undefined;
+const loginLifetime = 5 * 60_000;
+
+// A desktop reconnect replaces its session. A prompt owned by a revoked session
+// can never be answered again. Drop it before a replacement client can sign in.
+export function revokeConnection(owner: string) {
+  if (!login || login.owner !== owner) return;
+  const previous = login;
+  login = undefined;
+  clearTimeout(previous.timer);
+  previous.controller.abort();
+}
+function expireLogin(flow: Login) {
+  if (login !== flow || flow.state !== 'waiting') return;
+  flow.state = 'expired';
+  flow.message = 'Sign-in expired. Start again when you’re ready.';
+  flow.url = flow.code = flow.prompt = flow.answer = undefined;
+  clearTimeout(flow.timer);
+  flow.controller.abort();
+}
+function checkLoginDeadline() {
+  // A laptop may have been asleep when the timer was due.
+  if (login && Date.now() >= login.expiresAt) expireLogin(login);
+}
 let installing = false,
   progress = '',
   failure = '';
@@ -69,11 +93,13 @@ async function checkDependencies() {
 }
 export async function runtimeStatus(owner: string) {
   const record = installed(DATA);
+  const dependencies = await (checks ??= checkDependencies());
+  checkLoginDeadline();
   const active = login?.owner === owner ? login : undefined;
   return {
     external: process.env.MUSTER_EXISTING_PI === '1' && !record,
     node: process.version,
-    ...(await (checks ??= checkDependencies())),
+    ...dependencies,
     installing,
     progress,
     failure,
@@ -82,6 +108,8 @@ export async function runtimeStatus(owner: string) {
     claude: !!findClaude(),
     model: piDefaults().model,
     verified: [...verified],
+    otherLoginSeconds:
+      !active && login?.state === 'waiting' ? Math.max(1, Math.ceil((login.expiresAt - Date.now()) / 1000)) : undefined,
     login: active && {
       id: active.id,
       provider: active.provider,
@@ -190,15 +218,18 @@ async function signIn(flow: Login, method: string, install: boolean) {
     if (flow.provider === 'claude-bridge') await connectClaude(flow, install);
     else {
       const engine = await sdk();
+      flow.controller.signal.throwIfAborted();
       const entry = engine.getProvider(flow.provider);
       if (!(method === 'oauth' ? entry?.auth?.oauth?.login : method === 'api_key' && entry?.auth?.apiKey?.login)) throw Error();
       await engine.login(flow.provider, method, interactive(flow), {getDeviceId: deviceId, agentName: 'Muster'});
     }
+    if (flow.controller.signal.aborted) return;
     clearModelCache();
     for (const key of verified) if (key.startsWith(flow.provider + '/')) verified.delete(key);
     flow.state = 'done';
     flow.message = 'Sign-in saved. Choose a model to test it.';
   } catch {
+    if (flow.controller.signal.aborted) return;
     flow.state = 'failed';
     flow.message = 'Sign-in could not finish. Check your account or connection and retry.';
   } finally {
@@ -207,6 +238,7 @@ async function signIn(flow: Login, method: string, install: boolean) {
   }
 }
 export async function connectionAction(owner: string, body: any) {
+  checkLoginDeadline();
   const {action, provider, model} = body || {};
   if (action === 'install') {
     if (login?.state === 'waiting') throw Error('Complete or cancel sign-in before updating Pi.');
@@ -226,17 +258,25 @@ export async function connectionAction(owner: string, body: any) {
     }
   } else if (action === 'connect') {
     if (installing) throw Error('Wait for the Pi installation to finish.');
-    if (login?.state === 'waiting') throw Error('Another sign-in is in progress. Complete or cancel it first.');
+    // A competing window receives only the remaining wait, never the other
+    // session's URL, code or controls. Polling clears the notice automatically.
+    if (login?.state === 'waiting') return runtimeStatus(owner);
     if (typeof provider !== 'string' || provider.length > 100) throw Error('Select a provider.');
-    const flow: Login = {owner, id: randomUUID(), provider, controller: new AbortController(), state: 'waiting'};
+    const flow: Login = {
+      owner,
+      id: randomUUID(),
+      provider,
+      controller: new AbortController(),
+      expiresAt: Date.now() + loginLifetime,
+      state: 'waiting',
+    };
     login = flow;
-    flow.timer = setTimeout(() => flow.controller.abort(), 300_000);
+    flow.timer = setTimeout(() => expireLogin(flow), loginLifetime).unref();
     void signIn(flow, body.method, body.installClaude === true);
   } else if (action === 'cancel' || action === 'answer') {
-    if (!login || login.owner !== owner || login.id !== body.id) throw Error('Sign-in expired.');
+    if (!login || login.state !== 'waiting' || login.owner !== owner || login.id !== body.id) throw Error('Sign-in expired.');
     if (action === 'cancel') {
-      login.controller.abort();
-      login = undefined;
+      revokeConnection(owner);
     } else {
       if (
         !login.answer ||

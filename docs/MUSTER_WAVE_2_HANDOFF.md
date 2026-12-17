@@ -8,6 +8,12 @@
 
 ## Implementation log
 
+### 17 December 2026 · Recovering an interrupted sign-in
+
+A second desktop login replaces the previous desktop session. During live testing a diagnostic client also used desktop sign-in. That could revoke the visible window’s session while leaving Pi’s pending request locked to its former owner. Use a separate authenticated web session for monitoring. The service now aborts a request immediately when its session is revoked. A different live session sees only the time remaining, never the original prompt, code or authorization link. It can start again when the first request ends. Setup checks the five-minute deadline after the computer wakes, even when the provider ignores cancellation.
+
+The [two-window test](../scripts/smoke-onboarding.mjs) verifies session replacement, rejected stale cancellation requests, isolation of private prompts and automatic recovery. The [expiry test](../test/connections.test.ts) advances the clock while the provider leaves a prompt open. Both passed. The isolated Mac profile retained its installed packages and stayed on Accounts after the update. Live subscription approval still requires the account holder.
+
 ### 17 December 2026 · Subscription sign-in walkthrough
 
 A fresh local profile on an Apple silicon development Mac installed all four packages online from the managed disk image. The first Codex attempt reached OpenAI, which displayed `invalid_auth_step`. The local callback listener was running. Pi had no saved Codex login afterward and no model request ran. This error occurred before model testing. The provider’s diagnostic alone does not identify a cause. The profile used private data and credential directories and shared the Mac’s browser and operating system.

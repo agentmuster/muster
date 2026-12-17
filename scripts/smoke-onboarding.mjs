@@ -8,6 +8,7 @@ import path from 'node:path';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium, _electron} from 'playwright-core';
+import {MusterClient} from '../desktop/muster.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const bundle = path.resolve(process.argv[2] || '.data/release-runtime');
@@ -216,6 +217,39 @@ try {
   await button(page, 'Sign in with ChatGPT').waitFor();
   assert.equal(await page.locator('.setup-other option[value="openai-codex"]').count(), 0);
   await shot('03-accounts');
+  // A second desktop login revokes the first. Reproduce a relaunch in the
+  // middle of an approval while keeping an independent browser window open.
+  const desktop = new MusterClient({url: base, dataDir: data});
+  await desktop.signIn();
+  const act = async (body, token = desktop.token) =>
+    fetch(base + '/api/setup/connection', {
+      method: 'POST',
+      headers: {origin: base, cookie: 'meta_session=' + token, 'content-type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+  const begin = {action: 'connect', provider: 'openai-codex', method: 'oauth'};
+  const pending = (await (await act(begin)).json()).login;
+  assert.equal(pending.state, 'waiting');
+  await page.getByText('Sign-in is open in another Muster window').waitFor();
+  const other = await page.request.post(base + '/api/setup/connection', {data: begin, headers: {origin: base}});
+  const restricted = await other.json();
+  assert.ok(restricted.otherLoginSeconds > 0 && restricted.otherLoginSeconds <= 300);
+  assert(!restricted.login && !JSON.stringify(restricted).includes(pending.id));
+  const deniedCancel = await page.request.post(base + '/api/setup/connection', {
+    data: {action: 'cancel', id: pending.id},
+    headers: {origin: base},
+  });
+  assert.equal(deniedCancel.status(), 400);
+  const previous = desktop.token;
+  await desktop.signIn();
+  assert.equal((await act(begin, previous)).status, 401);
+  const replacement = (await (await act(begin)).json()).login;
+  assert.equal(replacement.state, 'waiting');
+  assert.notEqual(replacement.id, pending.id);
+  assert.equal((await act({action: 'cancel', id: pending.id})).status, 400);
+  assert.equal((await act({action: 'cancel', id: replacement.id})).status, 200);
+  await button(page, 'Sign in with ChatGPT').waitFor();
+  console.log('Verified desktop session replacement, private prompts and automatic recovery in a second window.');
   await button(page, 'Sign in with ChatGPT').click();
   const open = page.getByRole('link', {name: /Open ChatGPT sign-in/});
   await open.waitFor();

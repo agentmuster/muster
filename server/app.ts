@@ -47,7 +47,7 @@ import {cancelFinder, getFinder, startFinder} from './finder.js';
 import {messageWithImages, readUserContent, uploadPath} from './uploads.js';
 import {browserAction, cdp, takeover, viewerSocket} from './browser.js';
 import {redact} from './redact.js';
-import {connectionAction, providers, runtimeStatus} from './connections.js';
+import {connectionAction, providers, revokeConnection, runtimeStatus} from './connections.js';
 import {projectOf} from './projects.js';
 import {setupStore} from './setup.js';
 import {processAlive} from './process-tree.js';
@@ -1669,6 +1669,7 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
+auth.revokeListeners.add(revokeConnection);
 auth.revokeListeners.add(id => takeover.revoke(id));
 auth.revokeListeners.add(id => terminals.revoke(id));
 

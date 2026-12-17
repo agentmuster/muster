@@ -51,7 +51,7 @@ export function SetupSignIn({provider, account, claude, auth, busy, run, connect
   }, [auth, waiting, isCodex, busy, run, connection]);
 
   if (!waiting) {
-    const failed = auth?.state === 'failed' && auth.provider === provider;
+    const failed = (auth?.state === 'failed' || auth?.state === 'expired') && auth.provider === provider;
     const saved = auth?.state === 'done' && auth.provider === provider;
     const actions = (
       <>
@@ -101,7 +101,9 @@ export function SetupSignIn({provider, account, claude, auth, busy, run, connect
       <div className="setup-box setup-auth">
         {failed && (
           <p role="alert">
-            {isCodex ? 'ChatGPT sign-in didn’t finish. Close the old tab and start again, or use a device code.' : auth.message}
+            {isCodex && auth.state !== 'expired'
+              ? 'ChatGPT sign-in didn’t finish. Close the old tab and start again, or use a device code.'
+              : auth.message}
           </p>
         )}
         {saved && <p role="status">Sign-in saved. Choose a model below or connect another account.</p>}
