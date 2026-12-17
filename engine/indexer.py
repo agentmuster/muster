@@ -206,6 +206,10 @@ def connect(data=DATA, reset_stale=False):
     db.execute('CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)')
     row = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
     has_sessions = db.execute("SELECT 1 FROM sqlite_master WHERE name='sessions'").fetchone()
+    # Don't take SQLite's writer lock just to open an up-to-date index. In WAL
+    # mode search must be able to read committed sessions during an import.
+    if not reset_stale and has_sessions and row and row['value'] == SCHEMA_VERSION:
+        return db
     if has_sessions and (not row or row['value'] != SCHEMA_VERSION):
         if not reset_stale:
             db.close()
@@ -564,8 +568,6 @@ def _vectorizer(**options):
 
 def build_semantic(db, data):
     """Latent semantic model: TF-IDF over one bounded document per session, reduced with SVD."""
-    import numpy as np
-    from sklearn.decomposition import TruncatedSVD
     rows = db.execute('SELECT id, title FROM sessions WHERE sidechain != ? ORDER BY id', (MIRROR,)).fetchall()
     docs = []
     for row in rows:
@@ -574,6 +576,8 @@ def build_semantic(db, data):
         docs.append(row['title'] + '\n' + '\n'.join(c['text'] for c in chunks))
     if len(docs) < 3:
         return 'skipped: fewer than three sessions'
+    import numpy as np
+    from sklearn.decomposition import TruncatedSVD
     vectorizer = _vectorizer(max_features=18000)
     try:
         matrix = vectorizer.fit_transform(docs)
@@ -607,10 +611,10 @@ _semantic_cache = {}
 
 def semantic_search(query, data, limit=80):
     """Cosine similarity between the query and each session in latent space."""
-    import numpy as np
     path = data / 'semantic.npz'
     if not path.exists():
         raise FileNotFoundError('semantic model has not been built')
+    import numpy as np
     mtime = path.stat().st_mtime
     cached = _semantic_cache.get(str(path))
     if not cached or cached['mtime'] != mtime:

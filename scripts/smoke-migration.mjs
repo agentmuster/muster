@@ -155,7 +155,9 @@ export async function migrateSource({home, where, life, options, client}) {
   const lessons = await client.get('/lessons');
   assert.equal(lessons.learning, 'off');
   assert.equal(lessons.lessons[0].rule, 'Keep the saved mapping.');
+  const started = performance.now();
   assert.equal((await client.get('/search?q=mapping')).results.length, 1);
+  console.log('First search after migration returned the expected session in', Math.round(performance.now() - started), 'ms');
   assert.deepEqual(identity(), secrets);
   await life.apply('uninstall');
   assert.equal(readFileSync(where.plist, 'utf8'), legacy);

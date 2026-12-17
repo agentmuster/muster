@@ -2,6 +2,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import sqlite3
+from unittest.mock import patch
 import tempfile
 import time
 import unittest
@@ -205,6 +207,26 @@ class IndexTests(unittest.TestCase):
         issue = idx.search('#5007', self.data)['results']
         self.assertTrue(issue[0]['ticket'])
         self.assertIn('#5007', issue[0]['excerpt'])
+
+    def test_keyword_search_does_not_wait_for_a_writer_or_load_semantic_libraries(self):
+        self.pi_session('one', '/work', 'Preserve the region mapping.')
+        # A small index has no semantic model. Even cold starts can answer via FTS alone.
+        with patch.dict('sys.modules', {'numpy': None, 'sklearn': None}):
+            state = idx.index(self.data, [('pi', self.sources)], force_semantic=True)
+            self.assertTrue(state['semantic'].startswith('skipped'))
+            writer = sqlite3.connect(self.data / 'index.sqlite')
+            connect = sqlite3.connect
+            try:
+                writer.execute('BEGIN IMMEDIATE')
+                writer.execute("UPDATE sessions SET title='Uncommitted change'")
+                with patch.object(idx.sqlite3, 'connect', side_effect=lambda file, **kw: connect(file, timeout=0)):
+                    result = idx.search('mapping', self.data)
+                self.assertEqual(len(result['results']), 1)
+                self.assertEqual(result['results'][0]['title'], 'Preserve the region mapping.')
+                self.assertNotIn('ModuleNotFoundError', str(result['warnings']))
+            finally:
+                writer.rollback()
+                writer.close()
 
     def test_semantic_contributes_and_scores_vary(self):
         partial = [
