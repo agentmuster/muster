@@ -1,6 +1,6 @@
 # Muster
 
-The work hub for developers who work through agents. Muster reads your Teams chats, email, meetings and tickets, and runs your coding agents with a crew around them. The Dispatcher turns messages into work threads, the Coach keeps each run on your rules, and the Toolsmith fixes the skills and scripts agents keep tripping over. All three learn from the Claude Code, Codex and Pi sessions already on your computer. You answer the agent's questions and merge its pull requests, from your phone.
+The work hub for developers who work through agents. Muster reads your Teams and Slack chats, email, meetings and tickets, and runs your coding agents with a crew around them. The Dispatcher turns messages into work threads, the Coach keeps each run on your rules, and the Toolsmith fixes the skills and scripts agents keep tripping over. All three learn from the Claude Code, Codex and Pi sessions already on your computer. You answer the agent's questions and merge its pull requests, from your phone.
 
 [agentmuster.io](https://agentmuster.io) · [Modules](https://github.com/agentmuster/muster-modules) · [Source available](#license)
 
@@ -23,7 +23,7 @@ The Dispatcher decides what the work is. The Coach keeps the agent on track whil
 
 ### Dispatcher: before the job
 
-Modules bring in Teams chats, Outlook email, Fathom meeting action items and tickets. The Dispatcher reads each message as part of its conversation, so a "yes" or "Correct" is read as the answer to what came before it, including your own replies.
+Modules bring in Teams and Slack chats, Outlook email, Fathom meeting action items and tickets. The Dispatcher reads each message as part of its conversation, so a "yes" or "Correct" is read as the answer to what came before it, including your own replies.
 
 - **Requests, with the reason.** Conversations become requests: who's asking, what they need and the messages behind it. Each message says why it joined that request. Thanks and FYIs start nothing.
 - **Decisions go through, discussion waits.** Every message is marked decided, detail or discussion. A follow-up that's still being discussed is held until someone decides, so the agent keeps working on what was agreed. One that changes the scope waits for you.
@@ -83,7 +83,7 @@ Either way, also set `MUSTER_TRUST_CF_CONNECTING_IP=1` in `~/.muster/.env` and r
 <table>
 <tr>
 <td width="25%" valign="top"><img src="docs/images/history.webp" alt="History search"><br><b>Every session, searchable.</b> Claude Code, Codex and Pi history in one local index. Continue, split or start fresh with context.</td>
-<td width="25%" valign="top"><img src="docs/images/inbox.webp" alt="The Inbox"><br><b>The Inbox.</b> Requests from Teams, email, meetings and tickets, sorted by the Dispatcher. Start a session from any of them.</td>
+<td width="25%" valign="top"><img src="docs/images/inbox.webp" alt="The Inbox"><br><b>The Inbox.</b> Requests from Teams, Slack, email, meetings and tickets, sorted by the Dispatcher. Start a session from any of them.</td>
 <td width="25%" valign="top"><img src="docs/images/review.webp" alt="Pull request review"><br><b>Review and merge PRs.</b> Read the agent's diff, sign off and merge without leaving the thread.</td>
 <td width="25%" valign="top"><img src="docs/images/thread.webp" alt="A Pi thread"><br><b>Pi threads on any screen.</b> Runs keep going when you close the tab. Queue the next message while it works.</td>
 </tr>
@@ -99,7 +99,7 @@ Automations start work on a schedule or when a request or ticket arrives, and ei
 
 ## Modules
 
-Modules connect Muster to other services: Microsoft Teams, Outlook mail, Fathom meetings, Servis.ai tickets, and Bitbucket pull requests and pipelines so far. Install them from **⋮ → Modules → Browse** in the app, or write your own from the template in [muster-modules](https://github.com/agentmuster/muster-modules). [How modules work](docs/modules.md).
+Modules connect Muster to other services: Microsoft Teams, Slack, Outlook mail, Fathom meetings, Servis.ai tickets, and Bitbucket pull requests and pipelines so far. Install them from **⋮ → Modules → Browse** in the app, or write your own from the template in [muster-modules](https://github.com/agentmuster/muster-modules). [How modules work](docs/modules.md).
 
 ## Docs
 
