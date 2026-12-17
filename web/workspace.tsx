@@ -814,6 +814,8 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         setLoadingThread(false);
       }
     };
+    const last = localStorage.getItem(storagePrefix + 'lastThread');
+    if (!threadInUrl() && !sample && last && /^[a-f0-9-]{36}$/.test(last)) history.replaceState(null, '', urlWith({thread: last}));
     void open();
     window.addEventListener('popstate', open);
     return () => {
@@ -824,6 +826,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   useEffect(() => {
     if (restoring.current) return;
     const id = thread?.id ?? '';
+    if (id && !sample) localStorage.setItem(storagePrefix + 'lastThread', id);
     if (threadInUrl() !== id) history.pushState(null, '', urlWith({thread: id}));
   }, [thread?.id]);
 
@@ -1284,6 +1287,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   // The + button: back to an empty start screen, from anywhere.
   const [freshStart, setFreshStart] = useState(0);
   const newSession = () => {
+    localStorage.removeItem(storagePrefix + 'lastThread');
     invalidateSelection();
     sessionStorage.removeItem(storagePrefix + 'finderQuery');
     sessionStorage.removeItem(storagePrefix + 'finderId');
@@ -1379,10 +1383,14 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       <Setup
         status={status}
         api={api}
-        models={models}
         editing={configure}
         cancel={() => setConfigure(false)}
-        done={async (next, folder) => {
+        done={async (next, folder, chosen, created, draft) => {
+          if (chosen) setModel(chosen);
+          if (created) {
+            setProjectFilter('');
+            openThread(created, draft);
+          }
           setStatus({...status, setup: next});
           if (folder) setCwd(folder);
           setSelected([]);
@@ -1871,7 +1879,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         />
         <div className="tabs">
           <button className={tab === 'threads' ? 'active' : ''} onClick={() => setTab('threads')}>
-            Threads <span>{shownThreads.length}</span>
+            My work <span>{shownThreads.length}</span>
             {waiting > 0 && <i className="attention-badge">{waiting}</i>}
           </button>
           {!!inbox?.feeds.length && (
@@ -2210,14 +2218,14 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                         </label>
                         <button
                           className="menu-item"
-                          disabled={!thread.context.length}
+                          disabled={!thread.context.length&&!thread.appliedLessons?.length}
                           onClick={() => {
                             setShowContext(true);
                             setMenu(false);
                           }}
                         >
-                          {thread.context.length
-                            ? `Sources · ${thread.sources.length} sessions, ${thread.context.length} excerpts`
+                          {thread.context.length||thread.appliedLessons?.length
+                            ? `Sources and lessons · ${thread.sources.length} sessions, ${thread.context.length} excerpts`
                             : 'Sources appear after the first message'}
                         </button>
                         <button
@@ -2234,8 +2242,8 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                             {thread.origin.action === 'continue'
                               ? 'Continuing the original Pi session'
                               : thread.origin.action === 'split'
-                                ? `Split from a ${providerName(thread.origin.engine)} session`
-                                : `New, with context from a ${providerName(thread.origin.engine)} session`}
+                                ? `Continued in Muster from ${providerName(thread.origin.engine)}`
+                                : `Related task with excerpts from a ${providerName(thread.origin.engine)} session`}
                           </small>
                         )}
                         <small className="menu-meta" title={thread.cwd}>
@@ -2259,7 +2267,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                   {thread.run.error}
                 </p>
               )}
-              {showContext && thread.context.length > 0 && (
+              {showContext && (thread.context.length > 0||!!thread.appliedLessons?.length) && (
                 <div className="context-box">
                   <div className="context-head">
                     <span>
@@ -2269,6 +2277,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                       Close
                     </button>
                   </div>
+                  {!!thread.appliedLessons?.length&&<div className="context-entry"><strong>Lessons supplied to Pi</strong>{thread.appliedLessons.map(l=><p key={l.id}>{l.rule}</p>)}</div>}
                   {thread.context.map((c: any, i: number) => (
                     <div className="context-entry" key={i}>
                       <button className="quiet" onClick={() => void inspect(c.session)}>

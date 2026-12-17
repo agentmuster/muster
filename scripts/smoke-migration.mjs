@@ -10,7 +10,7 @@ const baseline = '5aae1616120827ee0d88facf7cd85586279af18a';
 export async function migrateSource({home, where, life, options, client}) {
   const repo = path.resolve(import.meta.dirname, '..');
   const dir = path.join(home, '.muster');
-  const python = path.join(repo, '.data/test-venv/bin/python');
+  const python = process.env.MUSTER_TEST_PYTHON || path.join(repo, '.data/test-venv/bin/python');
   assert.ok(existsSync(python), 'Install the indexer test environment first.');
   mkdirSync(dir);
   const archive = execFileSync(

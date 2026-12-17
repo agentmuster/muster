@@ -638,7 +638,7 @@ async function walkthrough(page, mac) {
     await page.waitForFunction((prefix) => document.querySelector('.composer textarea')?.value.startsWith(prefix), expected);
   }
   await page
-    .getByRole('button', {name: /^Threads/})
+    .getByRole('button', {name: /^My work/})
     .first()
     .click();
   console.log('Sample, lesson, disabled automation and replay passed, automated ms', Math.round(performance.now() - start));
@@ -844,6 +844,7 @@ async function run() {
       MUSTER_INBOX_DISABLED: '1',
       MUSTER_MODULE_REGISTRIES: 'file:///nonexistent-muster-registry',
       PI_BIN: driver,
+      MUSTER_EXISTING_PI:'1',
       PI_CODING_AGENT_DIR: adapter.agent,
       FIXTURE_ADAPTER: adapter.bin,
       FIXTURE_PI: path.join(root, 'test/fake-pi.mjs'),
@@ -907,13 +908,14 @@ async function run() {
   await button(web, 'Set up my workspace').waitFor();
   await capture(web, 'web-setup-1');
   await button(web, 'Set up my workspace').click();
-  await button(web, 'Continue without history').waitFor();
+  await button(web, 'Connect accounts').click();
+  await button(web, 'Continue without a provider').click();
   await capture(web, 'web-setup-2');
   await web.reload();
   await button(web, 'Continue without history').click();
-  await button(web, 'Recheck models').waitFor();
+  await button(web, 'Open workspace').waitFor();
   await capture(web, 'web-setup-3');
-  await web.getByRole('button', {name: /Open workspace|Continue without a provider/}).click();
+  await button(web, 'Open workspace').click();
   await button(web, 'App menu').waitFor();
   const first = await exercise(web, 'wide web', false, false);
   await web.locator('.thread-card').filter({hasText: 'Other fixture'}).click();

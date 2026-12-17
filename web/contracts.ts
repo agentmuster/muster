@@ -4,6 +4,7 @@ import type {ThreadBackground} from './background';
 
 export type Chunk = {line: number; role: string; text: string; branch: string};
 export type Source = {
+  limited?: boolean;
   id: string;
   engine: string;
   title: string;
@@ -38,6 +39,7 @@ export type Attention = {kind: 'help' | 'question' | 'queue' | 'reply' | 'stoppe
 export type Notice = {id: string; thread: string; title: string; attention: Attention};
 export type Run = {id: string; status: string; activity: string; error?: string; truncated?: boolean; task?: 'compact' | 'stats'};
 export type Thread = QueueState & {
+  appliedLessons?: {id:string;rule:string}[];
   /** The automation that started the thread. */
   automation?: {id: string; name: string};
   /** The Inbox request the thread works on. */

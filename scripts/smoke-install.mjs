@@ -85,6 +85,24 @@ async function verifyInstall() {
     if (!res.ok) throw Error(route + ' returned ' + res.status + ': ' + (await res.text()).slice(0, 150));
     return res.json();
   };
+  // Verify the actual archived service on the stripped-down launch agent PATH.
+  // No network access, source-tree dependencies, account or npm installation is needed here.
+  await post('/setup/connection', {action: 'install', offline: true});
+  let runtime;
+  for (let i = 0; i < 360; i++) {
+    runtime = (await client.get('/setup/progress')).runtime;
+    if (!runtime.installing) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(runtime.failure, '');
+  assert.equal(runtime.fallback, true);
+  assert.equal(runtime.versions['@earendil-works/pi-coding-agent'], manifest.pi);
+  assert.equal(Object.keys(runtime.versions).length, 4);
+  assert.ok(runtime.terminal && runtime.python);
+  const providers = await client.get('/setup/providers');
+  assert.ok(providers.some(p => p.id === 'openai-codex' && p.oauth));
+  assert.ok(providers.some(p => p.id === 'openrouter' && p.key));
+  console.log('Bundled Pi and three extensions, local search, terminal and provider discovery passed');
   async function waitForIndex(expected) {
     for (let i = 0; i < 360; i++) {
       const index = (await client.get('/status')).index;
@@ -147,6 +165,7 @@ async function verifyInstall() {
     assert.equal((await client.get('/automations')).automations[0].enabled, false);
     assert.equal((await client.get('/search?q=region')).results.length, 1);
     assert.equal((await client.get('/status')).setup.step, 'ready');
+    assert.ok((await client.get('/setup/providers')).some(p => p.id === 'openai-codex'));
   };
   await check();
   const seeded = readFileSync(path.join(where.dataDir, 'setup.json'), 'utf8');

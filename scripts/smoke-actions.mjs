@@ -524,7 +524,7 @@ export async function checkActions({page, origin, api, button, home, mac, deskto
     await menu('Thread options');
     await page.getByLabel('Show thinking', {exact: true}).check();
     await page.getByLabel('Show tool calls', {exact: true}).check();
-    await page.locator('.thread-menu button').filter({hasText: 'Sources ·'}).click();
+    await page.locator('.thread-menu button').filter({hasText: 'Sources and lessons ·'}).click();
     await page.locator('.context-entry button').click();
     await page.getByRole('dialog', {name: 'Source preview'}).waitFor();
     await page.getByRole('dialog', {name: 'Source preview'}).getByText(source.excerpt, {exact: false}).first().waitFor();
@@ -700,28 +700,28 @@ export async function checkActions({page, origin, api, button, home, mac, deskto
     assert.equal(
       await choices
         .nth(1)
-        .getByRole('button', {name: /^Continue/})
+        .getByRole('button', {name: /^Resume original/})
         .isDisabled(),
       true,
     );
     confirm(/last few minutes/, false);
     await choices
       .first()
-      .getByRole('button', {name: /^Continue/})
+      .getByRole('button', {name: /^Resume original/})
       .click();
     assert.deepEqual(sessions, []);
     for (const [index, label] of [
-      [0, 'Continue'],
-      [0, 'Split'],
-      [1, 'Split'],
-      [1, 'New with context'],
+      [0, 'Resume original'],
+      [0, 'Continue in Muster'],
+      [1, 'Continue in Muster'],
+      [1, 'Start related task'],
     ]) {
       if (sessions.length) {
         await box.fill(query);
         confirm(/matching history excerpts/);
         await menu('Find sessions');
       }
-      if (label === 'Continue') confirm(/last few minutes/);
+      if (label === 'Resume original') confirm(/last few minutes/);
       await choices
         .nth(index)
         .getByRole('button', {name: new RegExp('^' + label)})
@@ -735,7 +735,7 @@ export async function checkActions({page, origin, api, button, home, mac, deskto
       ['import', 'split'],
       ['import', 'new'],
     ]);
-    console.log(name, 'finder, provider notice, cancel, retry, recommendations, Continue, Split and New with context passed');
+    console.log(name, 'finder, provider notice, cancel, retry, recommendations, Resume original, Continue in Muster and Start related task passed');
     if (mac) {
       await desktop.evaluate(
         ({dialog}, folder) => {

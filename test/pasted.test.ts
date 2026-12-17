@@ -21,9 +21,10 @@ test('titles name pastes instead of showing tags or quoting them', () => {
 });
 
 test('split threads are marked at the end of the title', () => {
-  assert.equal(splitTitle('Fix the export'), 'Fix the export (Split)');
-  assert.equal(splitTitle('Split · Fix the export'), 'Fix the export (Split)');
-  assert.equal(splitTitle('Fix the export (Split)'), 'Fix the export (Split)', 'splitting a split does not stack');
+  assert.equal(splitTitle('Fix the export'), 'Fix the export (Continued)');
+  assert.equal(splitTitle('Fix the export (Split)'), 'Fix the export (Continued)');
+  assert.equal(splitTitle('Split · Fix the export'), 'Fix the export (Continued)');
+  assert.equal(splitTitle('Fix the export (Continued)'), 'Fix the export (Continued)', 'splitting a split does not stack');
 });
 
 test('ticket numbers are read from text, without standards, hashes or repeats', async () => {

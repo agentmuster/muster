@@ -52,6 +52,7 @@
     "smoke:browser": "node scripts/smoke-browser.mjs",
     "rotate-password": "tsx scripts/rotate-password.ts",
     "module": "node bin/agentmuster.mjs module",
+    "smoke:onboarding": "node --import tsx scripts/smoke-onboarding.mjs",
     "smoke:install": "node scripts/smoke-install.mjs",
     "package:service": "node scripts/package-service.mjs",
     "record:demo": "node scripts/record-demo.mjs"

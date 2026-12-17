@@ -30,11 +30,11 @@ type FinderState = {
   error?: string;
 };
 
-const CONTINUE_UNAVAILABLE = 'Only Pi sessions can be continued in place. Split brings this conversation into Pi.';
+const CONTINUE_UNAVAILABLE = 'Only complete Pi sessions can be resumed in place. Continue in Muster uses approved excerpts.';
 const ACTIONS: {key: FinderMatch['action']; label: string; help: string}[] = [
-  {key: 'continue', label: 'Continue', help: 'Keep working inside this Pi session. New messages are added to the original file.'},
-  {key: 'split', label: 'Split', help: 'Branch a copy and work there. The original session stays as it is.'},
-  {key: 'new', label: 'New with context', help: 'Start a fresh thread that receives cited excerpts from this session.'},
+  {key: 'continue', label: 'Resume original', help: 'Keep working inside this Pi session. New messages are added to the original file.'},
+  {key: 'split', label: 'Continue in Muster', help: 'Branch a copy and work there. The original session stays as it is.'},
+  {key: 'new', label: 'Start related task', help: 'Start a fresh thread that receives cited excerpts from this session.'},
 ];
 
 /** The start screen: describe the work, let the LLM find earlier sessions, then pick how to resume. */
@@ -86,7 +86,7 @@ export function FinderOptions(
         </button>
       )}
       <input id="cwd" value={props.cwd} onChange={(e) => props.setCwd(e.target.value)} spellCheck={false} />
-      <small className="muted">Continue and Split use the earlier session's directory when it is inside your workspace.</small>
+      <small className="muted">Resuming or continuing uses the original working folder when available.</small>
       {props.controls}
       {props.context.map((item) => (
         <div key={item.id} className="source-choice">
@@ -358,7 +358,7 @@ export function FinderPanel(props: FinderProps) {
                     <strong>Left off:</strong> {match.state}
                   </p>
                   {match.recentlyActive && match.canContinue && (
-                    <p className="warn">Changed in the last few minutes. It may be open in another Pi, so Split is safer.</p>
+                    <p className="warn">Changed in the last few minutes. It may be open in another Pi, so a separate thread is safer.</p>
                   )}
                   <div className="match-actions">
                     {ACTIONS.map(({key, label, help}) => {
@@ -397,22 +397,23 @@ export type SessionAction = 'continue' | 'split' | 'new';
 
 /** Continue, Split and New for an earlier session, the same choices the finder offers. */
 function SessionActions(props: {source: Source; open: (action: SessionAction) => void; compact?: boolean}) {
-  const canContinue = props.source.engine === 'pi' && !props.source.sidechain;
+  const canContinue = props.source.engine === 'pi' && !props.source.sidechain && !props.source.limited;
   return (
     <span className={'session-actions' + (props.compact ? ' compact' : '')}>
       <button
         className="quiet"
+        hidden={!canContinue}
         disabled={!canContinue}
         title={canContinue ? ACTIONS[0].help : CONTINUE_UNAVAILABLE}
         onClick={() => props.open('continue')}
       >
-        Continue
+        Resume original
       </button>
       <button className="quiet" title={ACTIONS[1].help} onClick={() => props.open('split')}>
-        Split
+        Continue in Muster
       </button>
       <button className="quiet" title={ACTIONS[2].help} onClick={() => props.open('new')}>
-        New
+        Start related task
       </button>
     </span>
   );
@@ -489,11 +490,11 @@ export function Preview(props: {source: Source; close: () => void; use: () => vo
           </button>
         </header>
         <h2>{source.title}</h2>
-        <code className="source-path">{source.path}</code>
+        <p>{source.cwd || "Unassigned"} · {date(source.modified)}</p><details><summary>Original session file</summary><code className="source-path">{source.path}</code></details>
         <div className="preview-actions">
           <SessionActions source={source} open={props.open} />
         </div>
-        <p className="muted">Recent indexed excerpts. Branch references are preserved; older conclusions may be stale.</p>
+        <p className="muted">Continue in Muster brings recent context into a separate thread. Start related task uses matching excerpts. Replies stay in Muster.</p>
         {source.chunks?.map((chunk, i) => (
           <article className="excerpt" key={i}>
             <small>
