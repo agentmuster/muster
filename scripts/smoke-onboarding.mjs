@@ -31,6 +31,8 @@ const env = {
   MUSTER_INBOX_DISABLED: '1',
   PI_SKIP_VERSION_CHECK: '1',
   PI_OFFLINE: '1',
+  // Never claim the real login listener on 127.0.0.1:1455. No callback is needed for this failure fixture.
+  PI_OAUTH_CALLBACK_HOST: '127.0.0.2',
 };
 let server, browser, app;
 const calls = [];
@@ -170,11 +172,21 @@ try {
   const settings = path.join(agent, 'settings.json');
   const original = JSON.stringify({theme: 'dark', packages: []});
   writeFileSync(settings, original);
-  server = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(root, 'server/index.ts')], {
-    env,
-    cwd: home,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  });
+  server = spawn(
+    process.execPath,
+    [
+      '--import',
+      import.meta.resolve('tsx'),
+      '--import',
+      import.meta.resolve('../test/fixtures/onboarding-auth.mjs'),
+      path.join(root, 'server/index.ts'),
+    ],
+    {
+      env,
+      cwd: home,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
   for (let i = 0; i < 200; i++) {
     if (
       await fetch(base + '/api/health')
@@ -201,13 +213,57 @@ try {
   assert.equal(readFileSync(settings, 'utf8'), original);
   await shot('02-installation');
   await button(page, 'Connect accounts').click();
+  await button(page, 'Sign in with ChatGPT').waitFor();
+  assert.equal(await page.locator('.setup-other option[value="openai-codex"]').count(), 0);
+  await shot('03-accounts');
+  await button(page, 'Sign in with ChatGPT').click();
+  const open = page.getByRole('link', {name: /Open ChatGPT sign-in/});
+  await open.waitFor();
+  const first = new URL(await open.getAttribute('href'));
+  assert.equal(first.origin, 'https://auth.openai.com');
+  assert.ok(first.searchParams.get('state'));
+  assert.equal(await page.locator('.setup-auth input:visible, .setup-auth select:visible').count(), 0);
+  assert.equal(await page.getByLabel('Default model').count(), 0);
+  await shot('03-browser');
+  // Serve the error page locally. A provider error with no callback must leave
+  // a recovery action in Muster, never a successful or tested account.
+  await page
+    .context()
+    .route('https://auth.openai.com/**', route =>
+      route.fulfill({contentType: 'text/html', body: '<p>Invalid authorization step.</p>'}),
+    );
+  const [denied] = await Promise.all([page.context().waitForEvent('page', {timeout: 5000}), open.click()]);
+  await denied.getByText('Invalid authorization step.').waitFor();
+  await denied.close();
+  assert.equal(await open.count(), 0, 'The failed link should no longer be offered');
+  assert.equal(await page.getByText(/Sign-in saved|Verified/).count(), 0);
+  await page.getByText('Browser finished but Muster is still waiting?').click();
+  await page.getByLabel('Authorization code or redirect URL').waitFor();
+  const restarted = page.waitForResponse(
+    response => response.url().endsWith('/api/setup/connection') && response.request().postDataJSON()?.action === 'connect',
+  );
+  await button(page, 'Restart ChatGPT sign-in').click();
+  assert.ok((await restarted).ok());
+  await open.waitFor();
+  const second = new URL(await open.getAttribute('href'));
+  assert(second.searchParams.get('state') !== first.searchParams.get('state'), 'Retry must replace the original sign-in');
+  assert.equal(await page.locator('.setup-auth input:visible').count(), 0);
+  await button(page, 'Use a device code').click();
+  await page.getByText('TEST-ONLY').waitFor();
+  assert.equal(await page.locator('.setup-auth input').count(), 0);
+  await page.reload();
+  await page.getByText('TEST-ONLY').waitFor();
+  await button(page, 'Cancel sign-in').click();
+  await button(page, 'Sign in with ChatGPT').waitFor();
+  assert.equal(await page.getByText('TEST-ONLY').count(), 0);
+  console.log('Verified fresh Codex links, manual fallback, offline device code, reload and cancellation.');
   await page.getByRole('button', {name: /OpenRouter API/}).click();
   await button(page, 'Use an API key').click();
   await button(page, 'Cancel sign-in').click();
   await button(page, 'Use an API key').click();
   const field = page.locator('input[name="answer"]');
   await field.fill('fake-offline-key');
-  await button(page, 'Submit to Pi').click();
+  await button(page, 'Save API key').click();
   await page.getByText(/Sign-in saved\. Choose a model/).waitFor();
   assert(!JSON.stringify(JSON.parse(readFileSync(path.join(data, 'setup.json'), 'utf8'))).includes('fake-offline-key'));
   const models = page.getByLabel('Default model');
@@ -305,7 +361,23 @@ try {
     await button(win, 'App menu').click();
     await win.getByText('Workspace setup', {exact: false}).first().click();
     await win.getByText('Connect your AI accounts').waitFor();
+    // Count browser launches without opening or logging an authorization URL.
+    await app.evaluate(({shell}) => {
+      globalThis.signInTabs = 0;
+      shell.openExternal = async value => {
+        const url = new URL(value);
+        if (url.origin === 'https://auth.openai.com' && url.pathname === '/oauth/authorize') globalThis.signInTabs++;
+      };
+    });
+    await button(win, 'Sign in with ChatGPT').click();
+    await win.getByText('Waiting for ChatGPT').waitFor();
+    await win.getByText(/Finish signing in through your browser/).waitFor();
+    if (screenshots) await win.screenshot({path: path.join(screenshots, '03-mac-browser.png')});
+    await delay(1400);
+    assert.equal(await app.evaluate(() => globalThis.signInTabs), 1, 'Polling must not reopen the browser');
+    await button(win, 'Cancel sign-in').click();
     await win.getByRole('button', {name: /OpenRouter API/}).click();
+    await win.getByText('Change account', {exact: true}).click();
     await button(win, 'Use an API key').click();
     await win.locator('input[name="answer"]').waitFor();
     await button(win, 'Cancel sign-in').click();

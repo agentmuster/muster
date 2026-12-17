@@ -116,6 +116,9 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
+.onboarding .setup-choices button {
+  align-content: start;
+}
 .onboarding .setup-choices button,
 .onboarding .setup-task {
   display: grid;
@@ -194,4 +197,43 @@
 .onboarding .setup-row > * {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.onboarding .setup-other,
+.onboarding .setup-auth details {
+  margin-block: 14px;
+}
+.onboarding .setup-other select,
+.onboarding .setup-auth p {
+  margin-block: 10px;
+}
+.onboarding summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.onboarding .setup-auth {
+  padding: 18px;
+}
+.onboarding .setup-auth strong {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 18px;
+}
+.onboarding .setup-auth code {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  display: block;
+  margin-block: 12px;
+}
+.onboarding a.setup-open {
+  display: inline-block;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: #c7ee94;
+  color: #18220f;
+  text-decoration: none;
+  font-weight: 650;
+}
+.onboarding .setup-auth button {
+  white-space: normal;
 }

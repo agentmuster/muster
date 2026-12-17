@@ -8,6 +8,14 @@
 
 ## Implementation log
 
+### 17 December 2026 · Subscription sign-in walkthrough
+
+A fresh local profile on an Apple silicon development Mac installed all four packages online from the managed disk image. The first Codex attempt reached OpenAI, which displayed `invalid_auth_step`. The local callback listener was running. Pi had no saved Codex login afterward and no model request ran. This error occurred before model testing. The provider’s diagnostic alone does not identify a cause. The profile used private data and credential directories and shared the Mac’s browser and operating system.
+
+The shared [sign-in screen](../web/setup-sign-in.tsx) now separates account choice, browser approval and optional model verification. The Mac app opens ChatGPT once for a new browser sign-in. The web client offers an explicit link. A failed browser page can leave the local app waiting until the attempt expires. **Restart ChatGPT sign-in** cancels the old request before obtaining a new link. Manual entry is behind a disclosure for successful approvals that could not reach the local callback. Device codes go only on the provider’s page. See [the account walkthrough](guide.md#choose-what-to-share).
+
+**Regression coverage.** The [onboarding smoke test](../scripts/smoke-onboarding.mjs) runs Pi’s actual method selection and generates browser links locally. Chrome intercepts the provider page to simulate a rejected attempt. A restart must replace the old authorization state. The [device-code fixture](../test/fixtures/onboarding-auth.mjs) exercises reload and cancellation without contacting OpenAI. The Electron check counts browser launches across a progress poll. These checks passed alongside both TypeScript configurations, 193 Node tests and 27 Python tests. Live account approval and a real model response are tracked separately.
+
 ### 17 December 2026 · Guided onboarding and the first working session
 
 This increment continues [Wave 2 PR #2](https://github.com/agentmuster/muster/pull/2) on `feat/wave-2-shared-workspace`. Its base remains [the first Mac iteration](https://github.com/agentmuster/muster/pull/1). The entries below describe earlier builds. For the current user flow see [the first-task guide](guide.md#choose-what-to-share) and [managed Mac builds](install.md#managed-mac-test-build).

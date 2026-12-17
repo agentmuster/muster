@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {engines, type Engine, type SetupState} from '../shared/setup';
 import type {Source, Thread} from './contracts';
 import {providerName} from './labels';
+import {SetupSignIn, type Account, type Login} from './setup-sign-in';
 import './setup.css';
 
 declare global {
@@ -26,8 +27,6 @@ type Props = {
   cancel: () => void;
   done: (state: SetupState, folder?: string, model?: string, thread?: Thread, draft?: string) => Promise<void>;
 };
-type Account = {id: string; name: string; oauth: boolean; key: boolean; configured: boolean};
-type AuthPrompt = {id: string; type: string; message: string; options?: {id: string; label: string}[]};
 type Runtime = {
   external?: boolean;
   node: string;
@@ -42,7 +41,7 @@ type Runtime = {
   verified: string[];
   model: string;
   claude: boolean;
-  login?: {id: string; provider: string; state: string; url?: string; message?: string; code?: string; prompt?: AuthPrompt};
+  login?: Login;
 };
 type Progress = {
   setup: SetupState;
@@ -67,6 +66,11 @@ type Progress = {
 };
 type Step = SetupState['step'];
 const steps: Step[] = ['install', 'provider', 'sources', 'processing', 'tasks'];
+const accountChoices = [
+  ['openai-codex', 'Codex', 'ChatGPT plan'],
+  ['claude-bridge', 'Claude Code', 'Claude subscription'],
+  ['openrouter', 'OpenRouter', 'API balance'],
+];
 const names = ['Install', 'Accounts', 'History', 'Prepare', 'Start'];
 const labels: Record<Step, string> = {
   welcome: 'Welcome to Muster',
@@ -128,6 +132,9 @@ export function Setup({status, api, editing, cancel, done}: Props) {
   const waiting = auth?.state === 'waiting';
   const signed = useRef('');
   const selected = accounts.find(a => a.id === provider);
+  const otherAccounts = accounts.filter(account => !accountChoices.some(([id]) => id === account.id));
+  const other = otherAccounts.some(account => account.id === provider);
+  const connectionRevision = useRef(0);
   function accountStatus(id: string) {
     if (runtime?.verified?.some(m => m.startsWith(id + '/'))) return 'Test passed';
     if ((auth?.provider === id && auth.state === 'done') || accounts.some(a => a.id === id && a.configured)) return 'Sign-in saved';
@@ -160,8 +167,10 @@ export function Setup({status, api, editing, cancel, done}: Props) {
     void run(() => update('step', {step}));
   }
   async function connection(action: string, extra: Record<string, unknown> = {}) {
-    const r = await api('/setup/connection', {action, ...extra});
+    const r: Runtime = await api('/setup/connection', {action, ...extra});
+    connectionRevision.current++;
     setLive(prev => (prev ? {...prev, runtime: r} : prev));
+    return r;
   }
   async function refreshModels() {
     const data = await api('/models?recheck=1');
@@ -178,9 +187,16 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       timer: number;
     async function poll() {
       try {
+        const revision = connectionRevision.current;
         const data: Progress = await api('/setup/progress');
         if (closed) return;
+        // A poll started before a sign-in action must not restore its old link or prompt.
+        if (revision !== connectionRevision.current) {
+          timer = window.setTimeout(poll, 250);
+          return;
+        }
         setLive(data);
+        if (data.runtime.login?.state === 'waiting') setProvider(data.runtime.login.provider);
         if (data.setup.revision > state.revision) {
           setState(data.setup);
           setStage(data.setup.step);
@@ -300,12 +316,21 @@ export function Setup({status, api, editing, cancel, done}: Props) {
     const next = await update('finish');
     await done(next, taskFolder, model, thread, draft);
   }
+  // The bridge advertises its catalog even when the Claude client is absent.
+  const availableModels = models.filter(
+    id =>
+      !id.startsWith('claude-bridge/') ||
+      !runtime?.versions ||
+      runtime.claude ||
+      runtime.model === id ||
+      runtime.verified?.includes(id),
+  );
   const selectModel = (
     <label className="setup-field">
       Default model
       <select value={model} onChange={e => setModel(e.target.value)}>
         <option value="">Choose a model</option>
-        {models.map(x => (
+        {availableModels.map(x => (
           <option key={x} value={x}>
             {x}
           </option>
@@ -374,7 +399,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
   );
   const providers = (
     <>
-      <p>Connect as many accounts as you use. The model you choose will handle new tasks and approved learning.</p>
+      {!waiting && <p>Choose an account for new tasks. You can add more later or skip this step to search your history locally.</p>}
       {runtime?.remote ? (
         <p>Manage accounts on the computer running Muster.</p>
       ) : !runtime?.versions ? (
@@ -384,139 +409,98 @@ export function Setup({status, api, editing, cancel, done}: Props) {
         </>
       ) : (
         <>
-          <div className="setup-choices">
-            {[
-              ['openai-codex', 'Codex', 'ChatGPT plan'],
-              ['claude-bridge', 'Claude Code', 'Claude subscription'],
-              ['openrouter', 'OpenRouter', 'API balance'],
-            ].map(([id, title, detail]) => (
-              <button key={id} aria-pressed={provider === id} disabled={waiting} onClick={() => setProvider(id)}>
-                <strong>{title}</strong>
-                <span>{detail}</span>
-                {accountStatus(id) && <span>{accountStatus(id)}</span>}
-              </button>
-            ))}
-          </div>
-          <label className="setup-field">
-            Other Pi providers
-            <select value={provider} disabled={waiting} onChange={e => setProvider(e.target.value)}>
-              <option value="claude-bridge">Claude Code via Claude Bridge</option>
-              {accounts.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {a.id}
-                  {accountStatus(a.id) ? ' · ' + accountStatus(a.id) : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {waiting ? (
-            <div className="setup-box">
-              <p>{auth?.message || 'Complete the provider sign-in, then return here.'}</p>
-              {auth?.url && (
-                <a href={auth.url} rel="noreferrer" target="_blank">
-                  Open provider sign-in ↗
-                </a>
-              )}
-              {auth?.code && (
-                <p>
-                  Device code <code>{auth.code}</code>
-                </p>
-              )}
-              {auth?.prompt && (
-                <form
-                  key={auth.prompt.id}
-                  onSubmit={e => {
-                    e.preventDefault();
-                    const form = e.currentTarget;
-                    const value = new FormData(form).get('answer');
-                    form.reset();
-                    void run(() => connection('answer', {id: auth.id, prompt: auth.prompt?.id, value}));
-                  }}
-                >
-                  <label className="setup-field">
-                    {auth.prompt.message}
-                    {auth.prompt.options ? (
-                      <select name="answer">
-                        {auth.prompt.options.map(o => (
-                          <option value={o.id} key={o.id}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input autoComplete="off" name="answer" type="password" required />
-                    )}
-                  </label>
-                  <button className="primary" disabled={busy}>
-                    Submit to Pi
-                  </button>
-                </form>
-              )}
-              <button onClick={() => void run(() => connection('cancel', {id: auth?.id}))}>Cancel sign-in</button>
-            </div>
-          ) : (
+          {!waiting && (
             <>
-              {provider === 'claude-bridge' && (
-                <>
-                  <p>The bridge uses the official Claude Code login. An Anthropic API key bills separately.</p>
-                  <button
-                    disabled={busy}
-                    onClick={() => void run(() => connection('connect', {provider, installClaude: !runtime?.claude}))}
-                  >
-                    {runtime?.claude ? 'Sign in to Claude Code' : 'Install Claude Code and sign in'}
+              <div className="setup-choices">
+                {accountChoices.map(([id, title, detail]) => (
+                  <button key={id} aria-pressed={provider === id} disabled={busy} onClick={() => setProvider(id)}>
+                    <strong>{title}</strong>
+                    <span>{detail}</span>
+                    {accountStatus(id) && <span>{accountStatus(id)}</span>}
                   </button>
+                ))}
+              </div>
+              {!!otherAccounts.length && (
+                <details className="setup-other" key={other ? provider : 'more'} open={other}>
+                  <summary>Other providers</summary>
+                  <select
+                    aria-label="Other providers"
+                    disabled={busy}
+                    value={other ? provider : ''}
+                    onChange={e => setProvider(e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choose another provider
+                    </option>
+                    {otherAccounts.map(a => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                        {accountStatus(a.id) ? ' · ' + accountStatus(a.id) : ''}
+                      </option>
+                    ))}
+                  </select>
+                </details>
+              )}
+            </>
+          )}
+          <SetupSignIn
+            provider={provider}
+            account={selected}
+            busy={busy}
+            auth={auth}
+            claude={runtime.claude}
+            connection={connection}
+            run={run}
+          />
+          {!waiting && (
+            <p className="setup-help">Pi or Claude Code stores your credentials on this computer. Never paste them into chat.</p>
+          )}
+        </>
+      )}
+      {!waiting && (
+        <>
+          {!!availableModels.length && (
+            <>
+              <h2>Choose a model</h2>
+              {selectModel}
+              {model && (
+                <>
+                  <button disabled={busy || runtime?.remote} onClick={() => void run(() => connection('test', {model}))}>
+                    Send test request
+                  </button>
+                  <span role="status">{runtime?.verified?.includes(model) ? '✓ Verified' : 'Not tested yet'}</span>
+                  <p className="setup-help">
+                    Optional. A test sends one short message without your history. It may use subscription quota or API credit.
+                  </p>
                 </>
               )}
-              {selected?.oauth && (
-                <button disabled={busy} onClick={() => void run(() => connection('connect', {provider, method: 'oauth'}))}>
-                  {provider === 'openai-codex' ? 'Sign in with ChatGPT' : 'Sign in with ' + selected.name}
-                </button>
-              )}
-              {selected?.key && (
-                <button disabled={busy} onClick={() => void run(() => connection('connect', {provider, method: 'api_key'}))}>
-                  Use an API key
-                </button>
-              )}
-              {auth?.message && auth.provider === provider && <p role="status">{auth.message}</p>}
             </>
           )}
-          <p className="setup-help">Credentials stay with Pi or Claude Code. Never paste them into a conversation.</p>
-        </>
-      )}
-      <button disabled={busy} onClick={() => void run(refreshModels)}>
-        Recheck models
-      </button>
-      {!!models.length && (
-        <>
-          {selectModel}
-          {model && (
-            <>
-              <button disabled={busy || waiting || runtime?.remote} onClick={() => void run(() => connection('test', {model}))}>
-                Send test request
+          <div className="setup-footer">
+            <button
+              className={model || runtime?.remote || !runtime?.versions ? 'primary' : ''}
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  if (model && !runtime?.remote) await connection('default', {model});
+                  await update('step', {step: 'sources'});
+                })
+              }
+            >
+              {model ? 'Use this model' : 'Continue without a provider'}
+            </button>
+            <details className="setup-other">
+              <summary>Setup options</summary>
+              <button disabled={busy} onClick={() => void run(refreshModels)}>
+                Recheck models
               </button>
-              <span>{runtime?.verified?.includes(model) ? '✓ Verified' : 'Model listed · untested'}</span>
-              <p className="setup-help">Testing sends a short, history-free request. It may use subscription quota or API credit.</p>
-            </>
-          )}
+              <button onClick={() => step('install')} disabled={busy}>
+                Installation
+              </button>
+            </details>
+          </div>
         </>
       )}
-      <div>
-        <button
-          className="primary"
-          disabled={busy || waiting}
-          onClick={() =>
-            void run(async () => {
-              if (model && !runtime?.remote) await connection('default', {model});
-              await update('step', {step: 'sources'});
-            })
-          }
-        >
-          {model ? 'Use this model' : 'Continue without a provider'}
-        </button>
-        <button onClick={() => step('install')} disabled={waiting || busy}>
-          Installation
-        </button>
-      </div>
     </>
   );
   const history = (
@@ -895,7 +879,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
               Choose folder…
             </button>
           )}
-          {!!models.length && selectModel}
+          {!!availableModels.length && selectModel}
           <label className="setup-field">
             First message
             <textarea
@@ -955,7 +939,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
             {error || state.error} <button onClick={() => location.reload()}>Reload setup</button>
           </p>
         )}
-        {editing && (
+        {editing && !waiting && (
           <button
             disabled={busy}
             onClick={() =>
