@@ -1,6 +1,9 @@
+import {createInterface} from 'node:readline';
+import type {QueueEvent, QueueItem, QueueState} from '../shared/queue.js';
+export type {QueueItem} from '../shared/queue.js';
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {applyPatch, parsePatch, reversePatch} from 'diff';
-import {chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
+import {statSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
@@ -86,6 +89,27 @@ export function python(command: string, value = '', stdin?: unknown): Promise<an
     });
     child.stdin.end(stdin === undefined ? undefined : JSON.stringify(stdin));
   });
+}
+
+// Keep the Python response bounded per record, independent of the number of years selected.
+export async function readGuidance(since:number) {
+  const child=spawn(process.env.PYTHON||'python3',[path.join(ROOT,'engine/indexer.py'),'guidance']);
+  const finished=new Promise<boolean>(resolve=>{
+    child.once('error',()=>resolve(false));
+    child.once('close',code=>resolve(code===0));
+  });
+  child.stderr.resume();
+  child.stdin.on('error',()=>{});
+  child.stdin.end(JSON.stringify({since,stream:true}));
+  const rows=[];
+  try {
+    for await(const line of createInterface({input:child.stdout,crlfDelay:Infinity})){
+      if(line.length>2_000_000)throw Error('Invalid guidance record.');
+      rows.push(JSON.parse(line));
+    }
+    if(!await finished)throw Error('Unable to read corrections from the local index.');
+    return rows;
+  }finally{if(child.exitCode===null)child.kill();}
 }
 
 export type SearchResult = {id: string; score: number; ticket?: boolean; [key: string]: unknown};
@@ -189,7 +213,7 @@ export type PendingQuestion = {
   prefill?: string;
   at: number;
 };
-export type Thread = {
+export type Thread = QueueState & {
   id: string;
   title: string;
   cwd: string;
@@ -198,6 +222,8 @@ export type Thread = {
   messages: any[];
   sources: string[];
   context: any[];
+  setupRevision?: number;
+  appliedLessons?: {id: string; rule: string}[];
   automatic: boolean;
   contextPrepared?: boolean;
   contextDelivered?: boolean;
@@ -224,10 +250,6 @@ export type Thread = {
   piIdentity?: PiSession;
   /** Each file as it was before this thread first wrote or edited it, by resolved path. */
   baselines?: Record<string, {created: boolean; file?: string; at: number}>;
-  /** Messages sent while the thread was busy, run in order when it is free. Saved with the thread. */
-  queue?: QueueItem[];
-  /** Set when a run failed, was stopped or was interrupted with messages queued; they wait for the owner. */
-  queueHeld?: boolean;
   /** The Inbox request this thread works on. */
   /** The Inbox request it works on; kind is what its first message was, such as chat or email. */
   request?: {id: string; title: string; people: string[]; source: string; kind?: string};
@@ -239,27 +261,6 @@ export type Thread = {
 
 export type SessionAction = 'continue' | 'split' | 'new';
 
-export type QueueItem = {
-  id: string;
-  text: string;
-  /** Where a message came from when it was not typed here, such as "Teams · Dana Reyes". */
-  from?: string;
-  parts: any[];
-  model?: string;
-  thinking?: string;
-  created: number;
-  /** Sent into the running reply with "send now"; shown in the chat once Pi hands it to the model. */
-  steering?: boolean;
-  /**
-   * Waits for the owner instead of running in turn: still being discussed, a change of scope, or sent here with no
-   * automation to act on it. Held messages never block the ones behind them.
-   */
-  held?: 'discussion' | 'scope' | 'owner';
-  /** Why it is here or held, shown with it, such as "Same ticket TIC400123". */
-  note?: string;
-  /** Follow-ups of one request waiting together go to the agent as one message. */
-  group?: string;
-};
 export const MAX_QUEUE = 20;
 
 /** A thread title from its first message: pasted blocks are named, not quoted. */
@@ -758,17 +759,25 @@ export class Jobs {
    * Pi session (Claude Code and Codex sessions are split into Pi with their conversation as context);
    * new starts fresh and retrieves excerpts from that session on the first message.
    */
-  async createFromSession(sessionId: string, action: SessionAction, fallbackCwd: string) {
+  async createFromSession(sessionId: string, action: SessionAction, fallbackCwd: string, useFolder=false) {
     const row = (await python('meta', '', {ids: [sessionId]}))[sessionId];
     if (!row) throw new Error('That session is no longer in the index');
     let cwd = fallbackCwd;
     try {
-      if (row.cwd && existsSync(row.cwd)) cwd = canonicalCwd(row.cwd);
+      if (!useFolder && row.cwd && existsSync(row.cwd)) cwd = canonicalCwd(row.cwd);
     } catch {
       // The session ran outside the configured workspace roots; use the default directory.
     }
-    const isPi = row.engine === 'pi' && !row.sidechain && existsSync(row.path);
-    if (action === 'continue' && !isPi) throw new Error('Only Pi sessions can be continued in place. Split it instead.');
+    const unchanged =
+      !row.scoped ||
+      (existsSync(row.path) &&
+        statSync(row.path).size === row.size &&
+        Math.abs(statSync(row.path).mtimeMs / 1000 - row.modified) < 0.001);
+    const isPi = row.engine === 'pi' && !row.sidechain && !row.limited && unchanged && existsSync(row.path);
+    if (action === 'continue' && row.limited)
+      throw Error('This session includes earlier messages. Continue in Muster with the approved excerpts instead.');
+    if (action === 'continue' && !isPi)
+      throw new Error('Only Pi sessions with complete history can be resumed in place. Choose Continue in Muster.');
     // A session that already has a thread here opens that thread, so two runs never write one file.
     if (action === 'continue') {
       const existing = this.threadForSessionFile(row.path);
@@ -778,7 +787,10 @@ export class Jobs {
     const title = String(row.title || 'Earlier session').replace(/\s+/g, ' ').slice(0, 80);
     thread.origin = {action, sessionId, engine: row.engine, title, path: row.path};
     if (action !== 'new') {
-      const messages = isPi ? await piTranscript(row.path) : await foreignTranscript(row.engine, row.path);
+      // Never re-open the unfiltered transcript when the index excluded older messages.
+      const messages:Thread['messages'] = isPi ? await piTranscript(row.path) : row.scoped ?
+        (await python('preview',sessionId)).chunks.filter((c:any)=>['assistant','user'].includes(c.role)).map((c:any)=>({id:randomUUID(),role:c.role,content:c.text}))
+        : await foreignTranscript(row.engine, row.path);
       thread.messages = messages;
       thread.title = action === 'split' ? splitTitle(title) : title;
       thread.contextPrepared = true;
@@ -1862,7 +1874,7 @@ export class Jobs {
   }
 
   private queueChanged(thread: Thread, extra: object = {}) {
-    this.threadBus(thread.id).emit('event', {type: 'QUEUE', queue: thread.queue ?? [], held: !!thread.queueHeld, ...extra});
+    this.threadBus(thread.id).emit('event', {type: 'QUEUE', queue: thread.queue ?? [], held: !!thread.queueHeld, ...extra} satisfies QueueEvent);
   }
 
   enqueue(
@@ -1958,8 +1970,9 @@ export class Jobs {
   private queuedImages(item: QueueItem): PiImage[] {
     const images: PiImage[] = [];
     for (const part of item.parts) {
-      const name = typeof part?.source?.value === 'string' ? part.source.value.split('/').pop() : '';
-      const file = part?.type === 'image' && name ? uploadPath(name) : undefined;
+      if (part?.type !== 'image') continue;
+      const name = part.source?.value?.split('/').pop();
+      const file = name ? uploadPath(name) : undefined;
       if (file) images.push({type: 'image', data: readFileSync(file).toString('base64'), mimeType: part.source.mimeType || 'image/png'});
     }
     return images;

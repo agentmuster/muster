@@ -4,9 +4,30 @@ Muster is a self-hosted workspace for coding agents. Search your Claude Code, Co
 
 [Website](https://agentmuster.io) · [Mac app](docs/desktop.md) · [User guide](docs/guide.md) · [Modules](https://github.com/agentmuster/muster-modules) · [License](#license)
 
+## Try Wave 2
+
+[Watch the sample review](docs/images/muster-sample.mp4) · [Try the interactive Mac preview](docs/desktop.md#try-the-offline-preview) · [Build the Mac test image](docs/install.md#managed-mac-test-build) · [Developer installer](#install-the-local-service)
+
+Find the mapping decision that explains 64 missing accounts, inspect the fix and decide whether to touch staging. The walkthrough uses fictional data, simulated tests and a disabled automation. No provider account is needed for the preview. The managed Mac build is unsigned and available to build locally. There is no signed Wave 2 download yet.
+
+With this branch running locally, [open the browser sample](http://127.0.0.1:47831/?sample=1&thread=1) without signing in. Use **Reset & replay** to start over. For a recording, use a fresh offline preview and leave your own files and identifying text out of the demo.
+
+## Start your first task
+
+Open the [managed Mac build](docs/install.md#managed-mac-test-build) and choose **Set up my workspace** → **Set up automatically**. The app includes Node, Python, the terminal, Pi and its extensions. No existing Pi account or Terminal setup is needed to browse history. You can also **Explore a sample workspace** offline.
+
+In the workspace wizard, choose **Use existing work** to bring in sessions or **Start fresh** to go straight from accounts to a new task. Add sessions later through **History → Add history**. Use **⌘B** to show the Mac sidebar.
+
+1. Connect ChatGPT for Codex, Claude Code, OpenRouter or another Pi provider. Pick a model and optionally send a short test. You can skip this for local search.
+2. If importing, choose history sources and a date range. The default is 90 days. Confirm the repository if you opened its parent folder.
+3. Choose **Build local search only** or expand **Learn from corrections · optional** and choose **Build search and learn**. Learning can send selected content to your model and use quota.
+4. Select a recent task, check the folder and model, then **Open draft in Muster**. Review it before you send. Find it again in **My work**.
+
+See [how to pick up earlier work](docs/guide.md#choose-what-to-share) for what each action sends, and how to change your choices.
+
 ## Install the local service
 
-The web app and the Mac app share one service. You need macOS, Git, Node.js 22.23 or later, Python 3.9 or later and [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) signed in to a model provider. Linux is untested.
+The web and Mac apps share one service. The developer source installer requires Git, Node.js 22.23 or later with npm, and Python 3.9 or later with venv. This branch installs its own Pi. Linux is untested. The hosted command follows the released branch. For the changes in this checkout, use the [local build instructions](docs/install.md).
 
 ```sh
 curl -fsSL https://agentmuster.io/install.sh | bash
@@ -18,9 +39,10 @@ To run the service from a checkout, follow the [manual setup instructions](docs/
 
 ## Run the Mac app
 
-From the repository root, install the desktop dependencies once. If you used the installer, the repository root is `~/.muster`.
+From the repository root, install both sets of dependencies once. If you used the installer, the repository root is `~/.muster`.
 
 ```sh
+npm ci
 cd desktop
 npm ci
 ./node_modules/.bin/install-electron
@@ -33,7 +55,7 @@ Choose a command from the same `desktop/` directory.
 | `npm run preview` | An offline workspace with sample threads that reset when you quit | Optional |
 | `npm start` | Your threads, session history and inbox | Required |
 
-Press **⌘K** to search sessions or open **Review changes** to see the diff beside a conversation. The menu bar shows how many threads need your input. See the [Mac guide](docs/desktop.md) for packaging, shortcuts and connection settings.
+Press **⌘K** to search sessions or open **Review changes** to see the diff beside a conversation. Drag the divider to resize the inspector. While a reply runs, queue follow-ups, send one immediately or remove it. The menu bar shows how many threads need your input. See the [Mac guide](docs/desktop.md) for packaging, shortcuts and connection settings.
 
 <picture>
   <source srcset="docs/images/overview.webp" media="(prefers-reduced-motion: reduce)">
@@ -98,7 +120,7 @@ The service listens on `127.0.0.1`. Keep the port private. Follow the [remote ac
 
 <table>
 <tr>
-<td width="25%" valign="top"><img src="docs/images/history.webp" alt="History search"><br><b>Every session, searchable.</b> Claude Code, Codex and Pi history in one local index. Continue, split or start fresh with context.</td>
+<td width="25%" valign="top"><img src="docs/images/history.webp" alt="History search"><br><b>Every session, searchable.</b> Claude Code, Codex and Pi history in one local index. Resume Pi, continue in Muster or start a related task.</td>
 <td width="25%" valign="top"><img src="docs/images/inbox.webp" alt="The Inbox"><br><b>The Inbox.</b> Requests from Teams, email, meetings and tickets, sorted by the Dispatcher. Start a session from any of them.</td>
 <td width="25%" valign="top"><img src="docs/images/review.webp" alt="Pull request review"><br><b>Review and merge PRs.</b> Read the agent's diff, sign off and merge without leaving the thread.</td>
 <td width="25%" valign="top"><img src="docs/images/thread.webp" alt="A Pi thread"><br><b>Pi threads on any screen.</b> Runs keep going when you close the tab. Queue the next message while it works.</td>

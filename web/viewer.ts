@@ -16,10 +16,14 @@ root.innerHTML = `
   <div id="stuck" hidden>
     <span id="stuck-text"></span>
     <button type="button" id="close-tab">Close tab</button>
+    <span id="close-question" hidden>Unsaved work will be lost.
+      <button type="button" id="keep-tab">Cancel</button>
+      <button type="button" id="discard-tab">Close this tab</button>
+    </span>
   </div>
   <div id="screen" tabindex="0" aria-label="Remote browser page. Click to focus, then type.">
     <img id="frame" draggable="false" alt="Live desktop BrowserOS page"/>
-    <form id="dialog" hidden role="alertdialog" aria-labelledby="dialog-kind" aria-describedby="dialog-message">
+    <div id="dialog" hidden role="alertdialog" aria-labelledby="dialog-kind" aria-describedby="dialog-message">
       <strong id="dialog-kind"></strong>
       <p id="dialog-message"></p>
       <input id="dialog-text" aria-label="Answer for the page" autocomplete="off" hidden/>
@@ -27,16 +31,16 @@ root.innerHTML = `
         <button type="button" id="dialog-cancel">Cancel</button>
         <button id="dialog-ok">OK</button>
       </div>
-    </form>
+    </div>
   </div>
-  <form id="typing">
+  <div id="typing" role="group" aria-label="Remote input">
     <input id="text" type="password" autocomplete="off" placeholder="Mobile keyboard: type here, then Send"
       aria-label="Text to send directly to focused browser field"/>
-    <button>Send text</button>
+    <button id="send-text" type="button">Send text</button>
     <button type="button" id="tab">Tab</button>
     <button type="button" id="enter">Enter</button>
     <button type="button" id="back">⌫</button>
-  </form>`;
+  </div>`;
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const tabs = el<HTMLSelectElement>('tabs');
@@ -44,7 +48,7 @@ const url = el<HTMLInputElement>('url');
 const screen = el<HTMLDivElement>('screen');
 const img = el<HTMLImageElement>('frame');
 const notice = el<HTMLDivElement>('notice');
-const dialogBox = el<HTMLFormElement>('dialog');
+const dialogBox = el<HTMLDivElement>('dialog');
 const dialogText = el<HTMLInputElement>('dialog-text');
 const stuck = el<HTMLDivElement>('stuck');
 
@@ -68,8 +72,18 @@ function showDialog(dialog: PageDialog | null) {
   notice.textContent = 'The page is waiting for an answer to this dialog. Nothing else works on it until then.';
   (dialogText.hidden ? el('dialog-ok') : dialogText).focus();
 }
-dialogBox.onsubmit = event => {
-  event.preventDefault();
+// The embedded viewer deliberately disallows form submissions and native modal dialogs.
+// Handle explicit controls locally and never forward prompt input to the page behind it.
+for (const event of ['pointerdown', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'wheel']) {
+  dialogBox.addEventListener(event, e => e.stopPropagation());
+}
+dialogBox.onkeydown = event => {
+  event.stopPropagation();
+  if (event.isComposing) return;
+  if (event.key === 'Escape' && !el('dialog-cancel').hidden) el('dialog-cancel').click();
+  if (event.key === 'Enter' && event.target === dialogText) el('dialog-ok').click();
+};
+el('dialog-ok').onclick = () => {
   send({type: 'dialog', accept: true, text: dialogText.value});
   dialogBox.hidden = true;
 };
@@ -77,8 +91,23 @@ el('dialog-cancel').onclick = () => {
   send({type: 'dialog', accept: false});
   dialogBox.hidden = true;
 };
+const closeQuestion = el('close-question');
+let closing = '';
+function cancelClose() {
+  closing = '';
+  closeQuestion.hidden = true;
+  el('close-tab').hidden = false;
+}
 el('close-tab').onclick = () => {
-  if (!confirm('Close this tab in BrowserOS? Anything unsaved on it is lost.')) return;
+  closing = selected;
+  el('close-tab').hidden = true;
+  closeQuestion.hidden = false;
+  el('keep-tab').focus();
+};
+el('keep-tab').onclick = cancelClose;
+el('discard-tab').onclick = () => {
+  if (!closing || closing !== selected) return cancelClose();
+  cancelClose();
   send({type: 'close'});
   stuck.hidden = true;
 };
@@ -243,6 +272,7 @@ function onMessage(event: MessageEvent) {
     notice.textContent = 'Tab closed. Choose another tab.';
   }
   if (m.type === 'attached') {
+    cancelClose();
     stuck.hidden = true;
     showSelected(m.target);
     if (!haveFrame) notice.textContent = 'Loading the page picture…';
@@ -259,6 +289,7 @@ function onMessage(event: MessageEvent) {
 connect();
 
 tabs.onchange = () => {
+  cancelClose();
   selected = tabs.value;
   if (!selected) return;
   dialogBox.hidden = true;
@@ -520,8 +551,10 @@ document.addEventListener('paste', event => {
   sendText(text);
 });
 
-el<HTMLFormElement>('typing').onsubmit = event => {
-  event.preventDefault();
+el<HTMLInputElement>('text').onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing) el('send-text').click();
+};
+el('send-text').onclick = () => {
   const input = el<HTMLInputElement>('text');
   if (input.value) {
     sendText(input.value);

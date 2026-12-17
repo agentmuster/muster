@@ -2,10 +2,11 @@
 // starts waiting, Muster in its own window, and start/restart for the Muster service. It talks to the Muster
 // already running on this computer; it doesn't run one itself.
 import {app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray} from 'electron';
+import {managedHost} from './managed-host.mjs';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {desktopAsset, locate, MusterClient, newlyWaiting, running} from './muster.mjs';
+import {desktopAsset, serviceRequest, locate, MusterClient, newlyWaiting, running} from './muster.mjs';
 
 const ASSETS = path.join(import.meta.dirname, 'assets');
 const INSTALL_URL = 'https://agentmuster.io/#install';
@@ -13,7 +14,9 @@ const POLL_MS = 5000;
 const previewMode = process.argv.includes('--preview') || existsSync(path.join(import.meta.dirname, 'PREVIEW'));
 const preview = previewMode ? (await import('./preview.mjs')).createPreview() : null;
 if (preview) {
-  const profile = path.join(app.getPath('appData'), 'Muster Preview');
+  const profile = app.commandLine.hasSwitch('user-data-dir')
+    ? app.getPath('userData')
+    : path.join(app.getPath('appData'), 'Muster Preview');
   mkdirSync(profile, {recursive: true});
   app.setPath('userData', profile);
 }
@@ -23,6 +26,21 @@ const settingsFile = path.join(app.getPath('userData'), 'settings.json');
 
 let tray;
 let window;
+const managed = preview
+  ? null
+  : managedHost({
+      app,
+      dialog,
+      where,
+      client,
+      reload: async (action) => {
+        if (window && !window.isDestroyed()) {
+          if (action === 'uninstall') window.close();
+          else window.webContents.reload();
+        }
+        await poll();
+      },
+    });
 let state = {up: false, error: '', threads: [], waiting: []};
 let seen = null;
 let settings = {notifications: true};
@@ -73,8 +91,7 @@ async function restartService() {
   const result = serviceLoaded()
     ? launchctl('kickstart', '-k', `${domain()}/${where.serviceLabel}`)
     : launchctl('bootstrap', domain(), where.plist);
-  if (result.status !== 0)
-    dialog.showErrorBox('Muster', `Couldn't start Muster: ${(result.stderr || '').trim() || 'launchctl failed'}`);
+  if (result.status !== 0) dialog.showErrorBox('Muster', `Couldn't start Muster: ${(result.stderr || '').trim() || 'launchctl failed'}`);
   setTimeout(poll, 2000);
 }
 
@@ -89,7 +106,13 @@ function mountWorkspace() {
   ses.protocol.handle(new URL(where.url).protocol.slice(0, -1), (request) => {
     const asset = desktopAsset(where.url, request);
     if (!asset && preview) return preview.respond(request);
-    if (!asset) return ses.fetch(request, {bypassCustomProtocolHandlers: true});
+    if (!asset) {
+      const url = new URL(request.url);
+      if (url.origin === where.url && url.pathname.startsWith('/api/') && !client.token)
+        return Response.json({error: 'Waiting for the local service to sign in.'}, {status: 503});
+      if (url.origin !== where.url) return new Response(null, {status: 403});
+      return ses.fetch(serviceRequest(where.url, request), {bypassCustomProtocolHandlers: true});
+    }
     const [file, type] = asset;
     return new Response(readFileSync(path.join(import.meta.dirname, file)), {
       headers: {
@@ -198,6 +221,7 @@ async function poll() {
     return;
   }
   const up = await client.health();
+  if (!up) client.token = undefined;
   let error = '';
   let threads = [];
   if (up) {
@@ -245,6 +269,8 @@ function render() {
   } else if (!preview && !state.up) {
     items.push({label: 'Install Muster…', click: () => void shell.openExternal(INSTALL_URL)});
   }
+  if (!preview && state.up) items.push({label: 'Open original workspace in browser', click: () => void shell.openExternal(where.url)});
+  items.push(...(managed?.menu() || []));
   items.push({type: 'separator'});
   items.push({
     label: 'Notifications',
@@ -272,13 +298,36 @@ function render() {
   tray.setContextMenu(Menu.buildFromTemplate(items));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   app.dock?.hide();
   mountWorkspace();
+  ipcMain.handle('muster:switch-mode', async (event, sample) => {
+    if (
+      !window ||
+      event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame ||
+      typeof sample !== 'boolean' ||
+      sample === previewMode
+    )
+      return;
+    const url = new URL(event.senderFrame.url);
+    if (url.origin !== where.url || url.pathname !== '/__muster/') return;
+    const result = await dialog.showMessageBox(window, {
+      message: sample ? 'Switch to sample data?' : 'Leave sample data?',
+      detail: 'Muster will reopen. Unsaved drafts in this window will be discarded. Running jobs stay on the local service.',
+      buttons: ['Reopen Muster', 'Cancel'],
+      cancelId: 1,
+      defaultId: 1,
+    });
+    if (result.response !== 0) return;
+    const args = process.argv.slice(1).filter((arg) => !['--preview', '--live'].includes(arg));
+    args.push(sample ? '--preview' : '--live');
+    app.relaunch({args});
+    app.quit();
+  });
   ipcMain.handle('muster:choose-directory', async (event) => {
     // A viewer, file preview, or secondary window must never trigger a native picker.
-    if (preview || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
-      return;
+    if (preview || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
     const url = new URL(event.senderFrame.url);
     if (url.origin !== where.url || url.pathname !== '/__muster/') return;
     const {canceled, filePaths} = await dialog.showOpenDialog(window, {
@@ -287,6 +336,12 @@ app.whenReady().then(() => {
       buttonLabel: 'Choose',
     });
     return canceled ? undefined : filePaths[0];
+  });
+  ipcMain.handle('muster:pi-login', async (event) => {
+    if (preview || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
+    const url = new URL(event.senderFrame.url);
+    if (url.origin !== where.url || url.pathname !== '/__muster/') return false;
+    return managed.openPi();
   });
   // The usual app menu, so copy, paste, reload and close work in the window.
   Menu.setApplicationMenu(
@@ -313,10 +368,12 @@ app.whenReady().then(() => {
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   render();
+  const login = !preview && app.getLoginItemSettings().wasOpenedAtLogin;
+  const ready = login || !managed || (await managed.begin());
   void poll();
   setInterval(() => void poll(), POLL_MS);
   // Opened by hand, show Muster; started at login, stay in the menu bar.
-  if (preview || !app.getLoginItemSettings().wasOpenedAtLogin) openWindow();
+  if (!login && ready) openWindow();
 });
 // Opening the app again (Finder, Spotlight or the Dock) shows the window.
 app.on('activate', () => openWindow());

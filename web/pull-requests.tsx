@@ -8,7 +8,7 @@ const DiffView = lazy(() => import('./diff-view'));
 
 type Api = (url: string, body?: unknown) => Promise<any>;
 type Review = {source: string; destination: string; fingerprint: string; at: number};
-type Pr = {key: string; url: string; module: string; moduleName: string; configured: boolean; repository: string; number: string; review?: Review};
+type Pr = {simulated?: boolean; key: string; url: string; module: string; moduleName: string; configured: boolean; repository: string; number: string; review?: Review};
 type Data = {providers: {module: string; name: string; configured: boolean}[]; prs: Pr[]};
 type Snapshot = {
   title: string;
@@ -208,9 +208,13 @@ function PrCard(props: {pr: Pr; root: string; api: Api; configured: boolean; ref
         <span className="pr-title">
           {pr.repository} #{pr.number}
         </span>
-        <a className="pr-source" href={pr.url} target="_blank" rel="noopener">
-          Open on {hostOf(pr.url)} ↗
-        </a>
+        {pr.simulated ? (
+          <span className="muted">Simulated review</span>
+        ) : (
+          <a className="pr-source" href={pr.url} target="_blank" rel="noopener">
+            Open on {hostOf(pr.url)} ↗
+          </a>
+        )}
       </div>
       {snap && (
         <>

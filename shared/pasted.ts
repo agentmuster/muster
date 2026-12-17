@@ -34,8 +34,8 @@ export function pastedTitle(text: string) {
     .trim();
 }
 
-/** A split thread is named after its source, marked at the end; older ones began with "Split · ". */
+/** Keep the source title and normalize both older markers when continuing a task. */
 export function splitTitle(title: string) {
-  const base = title.replace(/^Split · /, '').replace(/ \(Split\)$/, '');
-  return `${base} (Split)`;
+  const base = title.replace(/^Split · /, '').replace(/ \((?:Split|Continued)\)$/, '');
+  return `${base} (Continued)`;
 }

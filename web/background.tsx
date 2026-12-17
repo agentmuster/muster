@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import {createPortal} from 'react-dom';
+import {usePanelHost,useIsModal} from './inspector';
 
 // Subagents and workflows the agent started in the background: a count in the thread header and above the
 // message box, and a panel listing each one, with its task, progress and the end of its output.
@@ -184,6 +184,8 @@ function DetailView(props: {threadId: string; item: BackgroundItem; api: Api}) {
 
 /** The panel: every background run of this thread, and one run's details. */
 export function BackgroundPanel(props: {threadId: string; api: Api; close: () => void; report: (e: any) => void}) {
+  const host = usePanelHost();
+  const modal = useIsModal();
   const [data, setData] = useState<{items: BackgroundItem[]; alive: boolean} | null>(null);
   const [open, setOpen] = useState<BackgroundItem | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -216,9 +218,9 @@ export function BackgroundPanel(props: {threadId: string; api: Api; close: () =>
       setStopping(false);
     }
   };
-  return createPortal(
+  return host(
     <div className="modal-backdrop" onClick={props.close}>
-      <section className="preview files-panel background-panel" role="dialog" aria-modal="true" aria-label="Background work" onClick={e => e.stopPropagation()}>
+      <section className="preview files-panel background-panel" role="dialog" aria-modal={modal} aria-label="Background work" onClick={e => e.stopPropagation()}>
         <header>
           {open ? (
             <button className="quiet" onClick={() => setOpen(null)}>
@@ -259,6 +261,5 @@ export function BackgroundPanel(props: {threadId: string; api: Api; close: () =>
         )}
       </section>
     </div>,
-    document.body,
   );
 }

@@ -79,7 +79,7 @@ async function enrich(raw: any[]): Promise<FinderMatch[]> {
       } catch {
         cwdAllowed = false;
       }
-      const canContinue = row.engine === 'pi' && !row.sidechain && existsSync(row.path);
+      const canContinue = row.engine === 'pi' && !row.sidechain && !row.limited && existsSync(row.path);
       const action = ['continue', 'split', 'new'].includes(match.action) ? match.action : 'new';
       return {
         id: match.id,
