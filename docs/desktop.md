@@ -2,6 +2,12 @@
 
 Muster for Mac opens a two-pane workspace with an optional inspector for reviewing a thread's changes. The Mac client uses the same local service, session index and Pi jobs as the web app. The [managed test build](install.md#managed-mac-test-build) can set up the service. With a source checkout, install the [local service](install.md#source-installer) separately. If it is offline, the window retries automatically.
 
+## Set up your own workspace
+
+Open the [managed Mac build](install.md#managed-mac-test-build) and choose **Set up my workspace**. For a clean Mac choose **Set up automatically**. When upgrading a recognized older service, finish your current runs before choosing **Migrate**. The service keeps your existing workspace and saves a backup. An unknown process on the port blocks installation.
+
+Follow the [first-task guide](guide.md#choose-what-to-share). If you already have a workspace, open **App menu → Workspace setup**. Use **My work** to return to threads you have started. Closing the window leaves the menu bar app running. Choose **Quit** from the menu bar to exit the desktop app.
+
 ## Try the offline preview
 
 From the repository root, run the following in Terminal. Install both sets of dependencies. Both renderers use the root packages. The Electron version should print `v45.5.0`.
@@ -56,10 +62,10 @@ Drag Muster to Applications and open it. Intel compatibility has not been verifi
 
 ## Workspace
 
-- **Threads** groups work by Needs you, Running and Recent. Filter by project or press ⌘B to hide the sidebar. Follow live replies, answer questions and queue follow-ups. Closing the window leaves the service and jobs running.
+- **My work** groups threads by Needs you, Running and Recent. Filter by project or press ⌘B to hide the sidebar. Follow live replies, answer questions and queue follow-ups. Closing the window leaves the service and jobs running.
 - **Queue** shows follow-ups above the composer. Choose **⚡ Send now** to steer the agent after its current step, or **×** to remove a waiting message. After a stop or failure, **Resume queue** runs eligible messages in order. Individual Inbox holds still need your decision.
 - **Review changes** opens file diffs next to the conversation, or over it in narrow windows. Drag the divider or focus it and use the left and right arrow keys. Home and End select the minimum and maximum widths. The app remembers your width when you close the inspector. Activity shows tool results. Pull requests uses the same provider modules, review checks and merge confirmations as the web app.
-- **History** searches indexed sessions with ⌘K. Continue writes to the original Pi session. Split forks a Pi session or imports a Claude Code or Codex conversation. New with context adds the session to a draft.
+- **History** searches indexed sessions with ⌘K. Resume original appends to an eligible Pi session. Continue in Muster opens a separate thread. Start related task retrieves relevant excerpts on send.
 - **New thread** opens with ⌘N. Choose a working folder with the folder button, select a model and attach images. Add up to six earlier sessions. Find sessions uses Pi to rank matches. ⌘Enter searches with Pi. Start now sends a task without sources. With selected sources, review the draft in the new thread and choose Send.
 - **Inbox** opens messages, grouping context and request actions in the inspector. Prepare or Act links the request and puts an editable draft in the composer. Review it before sending. Prepare and Act are instructions to Pi, not sandbox permissions.
 - **Workspace menu** opens Modules and MCP connections. Learnings and Automations are visible below the thread list. Use the terminal button or Ctrl+backtick for a docked shell.
