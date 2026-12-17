@@ -72,7 +72,23 @@ function https(url: string) {
   if (value.protocol !== 'https:' || value.username || value.password) throw Error('Invalid authorization URL');
   return value.href;
 }
-let checks: Promise<{python: string; terminal: boolean}> | undefined;
+type Checks = {python: string; terminal: boolean; checking: boolean};
+let checks: Checks | undefined;
+// Loading the bundled search libraries on first launch can take several seconds.
+// Keep the poll and sign-in endpoints responsive while a single probe runs.
+function dependencyStatus() {
+  if (!checks) {
+    const pending: Checks = {python: '', terminal: false, checking: true};
+    checks = pending;
+    void checkDependencies().then(
+      result => Object.assign(pending, result, {checking: false}),
+      () => {
+        pending.checking = false;
+      },
+    );
+  }
+  return checks;
+}
 async function checkDependencies() {
   const python = execute(
     process.env.PYTHON || 'python3',
@@ -93,7 +109,7 @@ async function checkDependencies() {
 }
 export async function runtimeStatus(owner: string) {
   const record = installed(DATA);
-  const dependencies = await (checks ??= checkDependencies());
+  const dependencies = dependencyStatus();
   checkLoginDeadline();
   const active = login?.owner === owner ? login : undefined;
   return {
@@ -245,7 +261,7 @@ export async function connectionAction(owner: string, body: any) {
     if (!installing) {
       installing = true;
       failure = '';
-      checks = undefined;
+      if (!checks?.checking) checks = undefined;
       void preparePi(DATA, msg => (progress = msg), body.offline === true)
         .then(result => {
           activatePi(result.bin);

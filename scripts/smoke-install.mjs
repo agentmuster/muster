@@ -87,11 +87,17 @@ async function verifyInstall() {
   };
   // Verify the actual archived service on the stripped-down launch agent PATH.
   // No network access, source-tree dependencies, account or npm installation is needed here.
+  // The first poll must return before the bundled scientific libraries finish
+  // loading, under the same five-second deadline as every other desktop call.
+  const started = performance.now();
+  const initial = (await client.get('/setup/progress')).runtime;
+  assert.equal(initial.checking, true);
+  console.log('First setup progress returned in', Math.round(performance.now() - started), 'ms with dependency checks in progress');
   await post('/setup/connection', {action: 'install', offline: true});
   let runtime;
   for (let i = 0; i < 360; i++) {
     runtime = (await client.get('/setup/progress')).runtime;
-    if (!runtime.installing) break;
+    if (!runtime.installing && !runtime.checking) break;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   assert.equal(runtime.failure, '');

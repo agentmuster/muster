@@ -8,6 +8,14 @@
 
 ## Implementation log
 
+### 17 December 2026 · First setup response
+
+On a cold launch two diagnostic reads exceeded the desktop client’s five-second deadline while Python loaded the search libraries. [Setup progress](../server/connections.ts) now starts a single background check, immediately reports **Checking…**, and keeps login and progress requests available. Python still imports the search libraries and the native terminal still launches a child before either check can pass. The [regression test](../test/setup-progress.test.ts) blocks a simulated cold check until two clients have received progress. The [managed installer test](../scripts/smoke-install.mjs) measured 10 ms to the first status response on this Mac and verified the final results separately.
+
+One earlier live migration check exceeded the same deadline during a run that included two macOS sleep periods. The logs establish overlap only. Two separate reruns returned the expected first search result in 4,605 and 4,254 ms. The subsequent complete recovery build passed all nine stages and returned the same result in 1,873 ms. No client timeout was increased.
+
+**Latest verification.** The rebuilt Apple silicon image and embedded service passed integrity checks. All nine stages of the [post-build run](../scripts/verify-onboarding.sh) passed sequentially without a retry, including 195 Node tests, 27 Python tests and both migration paths. The first search took 1,976 ms after a stopped migration and 1,884 ms after a running migration. These runs used local fixtures. An isolated desktop profile is ready for live subscription approval. A fresh macOS installation remains a separate acceptance test.
+
 ### 17 December 2026 · Recovering an interrupted sign-in
 
 A second desktop login replaces the previous desktop session. During live testing a diagnostic client also used desktop sign-in. That could revoke the visible window’s session while leaving Pi’s pending request locked to its former owner. Use a separate authenticated web session for monitoring. The service now aborts a request immediately when its session is revoked. A different live session sees only the time remaining, never the original prompt, code or authorization link. It can start again when the first request ends. Setup checks the five-minute deadline after the computer wakes, even when the provider ignores cancellation.

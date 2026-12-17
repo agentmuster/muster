@@ -32,6 +32,7 @@ type Runtime = {
   node: string;
   python: string;
   terminal: boolean;
+  checking?: boolean;
   versions?: Record<string, string>;
   installing: boolean;
   progress: string;
@@ -351,11 +352,11 @@ export function Setup({status, api, editing, cancel, done}: Props) {
           <>
             <div className="setup-row">
               <span>Python and local search</span>
-              <b>{runtime?.python || (!runtime ? 'Checking…' : 'Needs attention')}</b>
+              <b>{runtime?.python || (!runtime || runtime.checking ? 'Checking…' : 'Needs attention')}</b>
             </div>
             <div className="setup-row">
               <span>Native terminal</span>
-              <b>{runtime?.terminal ? 'Verified' : !runtime ? 'Checking…' : 'Needs attention'}</b>
+              <b>{runtime?.terminal ? 'Verified' : !runtime || runtime.checking ? 'Checking…' : 'Needs attention'}</b>
             </div>
             {Object.entries(tools).map(([key, name]) => (
               <div className="setup-row" key={key}>
@@ -375,6 +376,10 @@ export function Setup({status, api, editing, cancel, done}: Props) {
           : runtime?.remote
             ? 'Finish installation on the computer running Muster.'
             : runtime?.failure ||
+              (runtime?.checking && !runtime.installing ? 'Checking Python, local search and the terminal…' : '') ||
+              (!runtime?.checking && runtime?.versions && (!runtime.python || !runtime.terminal)
+                ? 'Some local tools need attention. Check for updates to try again.'
+                : '') ||
               runtime?.progress ||
               (runtime?.fallback
                 ? 'Using a previously verified or bundled version. Check for updates when you are online.'
@@ -382,7 +387,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
                   ? 'Installed and verified.'
                   : 'Checking dependencies…')}
       </p>
-      {runtime?.installing && <progress aria-label="Installing dependencies" />}
+      {(runtime?.checking || runtime?.installing) && <progress aria-label="Checking and installing dependencies" />}
       {runtime?.external && <button onClick={() => void run(() => connection('install'))}>Install managed Pi</button>}
       {(runtime?.versions || runtime?.external) && (
         <button className="primary" disabled={busy || runtime.installing} onClick={() => step('provider')}>
