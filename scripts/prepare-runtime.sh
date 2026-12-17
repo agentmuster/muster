@@ -19,4 +19,4 @@ esac
 uv python install --install-dir "$out/cpython" --no-bin 3.12.16
 mv "$out/cpython/cpython-3.12.16-macos-$python_arch-none" "$out/python"
 uv pip install --python "$out/python/bin/python3" --break-system-packages -r requirements.txt
-npm install --prefix "$out/tools" --save-exact --no-audit --no-fund @earendil-works/pi-coding-agent@1.5.2
+npm install --prefix "$out/tools" --save-exact --no-audit --no-fund --ignore-scripts @earendil-works/pi-coding-agent@latest pi-subagents@latest @quintinshaw/pi-dynamic-workflows@latest pi-claude-bridge@latest npm@11

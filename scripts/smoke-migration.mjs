@@ -108,7 +108,7 @@ export async function migrateSource({home, where, life, options, client}) {
   }
   // The stopped source installer leaves its definition and checkout in place.
   mkdirSync(path.dirname(where.plist), {recursive: true});
-  const legacy =
+  let legacy =
     '<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>' +
     where.serviceLabel +
     '</string><key>ProgramArguments</key><array><string>' +
@@ -116,10 +116,35 @@ export async function migrateSource({home, where, life, options, client}) {
     '</string><string>--import</string><string>tsx</string><string>server/index.ts</string></array><key>WorkingDirectory</key><string>' +
     dir +
     '</string></dict></plist>';
+  const live = process.argv.includes('--live-legacy');
+  if (live) {
+    assert.match(where.serviceLabel, /^io\.agentmuster\.fixture\./);
+    const xml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const variables = Object.entries(env)
+      .map(([k, v]) => '<key>' + xml(k) + '</key><string>' + xml(v) + '</string>')
+      .join('');
+    legacy = legacy.replace(
+      '</dict></plist>',
+      '<key>RunAtLoad</key><true/><key>EnvironmentVariables</key><dict>' + variables + '</dict></dict></plist>',
+    );
+  }
   writeFileSync(where.plist, legacy);
+  if (live) {
+    execFileSync('/bin/launchctl', ['bootstrap', 'gui/' + process.getuid(), where.plist]);
+    for (let n = 0; n < 160; n++) {
+      if ((await life.inspect()).liveLegacy) break;
+      await delay(150);
+    }
+    assert.equal((await life.inspect()).liveLegacy, true);
+    await assert.rejects(life.apply('install', {...options, migrate: true}), /Confirm stopping/);
+    console.log('Verified ownership of the legacy listener and refused automatic interruption.');
+  }
   assert.ok((await life.inspect()).legacy);
-  await assert.rejects(life.apply('install', options), /explicitly migrate/);
-  await life.apply('install', {...options, migrate: true});
+  await assert.rejects(life.apply('install', options), live ? /Port in use/ : /explicitly migrate/);
+  await life.apply('install', {...options, migrate: true, force: live});
+  const backup = life.current().backup;
+  assert.equal(readFileSync(path.join(backup, 'original.plist'), 'utf8'), legacy);
+  assert.ok(existsSync(path.join(backup, 'data', 'threads', thread.id + '.json')));
   assert.ok(await client.health());
   await client.signIn();
   const setup = (await client.get('/status')).setup;

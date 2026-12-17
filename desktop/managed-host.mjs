@@ -27,25 +27,30 @@ export function managedHost({app, dialog, where, client, reload}) {
       let migrate = false,
         managedPi = false,
         force = false;
-      if (info.legacy && action === 'install' && !info.occupied) {
+      if (info.legacy && action === 'install' && (!info.occupied || info.liveLegacy)) {
         const {response} = await dialog.showMessageBox({
-          message: 'Migrate the stopped source installation?',
-          detail: 'Reuse its data, port and environment settings. Keep the checkout and save its previous login service for removal.',
+          message: 'Upgrade your existing Muster workspace?',
+          detail:
+            (info.liveLegacy
+              ? 'This will stop the older service, including any active tasks. Finish your work before continuing. '
+              : '') +
+            'Muster will back up your workspace and login service, keep your checkout and restore the old service if verification fails.',
           buttons: ['Migrate', 'Cancel'],
           cancelId: 1,
           defaultId: 1,
         });
         if (response !== 0) return false;
         migrate = true;
+        force = info.liveLegacy;
       }
       if (action === 'install') {
         const {response} = await dialog.showMessageBox({
-          message: 'Set up the local service?',
+          message: 'Prepare your workspace',
           detail:
-            'Use the private Node and Python runtimes. Choose bundled Pi or keep your existing Pi installation. You can browse history without signing in to a provider.',
-          buttons: ['Use bundled Pi', 'Use existing Pi', 'Cancel'],
+            'Muster includes private Node, Python and Pi runtimes. Setup will check for the latest Pi and connect your accounts. Your existing tools stay installed.',
+          buttons: ['Set up automatically', 'Use existing Pi', 'Cancel'],
           cancelId: 2,
-          defaultId: 1,
+          defaultId: 0,
         });
         if (response === 2) return false;
         managedPi = response === 0;

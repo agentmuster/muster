@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Installs or updates Muster:  curl -fsSL https://agentmuster.io/install.sh | bash
 #
-# It checks for git, Node, Python and Pi first and tells you how to install anything missing; it never installs
-# them itself. Then it puts Muster in ~/.muster, builds it, sets up a Python virtual environment, links the
+# Checks source build tools, installs Pi and extensions privately, then builds Muster in ~/.muster,
+# sets up a Python virtual environment, links the
 # agentmuster command into ~/.local/bin and starts Muster as a login service (launchd on macOS, a systemd user
 # service on Linux). Running it again updates an existing install.
 #
@@ -115,13 +115,7 @@ main() {
     missing+=("a C++ compiler and make, to build the terminal's node-pty: sudo apt install build-essential")
   fi
 
-  local pi="${PI_BIN:-}"
-  [ -n "$pi" ] || pi="$(command -v pi 2>/dev/null || true)"
-  if [ -n "$pi" ] && [ -x "$pi" ]; then
-    printf '  pi       %s\n' "$("$pi" --version 2>/dev/null | head -n 1 || echo found)"
-  else
-    missing+=("Pi, the coding agent Muster runs: npm install -g @earendil-works/pi-coding-agent   then run pi and use /login")
-  fi
+  local pi=""
 
   if [ ${#missing[@]} -gt 0 ]; then
     printf '\n%sInstall these first, then run this installer again:%s\n' "$bold" "$reset"
@@ -176,6 +170,8 @@ main() {
   cd "$dir"
   step "Installing Node packages (a minute or two the first time)"
   quiet npm ci --no-audit --no-fund
+  step "Installing and verifying Pi, Subagents, Workflows and Claude Bridge"
+  pi="$(MUSTER_DATA_DIR="$data" node --import tsx server/pi-install.ts)" || fail "Pi setup failed. Retry to keep the previous version."
   step "Building the web app"
   quiet npm run build
 
@@ -295,15 +291,13 @@ UNIT
     printf '  Password    cat %s   (written on first start)\n' "$data/initial-password.txt"
   fi
   printf '  Commands    agentmuster help\n'
-  printf '  Pi tools    pi install %s/pi-session-memory   lets Pi search your sessions in any terminal too\n' "$dir"
+  printf '  Next        Open Workspace setup to connect providers and choose session history.\n'
   printf '  Update      run the same install command again, or: agentmuster update\n'
   case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *) note "$bin_dir isn't on your PATH. Add this to your shell profile: export PATH=\"$bin_dir:\$PATH\"" ;;
   esac
-  if [ ! -s "$HOME/.pi/agent/auth.json" ] && [ -z "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${GEMINI_API_KEY:-}" ]; then
-    note "Pi doesn't look signed in to a model provider yet. Run pi and use /login."
-  fi
+  note "Open Workspace setup to connect AI providers and choose history."
   printf '\n  To use it from your phone, see https://github.com/agentmuster/muster#remote-access\n'
 }
 

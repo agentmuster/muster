@@ -6,5 +6,5 @@ export default {
   ...build,
   files: [...build.files, 'managed/release.json'],
   extraResources: [{from: 'managed/service.tgz', to: 'service.tgz'}],
-  directories: {output: 'release/wave-2'},
+  directories: {output: process.env.MUSTER_BUILD_OUTPUT || 'release/wave-2'},
 };

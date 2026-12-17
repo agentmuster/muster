@@ -1,6 +1,6 @@
 // This module runs in Electron's main process and the CLI. Renderer requests never specify a path or a command.
 import {createHash, randomUUID} from 'node:crypto';
-import {createReadStream, existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, unlinkSync} from 'node:fs';
+import {cpSync, createReadStream, existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, unlinkSync} from 'node:fs';
 import {connect} from 'node:net';
 import {homedir} from 'node:os';
 import {promisify} from 'node:util';
@@ -74,6 +74,8 @@ export function servicePlan({home, where, folder, installDir, managedPi}) {
     PYTHONDONTWRITEBYTECODE: '1',
     MUSTER_DATA_DIR: where.dataDir,
     PYTHON: path.join(folder, 'python/bin/python3'),
+    ...(managedPi || !installed ? {} : {MUSTER_EXISTING_PI: '1'}),
+    MUSTER_BUNDLED_TOOLS: path.join(folder, 'tools'),
     PI_BIN: managedPi ? path.join(folder, 'tools/node_modules/.bin/pi') : installed || 'pi',
   };
   const log = path.join(where.dataDir, 'logs/app.log');
@@ -106,6 +108,16 @@ function launchAgent(where) {
   const loaded = () => run('print', label).status === 0;
   return {
     loaded,
+    // A matching plist alone does not identify the process listening on this port.
+    ownsPort() {
+      const port = new URL(where.url).port;
+      if (!/^\d+$/.test(port)) return false;
+      const pid = run('print', label).stdout?.match(/^\s*pid = (\d+)$/m)?.[1];
+      if (!pid) return false;
+      const listener = spawnSync('/usr/sbin/lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-Fp'], {encoding: 'utf8', timeout: 5000});
+      const pids = listener.stdout?.split('\n').filter(line => /^p\d+$/.test(line)) || [];
+      return listener.status === 0 && pids.length === 1 && pids[0] === 'p' + pid;
+    },
     async start() {
       if (run('bootstrap', domain, where.plist).status !== 0)
         throw Error('macOS could not load the login service. Check Login Items and retry.');
@@ -179,6 +191,7 @@ export function lifecycle({
       readFileSync(where.plist, 'utf8').includes('<string>server/index.ts</string>') &&
       readFileSync(where.plist, 'utf8').includes(string(installDir)) &&
       existsSync(path.join(installDir, 'server/index.ts'));
+    const liveLegacy = !!(legacy && occupied && loaded && !up && agent.ownsPort?.());
     const jobs = up ? running(await client.get('/threads')).length : null;
     return {
       state,
@@ -188,6 +201,7 @@ export function lifecycle({
       registered,
       owned,
       legacy,
+      liveLegacy,
       jobs,
       version: up ? client.version : null,
       port: new URL(where.url).port,
@@ -219,7 +233,9 @@ export function lifecycle({
       const info = await inspect();
       const old = info.state;
       if (action === 'install' && info.up) return {reused: true, version: client.version};
-      if (info.occupied && !info.up)
+      const migrating = action === 'install' && info.legacy && migrate;
+      if (migrating && info.liveLegacy && !force) throw Error('Confirm stopping the older service before migration.');
+      if (info.occupied && !info.up && !(migrating && info.liveLegacy && force))
         throw Error('Port in use by an unverified or older service. Stop it in its original installer or choose another port.');
       if ((info.registered || info.loaded) && !info.owned && !(info.legacy && migrate && action === 'install'))
         throw Error('Existing login service detected. Use its current installer or explicitly migrate the stopped source install.');
@@ -254,8 +270,18 @@ export function lifecycle({
         if (record && action !== 'rollback') rmSync(versionDir(record.id), {recursive: true, force: true});
         throw Error('Service state changed or a job just started. Wait before restarting.');
       }
+      if (migrating && info.occupied && (!agent.ownsPort?.() || readFileSync(where.plist, 'utf8') !== previous))
+        throw Error('The service changed during migration. Check its status and retry.');
       if (info.loaded) await agent.stop();
+      let backup;
       try {
+        if (migrating) {
+          if (await probe(where.url)) throw Error('Another process is using this port. Migration cancelled.');
+          backup = path.join(root, 'backups', record.id);
+          directory(backup);
+          replace(path.join(backup, 'original.plist'), previous);
+          cpSync(where.dataDir, path.join(backup, 'data'), {recursive: true, verbatimSymlinks: true});
+        }
         if (action === 'uninstall') {
           if (old.original) replace(where.plist, old.original);
           else if (info.owned) unlinkSync(where.plist);
@@ -268,7 +294,13 @@ export function lifecycle({
         await wait(record.version);
         replace(
           stateFile,
-          JSON.stringify({...record, plist: next.plist, previous: prior, original: old?.original || (!old && previous) || null}),
+          JSON.stringify({
+            ...record,
+            backup: backup || old?.backup,
+            plist: next.plist,
+            previous: prior,
+            original: old?.original || (!old && previous) || null,
+          }),
         );
       } catch (error) {
         await agent.stop();
