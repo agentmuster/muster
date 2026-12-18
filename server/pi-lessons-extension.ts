@@ -88,8 +88,26 @@ export function lessonsSection(list: Lesson[]) {
  * Whether a call gets the coach's look before it runs: the kinds of action that are slow to undo or leave this
  * computer. Which advice fits is the coach's judgment; this only decides when a few seconds are worth spending.
  */
+/** A BrowserOS neo MCP call, made through the mcp gateway, the server's namespace tool or a direct tool: its tool and arguments. */
+function neoCall(tool: string, input: any): {name: string; args: any} | undefined {
+  const parse = (value: unknown) => {
+    if (typeof value !== 'string') return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  };
+  if (/^mcp__browseros/i.test(tool)) return {name: String(input?.tool ?? ''), args: parse(input?.args)};
+  if (tool === 'mcp' && /browseros/i.test(`${input?.server ?? ''} ${input?.tool ?? ''}`)) return {name: String(input?.tool ?? ''), args: parse(input?.args)};
+  if (/^browseros[_-]neo[_-]/i.test(tool)) return {name: tool, args: input};
+  return undefined;
+}
+
 export function flagged(tool: string, input: any) {
   if (tool === 'browseros') return ['open', 'navigate'].includes(String(input?.action));
+  const neo = neoCall(tool, input);
+  if (neo) return /(^|[_-])navigate$/.test(neo.name) && typeof neo.args?.url === 'string';
   if (tool === 'bash') return RISKY_BASH.test(commandPart(String(input?.command ?? '')));
   return false;
 }

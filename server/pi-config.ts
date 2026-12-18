@@ -3,11 +3,9 @@ import {chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import {writePrivate} from './account.js';
-import {DATA} from './security.js';
 
 // Managed threads run the owner's normal Pi: same extensions, skills, prompt templates, context
-// files and default model. Two things differ: the BrowserOS neo MCP server is switched off so
-// browser work goes through the app's takeover-aware tool, and the model can be chosen per run.
+// files, MCP servers (BrowserOS neo included) and default model. The model can be chosen per run.
 
 export const PI_BIN = process.env.PI_BIN || 'pi';
 export const AGENT_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi/agent'));
@@ -141,47 +139,15 @@ export async function runOptions(requested: {model?: unknown; thinking?: unknown
   return options;
 }
 
-const MCP_SOURCES = [
-  path.join(os.homedir(), '.config/mcp/mcp.json'),
-  path.join(os.homedir(), '.agents/mcp.json'),
-  path.join(os.homedir(), '.agents/mcp/mcp.json'),
-  path.join(AGENT_DIR, 'mcp.json'),
-];
-
-const flagChecks = new Map<string, {at: number; result: Promise<boolean>}>();
-
 /**
- * Whether the owner's Pi accepts --mcp-config in this folder. The flag comes from the MCP adapter extension, which
- * not every setup has, and Pi refuses to start with an option it doesn't know. `pi --help` lists extension flags.
+ * Writes an MCP config for --mcp-config that switches off the named servers, such as every server but the one the
+ * MCP panel is checking. The flag replaces the Pi global layer (~/.pi/agent/mcp.json), so the file starts from that
+ * layer. The adapter merges per field, so the rest of each server's settings still apply.
  */
-export function acceptsMcpConfig(cwd: string): Promise<boolean> {
-  const hit = flagChecks.get(cwd);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
-  const result = new Promise<boolean>(resolve => {
-    execFile(PI_BIN, ['--help'], {cwd, timeout: 30_000, maxBuffer: 4_000_000, env: process.env}, (error, stdout) =>
-      resolve(!error && /--mcp-config\b/.test(String(stdout))),
-    );
-  });
-  flagChecks.set(cwd, {at: Date.now(), result});
-  return result;
-}
-
-/**
- * Writes the MCP config passed with --mcp-config. That flag replaces the Pi global layer
- * (~/.pi/agent/mcp.json), so the file starts from that layer and adds `disabled: true` for every
- * BrowserOS server. The adapter merges per field, so the rest of each server's settings still apply.
- */
-export function mcpOverrideFile(disabled: string[] = [], file = path.join(DATA, 'pi-mcp.json')) {
+export function mcpOverrideFile(disabled: string[], file: string) {
   const piLayer = readJson(path.join(AGENT_DIR, 'mcp.json')) ?? {};
   const config = {...piLayer, mcpServers: {...(piLayer.mcpServers ?? piLayer['mcp-servers'] ?? {})}};
   for (const name of disabled) config.mcpServers[name] = {...(config.mcpServers[name] ?? {}), disabled: true};
-  for (const source of MCP_SOURCES) {
-    if (!existsSync(source)) continue;
-    const layer = readJson(source);
-    for (const name of Object.keys(layer?.mcpServers ?? layer?.['mcp-servers'] ?? {})) {
-      if (/browseros/i.test(name)) config.mcpServers[name] = {...(config.mcpServers[name] ?? {}), disabled: true};
-    }
-  }
   writePrivate(file, JSON.stringify(config, null, 2));
   return file;
 }

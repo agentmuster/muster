@@ -4,7 +4,8 @@ export default function (pi: any) {
     name: 'browseros',
     label: 'BrowserOS',
     description:
-      'Control the persistent BrowserOS browser. Actions: tabs, open(url), navigate(tab,url), read(tab), ' +
+      'Control the persistent BrowserOS browser. For full control (fill or clear fields, pick options, keys, ' +
+      'scripts, uploads, downloads) use the browseros-neo MCP tools on the same browser. Actions: tabs, open(url), navigate(tab,url), read(tab), ' +
       'click(tab,selector), type(tab,selector,text), screenshot(tab), dialog(tab,accept,text), close(tab), ' +
       'request_help(tab,text). A page showing an alert, confirm, prompt or "Leave site?" dialog is frozen until it is ' +
       'answered: dialog with accept true (OK) or false (Cancel), plus text for a prompt. Only accept a ' +

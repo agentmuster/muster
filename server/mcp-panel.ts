@@ -11,7 +11,6 @@ import {validMcpName, type McpPanelData, type McpServer} from '../shared/mcp-pan
 const MISSING = 'Install or update pi-mcp-adapter in Pi to use this panel.';
 const cwd = path.join(DATA, 'mcp-panel');
 const file = path.join(AGENT_DIR, 'mcp.json');
-const locked = (name: string, host?: string) => /browseros/i.test(name) || /browseros/i.test(host ?? '');
 const invalid = (message: string, status = 400) => Object.assign(new Error(message), {status});
 const object = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -26,9 +25,7 @@ async function catalog(): Promise<{entry: string; servers: McpServer[]} | undefi
       if (error) return resolve(undefined);
       try {
         const {entry, servers} = JSON.parse(stdout);
-        resolve({entry, servers: servers.filter((s: McpServer) => validMcpName(s.name)).map((s: McpServer) => ({
-          ...s, locked: locked(s.name, s.host), disabled: s.disabled || locked(s.name, s.host),
-        }))});
+        resolve({entry, servers: servers.filter((s: McpServer) => validMcpName(s.name))});
       } catch {
         resolve(undefined);
       }
@@ -67,7 +64,6 @@ export function serverUrl(raw: unknown): string {
   if (!url || url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(url.href) || loopback(url)) {
     throw invalid('Enter a remote HTTPS MCP URL without credentials, a query, or a fragment.');
   }
-  if (locked('', url.hostname)) throw invalid('BrowserOS uses Muster’s takeover controls.');
   return url.href;
 }
 
@@ -140,12 +136,11 @@ export class McpPanel {
   }
 
   private async config(name: unknown) {
-    if (!validMcpName(name) || locked(name)) throw invalid('Choose a valid MCP server name. BrowserOS is managed by Muster.');
+    if (!validMcpName(name)) throw invalid('Choose a valid MCP server name.');
     const config = await catalog();
     if (!config) throw invalid(MISSING, 503);
     if (this.active) throw invalid('An MCP operation is already running.', 409);
     const server = config.servers.find(entry => entry.name === name);
-    if (server?.locked) throw invalid('BrowserOS is managed by Muster.');
     return {name, server, ...config};
   }
 

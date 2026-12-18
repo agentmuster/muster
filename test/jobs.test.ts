@@ -146,7 +146,7 @@ test('reopening a thread after a restart restores its saved messages', async () 
   );
 });
 
-test('Pi starts with the owner setup, the chosen model, and BrowserOS neo MCP disabled', async () => {
+test('Pi starts with the owner setup, its MCP servers and the chosen model', async () => {
   const argsFile = path.join(dir, 'args.json');
   process.env.FAKE_PI_ARGS_FILE = argsFile;
   process.env.FAKE_PI_SCENARIO = 'ok';
@@ -161,29 +161,8 @@ test('Pi starts with the owner setup, the chosen model, and BrowserOS neo MCP di
   }
   assert.equal(args[args.indexOf('--model') + 1], 'anthropic/claude-opus-5-5');
   assert.equal(args[args.indexOf('--thinking') + 1], 'low');
-  const mcp = JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8'));
-  assert.equal(typeof mcp.mcpServers, 'object');
+  assert(!args.includes('--mcp-config'), 'BrowserOS neo and the other MCP servers load as in a terminal');
   assert.equal(thread.model, 'anthropic/claude-opus-5-5');
-});
-
-test('a Pi without the MCP adapter is not given --mcp-config, which it would refuse', async () => {
-  const plain = path.join(dir, 'plain-pi');
-  mkdirSync(plain, {recursive: true});
-  const argsFile = path.join(dir, 'plain-args.json');
-  process.env.FAKE_PI_ARGS_FILE = argsFile;
-  process.env.FAKE_PI_NO_MCP = '1';
-  process.env.FAKE_PI_SCENARIO = 'ok';
-  try {
-    const manager = new Jobs(noContext);
-    const thread = manager.create(plain, [], false);
-    await settled(await manager.start(thread.id, 'synthetic task'));
-    const args: string[] = JSON.parse(readFileSync(argsFile, 'utf8'));
-    assert(!args.includes('--mcp-config'));
-    assert(args.includes('--append-system-prompt'), 'the rest of the setup still applies');
-  } finally {
-    delete process.env.FAKE_PI_ARGS_FILE;
-    delete process.env.FAKE_PI_NO_MCP;
-  }
 });
 
 test('an extension question waits for the owner, who can answer it or skip it', async () => {
@@ -417,6 +396,16 @@ test('Inbox images go to the agent with a queued message, capped at what a typed
   assert.equal(command.images.length, 1);
   assert.equal(command.images[0].data, png);
   assert.match(command.message, /^can you help\n\nimage\n\n\(The image from these messages is attached\./);
+});
+
+test('managed runs keep the owner\'s MCP servers, BrowserOS neo included, and say when to hand a page over', async () => {
+  const {piSetup} = await import('../server/jobs.js');
+  const {args} = await piSetup(dir);
+  assert(!args.includes('--mcp-config'), 'no override switches MCP servers off');
+  const prompt = args[args.indexOf('--append-system-prompt') + 1];
+  assert.match(prompt, /full control of the owner's BrowserOS browser/);
+  assert.match(prompt, /credentials tool \(fill by credentialId/);
+  assert.match(prompt, /one-time code, CAPTCHA, OAuth approval, a sign-in with no saved password, or anything that pays or uses a payment card, call browseros request_help/);
 });
 
 test('long pastes reach Pi intact both directly and through the queue with an image', async () => {

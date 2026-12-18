@@ -80,14 +80,15 @@ async function until(check: () => boolean) {
   assert.fail('MCP fixture did not finish in time');
 }
 
-test('catalog strips config fields, reports cached tools, and locks BrowserOS', async () => {
+test('catalog strips config fields, reports cached tools, and lists BrowserOS like any server', async () => {
   const view = await panel.view(owner);
   assert.equal(view.available, true);
   assert.equal(view.servers.find(s => s.name === 'acme')?.cachedTools, 3);
   assert.equal(view.servers.find(s => s.name === 'acme')?.lastCheck, undefined);
-  assert.deepEqual(view.servers.find(s => s.name === 'browseros-neo')?.locked, true);
+  const browser = view.servers.find(s => s.name === 'browseros-neo')!;
+  assert.equal(browser.disabled, false, 'agents get BrowserOS neo');
+  assert(!('locked' in browser));
   assert.doesNotMatch(JSON.stringify(view), /dummy-private-header|X-Test|dummy-access-value/);
-  await assert.rejects(panel.toggle('browseros-neo', true), /BrowserOS/);
 });
 
 test('saved sign-ins appear as connected without a previous check or a token in the response', async () => {
