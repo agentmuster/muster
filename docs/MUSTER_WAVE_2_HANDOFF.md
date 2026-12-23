@@ -16,6 +16,8 @@ Both renderer builds, both TypeScript checks, 206 Node tests, 29 Python tests an
 
 ### 23 December 2026 · One guided setup with optional work apps
 
+**[Mac onboarding walkthrough](images/muster-onboarding.mp4)** (2 min 26 sec). Two isolated profiles show the desktop wizard at `443033f`. The first imports sample Pi, Claude Code and Codex sessions, previews Slack, Teams and Confluence through a simulated connector, and uses a local model to continue a task. The second starts at 2:08 with no sessions and skips account setup. The video uses edited desktop captures and on-screen instructions. Sign-ins and replies are simulated.
+
 **Developer outcome.** Start with a real task, whether it comes from a local coding session, an incoming request or a blank project. The [2025 Stack Overflow developer survey](https://survey.stackoverflow.co/2025/ai) found that more developers distrusted AI output than trusted it. Keep the original evidence visible and let the developer review a suggested brief before it affects a task. Treat the share of users with existing sessions as a hypothesis.
 
 - [Mac launch](../desktop/managed-host.mjs) combines first-run choices into one prompt. The [shared wizard](../web/setup.tsx) checks directory entries and suggests the applicable steps. A complete empty scan skips history. Partial checks keep the review available. The older **Use existing work** and **Start fresh** welcome buttons described below have been retired.
