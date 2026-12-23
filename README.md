@@ -14,6 +14,8 @@ With this branch running locally, [open the browser sample](http://127.0.0.1:478
 
 ## Start your first task
 
+[Watch Mac onboarding](docs/images/muster-onboarding.mp4) (2 min 26 sec, silent with on-screen instructions). Follow a Slack request back to a Codex session, or skip to 2:08 to see setup without past sessions. The walkthrough uses sample data, simulated approvals and a local test model.
+
 Open the [managed Mac build](docs/install.md#managed-mac-test-build) and choose **Set up my workspace**. The app includes Node, Python, the terminal, Pi and its extensions. No existing Pi account or Terminal setup is needed to browse history. You can also **Explore a sample workspace** offline.
 
 Choose **Set up workspace**. Muster checks for local Pi, Codex and Claude Code session files. An empty profile skips import. If files are available, you can review them or continue without history. Add sessions later through **History → Add history**. Use **⌘B** to show the Mac sidebar.
