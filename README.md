@@ -1,6 +1,6 @@
 # Muster
 
-Muster is a self-hosted workspace for coding agents. Search your Claude Code, Codex and Pi sessions, start a Pi thread from a ticket, and review the resulting changes on your Mac or phone. Closing the app leaves running jobs on your computer.
+Muster is a self-hosted workspace for coding agents. Search your Claude Code, Codex and Pi sessions, or connect modules to bring in Slack and Microsoft Teams chats, email, meetings and tickets. Start a Pi thread from a request and review the changes on your Mac or phone. Closing the app leaves running jobs on your computer.
 
 [Website](https://agentmuster.io) · [Mac app](docs/desktop.md) · [User guide](docs/guide.md) · [Modules](https://github.com/agentmuster/muster-modules) · [License](#license)
 
@@ -76,7 +76,7 @@ Press **⌘K** to search sessions or open **Review changes** to see the diff bes
 
 ### Dispatcher
 
-Modules bring in Teams chats, Outlook email, Fathom meeting action items and tickets. The Dispatcher reads each message as part of its conversation, so a "yes" or "Correct" is read as the answer to what came before it, including your own replies.
+Modules bring in Teams and Slack chats, Outlook email, Fathom meeting action items and tickets. The Dispatcher reads each message as part of its conversation, so a "yes" or "Correct" is read as the answer to what came before it, including your own replies.
 
 - **Requests, with the reason.** Conversations become requests: who's asking, what they need and the messages behind it. Each message says why it joined that request. Thanks and FYIs start nothing.
 - **Decisions go through, discussion waits.** Every message is marked decided, detail or discussion. A follow-up that's still being discussed is held until someone decides, so the agent keeps working on what was agreed. One that changes the scope waits for you.
@@ -121,7 +121,7 @@ The service listens on `127.0.0.1`. Keep the port private. Follow the [remote ac
 <table>
 <tr>
 <td width="25%" valign="top"><img src="docs/images/history.webp" alt="History search"><br><b>Every session, searchable.</b> Claude Code, Codex and Pi history in one local index. Resume Pi, continue in Muster or start a related task.</td>
-<td width="25%" valign="top"><img src="docs/images/inbox.webp" alt="The Inbox"><br><b>The Inbox.</b> Requests from Teams, email, meetings and tickets, sorted by the Dispatcher. Start a session from any of them.</td>
+<td width="25%" valign="top"><img src="docs/images/inbox.webp" alt="The Inbox"><br><b>The Inbox.</b> Requests from Teams, Slack, email, meetings and tickets, sorted by the Dispatcher. Start a session from any of them.</td>
 <td width="25%" valign="top"><img src="docs/images/review.webp" alt="Pull request review"><br><b>Review and merge PRs.</b> Read the agent's diff, sign off and merge without leaving the thread.</td>
 <td width="25%" valign="top"><img src="docs/images/thread.webp" alt="A Pi thread"><br><b>Pi threads on any screen.</b> Runs keep going when you close the tab. Queue the next message while it works.</td>
 </tr>
@@ -137,7 +137,7 @@ Automations start work on a schedule or when a request or ticket arrives, and ei
 
 ## Modules
 
-Modules connect Muster to other services: Microsoft Teams, Outlook mail, Fathom meetings, Servis.ai tickets, and Bitbucket pull requests and pipelines so far. Install them from **⋮ → Modules → Browse** in the app, or write your own from the template in [muster-modules](https://github.com/agentmuster/muster-modules). [How modules work](docs/modules.md).
+Modules connect Muster to other services: Microsoft Teams, Slack, Outlook mail, Fathom meetings, Servis.ai tickets, and Bitbucket pull requests and pipelines so far. Install them from **⋮ → Modules → Browse** in the app, or write your own from the template in [muster-modules](https://github.com/agentmuster/muster-modules). [How modules work](docs/modules.md).
 
 ## Docs
 

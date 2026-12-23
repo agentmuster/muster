@@ -7,7 +7,7 @@ Modules connect Muster to other services. A module can add:
 - **tools** the agent can call while it works, such as searching Teams;
 - **providers** for Muster features, such as reviewing and merging pull requests.
 
-Muster ships with no modules. Install them from **⋮ → Modules → Browse**, which lists the modules in [muster-modules](https://github.com/agentmuster/muster-modules): Bitbucket Pipelines, Bitbucket pull requests and Microsoft Teams so far. Muster fetches that repository with git, using the git credentials on the desktop, so a private repository works too. To list other module repositories, set `MUSTER_MODULE_REGISTRIES` to their git URLs, separated by commas.
+Muster ships with no modules. Install them from **⋮ → Modules → Browse**, which lists the modules in [muster-modules](https://github.com/agentmuster/muster-modules): Bitbucket Pipelines and pull requests, Microsoft Teams, Slack, Outlook mail, Fathom and Servis.ai tickets so far. Muster fetches that repository with git, using the git credentials on the desktop, so a private repository works too. To list other module repositories, set `MUSTER_MODULE_REGISTRIES` to their git URLs, separated by commas.
 
 **Install** fetches the module and shows what it can reach before anything is installed:
 
