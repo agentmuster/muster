@@ -9,7 +9,16 @@ import {DATA} from './security.js';
 // files and default model. Two things differ: the BrowserOS neo MCP server is switched off so
 // browser work goes through the app's takeover-aware tool, and the model can be chosen per run.
 
-export const PI_BIN = process.env.PI_BIN || 'pi';
+import {installed} from './pi-install.js';
+export let PI_BIN = installed(DATA)?.bin || process.env.PI_BIN || 'pi';
+export function activatePi(bin: string) {
+  PI_BIN = bin;
+  flagChecks.clear();
+  clearModelCache();
+}
+export function chooseDefault(model: string) {
+  writePrivate(path.join(DATA, 'default-model.json'), JSON.stringify({model}));
+}
 export const AGENT_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi/agent'));
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -65,7 +74,10 @@ function readJson(file: string): any {
 export function piDefaults() {
   const settings = readJson(path.join(AGENT_DIR, 'settings.json')) ?? {};
   const model = settings.defaultProvider && settings.defaultModel ? `${settings.defaultProvider}/${settings.defaultModel}` : '';
-  return {model, thinking: typeof settings.defaultThinkingLevel === 'string' ? settings.defaultThinkingLevel : ''};
+  return {
+    model: readJson(path.join(DATA, 'default-model.json'))?.model || model,
+    thinking: typeof settings.defaultThinkingLevel === 'string' ? settings.defaultThinkingLevel : '',
+  };
 }
 
 // Pi compacts automatically once context > window - compaction.reserveTokens (default 16384).

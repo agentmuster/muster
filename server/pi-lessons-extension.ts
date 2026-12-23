@@ -172,7 +172,10 @@ export default function (pi: any) {
   pi.on('before_agent_start', (event: any) => {
     lessons = load();
     prompts.push(String(event.prompt ?? ''));
-    const section = lessonsSection(lessonsFor(lessons, cwd));
+    const selected = lessonsFor(lessons, cwd);
+    const section = lessonsSection(selected);
+    if (url && token && event.systemPromptOptions?.sections)
+      void post('/internal/lessons/applied', {ids: selected.map(l => l.id)}, 5000).catch(() => {});
     if (section && event.systemPromptOptions?.sections) event.systemPromptOptions.sections.owner_lessons = section;
   });
 

@@ -2,6 +2,7 @@
 // No Electron here, so it can be tested with plain Node.
 import {existsSync, readFileSync} from 'node:fs';
 import os from 'node:os';
+import {createHmac, randomBytes} from 'node:crypto';
 import path from 'node:path';
 
 const ACTIVE = ['running', 'preparing', 'paused'];
@@ -61,8 +62,19 @@ export class MusterClient {
 
   async health() {
     try {
-      const response = await this.fetch(this.where.url + '/api/health', {signal: AbortSignal.timeout(3000)});
-      return response.ok;
+      // Prove this listener belongs to our data directory before sharing a desktop credential.
+      const nonce = randomBytes(24).toString('hex');
+      const response = await this.fetch(this.where.url + '/api/health?challenge=' + nonce, {
+        signal: AbortSignal.timeout(3000), redirect: 'error',
+      });
+      const info = await response.json();
+      if (!response.ok || info?.ok !== true || info.service !== 'muster' || info.protocol !== 1 ||
+          typeof info.version !== 'string' || !info.version) return false;
+      const key = readFileSync(path.join(this.where.dataDir, 'desktop-key'), 'utf8').trim();
+      const proof = createHmac('sha256', key).update('muster/1/' + info.version + '/' + nonce).digest('hex');
+      if (!key || proof !== info.proof) return false;
+      this.version = info.version;
+      return true;
     } catch {
       return false;
     }
@@ -83,9 +95,10 @@ export class MusterClient {
       throw Object.assign(new Error(`No desktop key in ${this.where.dataDir}. Update Muster, then try again.`), {
         code: 'NO_KEY',
       });
+    if (!(await this.health())) throw Object.assign(new Error('Muster could not verify the service version and data folder. Check the port or update the service.'), {code: 'INCOMPATIBLE'});
     const key = readFileSync(keyFile, 'utf8').trim();
     const response = await this.fetch(this.where.url + '/api/desktop/session', {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: {origin: this.where.url, authorization: 'Bearer ' + key, 'content-type': 'application/json'},
       body: '{}',
       signal: AbortSignal.timeout(5000),
@@ -150,5 +163,24 @@ const assets = new Map([
 export function desktopAsset(origin, request) {
   const url = new URL(request.url);
   if (url.origin !== origin || request.method !== 'GET') return;
+  const chunk = /^\/__muster\/(chunks\/[a-zA-Z0-9_-]{8}\.js)$/.exec(url.pathname);
+  if (chunk && existsSync(path.join(import.meta.dirname,'renderer',chunk[1])))
+    return ['renderer/'+chunk[1], 'text/javascript; charset=utf-8'];
   return assets.get(url.pathname);
+}
+
+// Chromium supplies the initiating document as Request.referrer to a protocol handler, but
+// session.fetch does not generate the browser's Origin header when forwarding a POST.
+export function serviceRequest(origin, request) {
+  if (request.method !== 'POST' || request.headers.has('origin')) return request;
+  const url = new URL(request.url);
+  if (url.origin !== origin || !url.pathname.startsWith('/api/')) return request;
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return request;
+  if (!request.referrer) return request;
+  const page = new URL(request.referrer);
+  if (page.origin !== origin || !['/__muster/', '/', '/index.html', '/viewer', '/viewer.html'].includes(page.pathname))
+    return request;
+  const headers = new Headers(request.headers);
+  headers.set('origin', origin);
+  return new Request(request, {headers, redirect: 'error'});
 }

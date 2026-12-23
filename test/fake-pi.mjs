@@ -35,6 +35,16 @@ function run(prompt) {
   if (process.env.FAKE_PI_PROMPT_FILE) writeFileSync(process.env.FAKE_PI_PROMPT_FILE, prompt);
   emit({id: 'task', type: 'response', command: 'prompt', success: true});
   switch (scenario) {
+    case 'queue':
+      // The first reply stays live until stopped. Released follow-ups settle without a timer race.
+      if (prompt.includes('Stream export checks')) {
+        const [start, update] = reply('Checking the sample export');
+        emit(start);
+        emit(update);
+        setInterval(() => emit({type: 'message_update', assistantMessageEvent: {type: 'text_delta', delta: '.'}}), 400);
+        return [];
+      }
+      return [...reply('Sample check complete'), {type: 'agent_end', messages: [], willRetry: false}, {type: 'agent_settled'}];
     case 'ok':
       return [...reply(process.env.FAKE_PI_REPLY || 'fixture result'), {type: 'agent_end', messages: [], willRetry: false}, {type: 'agent_settled'}];
     case 'retry':
@@ -183,6 +193,8 @@ let branch = '';
 
 let input = '';
 let attempts = 0;
+// The fixture has no work to do once the service that started it goes away.
+process.stdin.on('end', () => process.exit(0));
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
   input += chunk;
