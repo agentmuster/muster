@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {createPortal} from 'react-dom';
+import {usePanelHost, useIsModal} from './inspector';
 import {Browse, Consent, InstalledInfo, type InstallInfo, type InstallPreview} from './module-store';
 
 // Settings → Modules, and the Actions panel that runs module actions with a preview first.
@@ -31,6 +31,8 @@ export type ModuleInfo = {
   providers?: {pullRequests?: {links: {host: string; path: string}[]; mergeAction: string}};
   tools?: string[];
   connectors?: string[];
+  binding?: string;
+  workAccount?: {binding: string; label: string};
   install?: InstallInfo;
   /** The module's sign-in to its service, when it has one. */
   oauth?: {label: string; connected: boolean; connectedAt?: number; account?: string};
@@ -49,6 +51,8 @@ type Api = (url: string, body?: unknown) => Promise<any>;
 type Preview = {summary: string; details?: string[]; danger?: boolean; confirmLabel?: string; link?: string; token: string};
 
 export function Modal(props: {title: string; close: () => void; children: React.ReactNode; wide?: boolean}) {
+  const host = usePanelHost();
+  const modal = useIsModal();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') props.close();
@@ -56,9 +60,9 @@ export function Modal(props: {title: string; close: () => void; children: React.
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [props.close]);
-  return createPortal(
+  return host(
     <div className="snippet-backdrop" onClick={props.close}>
-      <section className={'module-modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={props.title} onClick={e => e.stopPropagation()}>
+      <section className={'module-modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal={modal} aria-label={props.title} onClick={e => e.stopPropagation()}>
         <header>
           <strong>{props.title}</strong>
           <button className="icon-button" aria-label="Close" onClick={props.close}>
@@ -68,7 +72,6 @@ export function Modal(props: {title: string; close: () => void; children: React.
         <div className="module-body">{props.children}</div>
       </section>
     </div>,
-    document.body,
   );
 }
 
@@ -156,33 +159,43 @@ function offers(module: ModuleInfo) {
 export function ModulesSettings(props: {api: Api; close: () => void; changed: (modules: ModuleInfo[]) => void; initial?: string}) {
   const [modules, setModules] = useState<ModuleInfo[] | null>(null);
   const [picked, setPicked] = useState(props.initial ?? '');
+  // A parked inspector can be reopened from a different provider's setup link.
+  useEffect(() => {
+    if (props.initial) {
+      setTab('installed');
+      setPicked(props.initial);
+    }
+  }, [props.initial]);
   const [tab, setTab] = useState<'installed' | 'browse'>('installed');
   const [review, setReview] = useState<InstallPreview | null>(null);
   const [installing, setInstalling] = useState(false);
   const [installDisabled, setInstallDisabled] = useState(false);
   const [notice, setNotice] = useState('');
-  const [drafts, setDrafts] = useState<Record<string, {values: Record<string, unknown>; secrets: Record<string, string>}>>({});
+  const [drafts, setDrafts] = useState<Record<string, {values: Record<string, unknown>; secrets: Record<string, string>; dirty?: boolean}>>({});
   const [status, setStatus] = useState<Record<string, string>>({});
   const load = async () => {
     const data = await props.api('/modules');
     setInstallDisabled(!!data.installDisabled);
-    setModules(data.modules);
-    props.changed(data.modules);
-    setDrafts(Object.fromEntries(data.modules.map((m: ModuleInfo) => [m.id, {values: {...m.values}, secrets: {}}])));
+    if (props.initial && !data.modules.some((m: ModuleInfo) => m.id === props.initial)) setTab('browse');
+    replaced(data.modules);
   };
   useEffect(() => {
     void load().catch(error => setStatus({all: error.message}));
   }, []);
-  const save = async (module: ModuleInfo, enabled = module.enabled) => {
+  const save = async (module: ModuleInfo, enabled = module.enabled, binding?: string | null) => {
+    if (enabled && !module.enabled && module.connectors?.includes('composio')) {
+      const account = module.binding ? module.workAccount?.label || 'a disconnected account' : 'your default Composio CLI account';
+      if (!confirm('Enable ' + module.name + ' with ' + account + '? This permits background Inbox reads and agent tools. Messages may go to your model and trigger existing automations.')) return;
+    }
     setStatus(s => ({...s, [module.id]: 'Saving…'}));
     // The switch moves at once; a failed save puts it back.
     setModules(list => list?.map(m => (m.id === module.id ? {...m, enabled} : m)) ?? list);
     try {
       const draft = drafts[module.id];
-      const data = await props.api(`/modules/${module.id}/settings`, {enabled, values: draft.values, secrets: draft.secrets});
+      const data = await props.api(`/modules/${module.id}/settings`, {enabled, binding, values: draft.values, secrets: draft.secrets});
       setModules(data.modules);
       props.changed(data.modules);
-      setDrafts(d => ({...d, [module.id]: {values: {...draft.values}, secrets: {}}}));
+      setDrafts(d => d[module.id] === draft ? {...d, [module.id]: {values: {...draft.values}, secrets: {}}} : d);
       setStatus(s => ({...s, [module.id]: 'Saved'}));
     } catch (error: any) {
       setModules(list => list?.map(m => (m.id === module.id ? {...m, enabled: module.enabled} : m)) ?? list);
@@ -210,7 +223,11 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
   const replaced = (list: ModuleInfo[]) => {
     setModules(list);
     props.changed(list);
-    setDrafts(d => ({...Object.fromEntries(list.map(m => [m.id, {values: {...m.values}, secrets: {}}])), ...d}));
+    // A hidden Mac panel reconnects its effects when revealed. Refresh saved values, retain edits,
+    // and discard secrets for any module that was removed while the panel was away.
+    setDrafts(d => Object.fromEntries(list.map(m => [
+      m.id, d[m.id]?.dirty ? d[m.id] : {values: {...m.values}, secrets: {}},
+    ])));
   };
   const install = async () => {
     if (!review) return;
@@ -250,6 +267,7 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
           </div>
           {tab === 'browse' ? (
             <Browse
+              initial={props.initial}
               api={props.api}
               disabled={installDisabled}
               review={preview => {
@@ -332,6 +350,19 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
                 </button>
               </header>
               {module.description && <p className="muted">{module.description}</p>}
+              {module.connectors?.includes('composio') && (
+                <div className="module-connect">
+                  <span>{module.binding ? (module.workAccount?.binding === module.binding
+                    ? 'Linked to ' + module.workAccount.label : 'Paused · reselect an account from Work apps')
+                    : 'Uses the default Composio CLI. Connect an account in App menu → Work apps.'}</span>
+                  {!module.enabled && module.workAccount && module.binding !== module.workAccount.binding && (
+                    <button onClick={() => void save(module, false, module.workAccount!.binding)}>Use {module.workAccount.label}</button>
+                  )}
+                  {!module.enabled && module.binding && (
+                    <button onClick={() => void save(module, false, null)}>Use default CLI</button>
+                  )}
+                </div>
+              )}
               {module.oauth && (
                 <div className={'module-connect' + (module.oauth.connected ? ' connected' : '')}>
                   {module.oauth.connected ? (
@@ -367,8 +398,8 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
                       ...d,
                       [module.id]:
                         field.type === 'secret'
-                          ? {...draft, secrets: {...draft.secrets, [field.key]: String(value)}}
-                          : {...draft, values: {...draft.values, [field.key]: value}},
+                          ? {...draft, dirty: true, secrets: {...draft.secrets, [field.key]: String(value)}}
+                          : {...draft, dirty: true, values: {...draft.values, [field.key]: value}},
                     }))
                   }
                 />
@@ -377,7 +408,7 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
                 <button className="primary" onClick={() => void save(module)}>
                   Save
                 </button>
-                <span className="muted">{status[module.id] || (module.missing.length ? 'Needs: ' + module.missing.join(', ') : '')}</span>
+                <span className="muted">{(draft.dirty && status[module.id] === 'Saved' ? 'Unsaved changes' : status[module.id]) || (module.missing.length ? 'Needs: ' + module.missing.join(', ') : '')}</span>
               </div>
               <InstalledInfo
                 api={props.api}

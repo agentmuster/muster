@@ -123,7 +123,10 @@ test('the version before the first change is kept, and files are sorted into cod
 
   // Credentials are never copied, and nothing outside the folder is tracked.
   assert.throws(() => manager.saveBaseline(thread.id, '.env'), /Credential/);
-  assert.throws(() => manager.saveBaseline(thread.id, path.join(outside, 'x.py')), /Only files inside/);
+  // A disposable HOME can itself be under /tmp, which is explicitly shareable. Probe a nonexistent
+  // path outside both allowed roots. saveBaseline must reject it before creating a baseline.
+  const unshared = path.join(path.parse(work).root, path.basename(outside), 'x.py');
+  assert.throws(() => manager.saveBaseline(thread.id, unshared), /Only files inside/);
   assert.equal(Object.keys(thread.baselines!).length, 3);
 });
 

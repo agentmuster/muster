@@ -65,9 +65,10 @@ const cdp = (method, params = {}, sessionId) =>
 let target;
 let sid;
 let released = false;
+let viewer;
 try {
   console.log('takeover', (await post('/api/browser/takeover')).status);
-  const viewer = new WebSocket(base.replace(/^http/, 'ws') + '/api/browser/stream', {headers: {origin: base, cookie}});
+  viewer = new WebSocket(base.replace(/^http/, 'ws') + '/api/browser/stream', {headers: {origin: base, cookie}});
   await new Promise(resolve => viewer.once('open', resolve));
   let frames = 0;
   let firstFrame;
@@ -82,7 +83,12 @@ try {
     if (message.type === 'error') console.log('viewer error', message.message);
   });
   viewer.send(JSON.stringify({type: 'open', url: fixtureUrl}));
-  await Promise.race([ready, sleep(15_000).then(() => Promise.reject(Error('No frame in 15s')))]);
+  let timeout;
+  try {
+    await Promise.race([ready, new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('No frame in 15s')), 15_000); })]);
+  } finally {
+    clearTimeout(timeout);
+  }
 
   sid = (await cdp('Target.attachToTarget', {targetId: target, flatten: true})).sessionId;
   const geometry = await cdp(
@@ -126,8 +132,11 @@ try {
   if (!released) await post('/api/browser/release');
   if (sid) await cdp('Target.detachFromTarget', {sessionId: sid}).catch(() => {});
   if (target) await cdp('Target.closeTarget', {targetId: target}).catch(() => {});
-  devtools.close();
+  viewer?.terminate();
+  devtools.terminate();
   fixture.close();
+  // A speculative open connection from Chromium can outlive the fixture page indefinitely.
+  fixture.closeAllConnections();
   await post('/api/logout');
   console.log('own fixture tab closed; other tabs unchanged');
 }

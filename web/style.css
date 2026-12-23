@@ -1105,6 +1105,10 @@ button.context-meter:hover {
 .queue-images {
   display: flex;
   gap: 4px;
+  max-width: 35%;
+  overflow-x: auto;
+}
+.queue-images a {
   flex-shrink: 0;
 }
 .queue-images img {
@@ -4002,3 +4006,41 @@ img.mark {
 .sidebar {
   overscroll-behavior: contain;
 }
+
+.workspace-panes {display:contents}
+.draft-files {display:flex;gap:9px;flex-wrap:wrap;padding:6px}
+.draft-file {position:relative;display:inline-flex}
+.draft-file img {display:block;width:64px;height:56px;border-radius:7px;object-fit:cover}
+.draft-file button {position:absolute;right:-6px;top:-6px;border-radius:50%;padding:0 6px;background:#343d48}
+.sample-chat {display:flex;flex-direction:column;height:100%;min-height:0}
+.sample-transcript {flex:1;overflow:auto;padding:16px;line-height:1.6}
+.sample-transcript article {max-width:750px;margin:0 auto 20px;white-space:pre-wrap}
+.sample-transcript .mac-user {background:#26301e;padding:14px;border-radius:12px;margin-right:0;width:fit-content}
+.sample-transcript img {max-width:100%}
+.sample-chat .copilotKitInput {background:#1a1e25}
+.sample-tools {display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 15px;background:#1e2720}
+.sample-tools button {font-size:12px;padding:5px 9px}
+.setup-flow {display:grid;min-height:100dvh;height:100dvh;place-items:center;padding:35px 16px;overflow:auto;background:radial-gradient(ellipse at 60% 4%,#222c25,#101216 65%)}
+.setup-flow section {width:min(100%,620px);padding:clamp(18px,4vw,42px);border:1px solid #353e40;background:#181c21;border-radius:20px;overflow-wrap:anywhere}
+.setup-flow p {color:#bdc6ce;line-height:1.55}
+.setup-flow small {letter-spacing:.16em;color:#c2e989}
+.setup-flow button {margin:5px 8px 5px 0}
+.setup-flow label {display:flex;align-items:center;gap:10px;margin:10px 0}
+.setup-flow input[type=checkbox] {width:auto;accent-color:#b7ea76}
+.setup-flow ul {max-height:140px;overflow:auto}
+.destinations {display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
+.destinations button {font-size:12px;flex:1}
+.source-excerpt {margin:5px 0;font-size:12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.4;color:#bac1cb}
+/* A reply notice must leave the thread toolbar (including Stop) reachable. */
+.notices {top:145px;pointer-events:none;max-height:40dvh}
+.notice {pointer-events:auto}
+@media(max-width:620px){.notices{top:138px}}
+.source-choice {display:flex;gap:5px;align-items:center;margin:7px 0}
+.source-choice button:first-child {flex:1;overflow-wrap:anywhere;text-align:left}
+.source-excerpt mark {background:#b5e983;color:#15200a;border-radius:2px}
+.finder-options .model-picker {position:static;max-width:100%;width:100%;box-shadow:none;margin-top:8px}
+
+.history-empty {padding: 14px 8px; color: #b7c1ca; line-height: 1.5; font-size: 14px}
+.workspace-guide {display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 9px 14px; background: #20292a; font-size: 13px}
+.workspace-guide span {flex: 1 1 160px}
+.workspace-guide button {font-size: 13px; padding: 5px 8px}

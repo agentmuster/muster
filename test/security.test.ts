@@ -152,6 +152,8 @@ test('browser protocol accepts only constrained inputs', () => {
   assert.equal(validateInput({type: 'pointer', event: 'mousePressed', x: 30, y: 40}).method, 'Input.dispatchMouseEvent');
   assert.equal(validateInput({type: 'key', key: 'Tab', event: 'keyDown', shift: true}).params.modifiers, 8);
   assert.equal(validateInput({type: 'key', key: 'ArrowLeft', event: 'keyDown', alt: true, shift: true}).params.modifiers, 9);
+  assert.equal(validateInput({type: 'key', key: 'Enter', event: 'keyDown'}).params.text, '\r');
+  assert.equal(validateInput({type: 'key', key: 'Enter', event: 'keyUp'}).params.text, undefined);
   const selectAll = validateInput({type: 'shortcut', action: 'selectAll', event: 'keyDown'}).params;
   assert.deepEqual(selectAll.commands, ['selectAll']);
   assert.equal(selectAll.modifiers, 4);

@@ -70,6 +70,7 @@ before(async () => {
     cwd: path.resolve(import.meta.dirname, '..'),
     env: {
       ...process.env,
+      HOME: tempRoot,
       PORT: String(port),
       MUSTER_DATA_DIR: dir,
       MUSTER_ALLOWED_HOSTS: `127.0.0.1:${port}`,
@@ -223,20 +224,56 @@ test('the internal listener accepts only direct loopback requests addressed to i
   assert.equal(await call({host: own, 'x-forwarded-for': '203.0.113.9'}), 403);
 });
 
+test('a signed-in remote browser cannot see account prompts, submit a key or trigger an installation', async () => {
+  for (const header of ['x-forwarded-for', 'cf-connecting-ip']) {
+    const headers = {cookie, [header]: '203.0.113.9'};
+    const progress = await fetch(base + '/api/setup/progress', {headers});
+    assert.deepEqual((await progress.json()).runtime, {remote: true});
+    assert.equal((await fetch(base + '/api/setup/providers', {headers})).status, 403);
+    assert.equal((await post('/api/setup/connection', {action: 'install'}, headers)).status, 403);
+    const answer = await post('/api/setup/connection', {action: 'answer', value: 'fixture-secret'}, headers);
+    assert.equal(answer.status, 403);
+    assert.doesNotMatch(await answer.text(), /fixture-secret/);
+  }
+  const expired = await post('/api/setup/connection', {action: 'answer', id: 'expired', value: 'fixture-secret'});
+  assert.equal(expired.status, 400);
+  assert.doesNotMatch(await expired.text(), /fixture-secret/);
+});
+
+test('fresh services decline indexing and finder calls until source selection, including after a skip', async () => {
+  const status = () => fetch(base + '/api/status', {headers:{cookie}}).then(r=>r.json());
+  const initial = (await status()).setup;
+  assert.equal(initial.history, null);
+  assert.equal((await post('/api/index')).status,409);
+  assert.equal((await post('/api/finder',{query:'search the sample'})).status,409);
+  assert.equal((await post('/api/setup',{action:'choose', revision:initial.revision, sources:['other'],projects:[]})).status,400);
+  const response=await post('/api/setup',{action:'choose',revision:initial.revision,sources:[],projects:[]});
+  assert.equal(response.status,200);
+  const state=await response.json();
+  assert.equal((await post('/api/setup',{action:'finish',revision:state.revision})).status,200);
+  assert.equal((await status()).setup.step,'ready');
+  assert.equal((await post('/api/index')).status,409);
+});
+
 test('search accepts queries that look like options, and a dead indexer is reported', async () => {
   const search = await fetch(base + '/api/search?q=' + encodeURIComponent('-h'), {headers: {cookie}});
   assert.equal(search.status, 200);
   assert(Array.isArray((await search.json()).results));
-  writeFileSync(path.join(dir, 'index-status.json'), JSON.stringify({running: true, pid: 999_999, phase: 'reading'}));
+  const scope = JSON.parse(readFileSync(path.join(dir, 'setup.json'), 'utf8')).scope;
+  writeFileSync(path.join(dir, 'indexes', scope, 'index-status.json'), JSON.stringify({running: true, pid: 999_999, phase: 'reading'}));
   const status = await fetch(base + '/api/status', {headers: {cookie}}).then(r => r.json());
   assert.equal(status.index.running, false);
   assert.equal(status.index.phase, 'interrupted');
 });
 
-test('an open event stream sees runs started after it connected', async () => {
+test('an open event stream sees runs started after it connected', async t => {
   const thread = await post('/api/threads', {cwd: dir, automatic: false}).then(r => r.json());
   const controller = new AbortController();
-  const stream = await fetch(base + `/api/threads/${thread.id}/events`, {headers: {cookie}, signal: controller.signal});
+  // A failed assertion must not leave an open stream keeping the server alive.
+  t.after(() => controller.abort());
+  const stream = await fetch(base + `/api/threads/${thread.id}/events`, {
+    headers: {cookie}, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+  });
   const reader = stream.body!.getReader();
   const decoder = new TextDecoder();
   let received = '';
@@ -249,7 +286,12 @@ test('an open event stream sees runs started after it connected', async () => {
       received += decoder.decode(value);
     }
   };
-  await readUntil('"type":"snapshot"');
+  await readUntil('\n\n');
+  const data = received.split('\n').find(line => line.startsWith('data: '))!;
+  const snapshot = JSON.parse(data.slice(6));
+  assert.equal(snapshot.type, 'snapshot');
+  assert.deepEqual(snapshot.queue, []);
+  assert.equal(snapshot.held, false);
   for (const prompt of ['first run', 'second run']) {
     received = '';
     assert.equal((await post(`/api/threads/${thread.id}/run`, {prompt})).status, 200);

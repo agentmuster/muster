@@ -2,6 +2,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import sqlite3
+from unittest.mock import patch
 import tempfile
 import time
 import unittest
@@ -188,6 +190,40 @@ class IndexTests(unittest.TestCase):
         p.unlink()
         self.assertEqual(idx.index(self.data, [('pi', self.sources)])['sessions'], 0)
 
+    def test_copied_archives_keep_message_recency_without_losing_live_file_metadata(self):
+        for name, stamp in [('newer', 1700000000), ('older', 1600000000)]:
+            source = self.write(name + '.jsonl', [
+                {'type': 'session', 'id': name, 'cwd': '/work'},
+                {'type': 'message', 'timestamp': stamp, 'message': {'role': 'user', 'content': name}},
+                {'type': 'message', 'timestamp': 1900000000, 'message': {'role': 'toolResult', 'content': 'ignore'}}])
+            os.utime(source, (2000000000 - stamp, 2000000000 - stamp))
+        roots = [('pi', self.sources)]
+        idx.index(self.data, roots)
+        rows = idx.recent(self.data)
+        self.assertEqual([r['title'] for r in rows], ['newer', 'older'])
+        self.assertLess(rows[0]['modified'], rows[1]['modified'])
+        self.assertEqual(idx.search('', self.data)['results'][0]['lastMessageAt'], 1700000000)
+        self.assertEqual(idx.preview(rows[1]['id'], self.data)['lastMessageAt'], 1600000000)
+        with idx.connect(self.data) as db:
+            db.execute("DELETE FROM meta WHERE key LIKE 'activity:%'")
+        self.assertIsNone(idx.recent(self.data)[0]['lastMessageAt'])
+        self.assertEqual(idx.index(self.data, roots, True)['updated'], 2)
+        self.assertEqual(idx.index(self.data, roots, True)['updated'], 0)
+        self.assertEqual(idx.recent(self.data)[0]['lastMessageAt'], 1700000000)
+
+    def test_setup_finds_message_only_matches_and_deduplicates_titles(self):
+        self.write('pi.jsonl', [
+            {'type': 'session', 'id': 'one', 'cwd': '/work'},
+            {'type': 'message', 'message': {'role': 'user', 'content': 'Check checkout'}},
+            {'type': 'message', 'message': {'role': 'assistant', 'content': 'Investigate PAY-421 duplicate charge'}}])
+        idx.index(self.data, [('pi', self.sources)])
+        self.assertEqual(idx.recent(self.data, contains='PAY-421'), [])
+        with patch.object(idx, 'semantic_search') as semantic:
+            self.assertEqual(idx.setup_matches('PAY-421', self.data)[0]['title'], 'Check checkout')
+            semantic.assert_not_called()
+        self.assertEqual(len(idx.setup_matches('checkout', self.data)), 1)
+        self.assertEqual(idx.setup_matches('unknownphrase', self.data), [])
+
     def test_ticket_found_among_noise_sessions(self):
         for i in range(250):
             topic = TOPICS[i % len(TOPICS)]
@@ -205,6 +241,26 @@ class IndexTests(unittest.TestCase):
         issue = idx.search('#5007', self.data)['results']
         self.assertTrue(issue[0]['ticket'])
         self.assertIn('#5007', issue[0]['excerpt'])
+
+    def test_keyword_search_does_not_wait_for_a_writer_or_load_semantic_libraries(self):
+        self.pi_session('one', '/work', 'Preserve the region mapping.')
+        # A small index has no semantic model. Even cold starts can answer via FTS alone.
+        with patch.dict('sys.modules', {'numpy': None, 'sklearn': None}):
+            state = idx.index(self.data, [('pi', self.sources)], force_semantic=True)
+            self.assertTrue(state['semantic'].startswith('skipped'))
+            writer = sqlite3.connect(self.data / 'index.sqlite')
+            connect = sqlite3.connect
+            try:
+                writer.execute('BEGIN IMMEDIATE')
+                writer.execute("UPDATE sessions SET title='Uncommitted change'")
+                with patch.object(idx.sqlite3, 'connect', side_effect=lambda file, **kw: connect(file, timeout=0)):
+                    result = idx.search('mapping', self.data)
+                self.assertEqual(len(result['results']), 1)
+                self.assertEqual(result['results'][0]['title'], 'Preserve the region mapping.')
+                self.assertNotIn('ModuleNotFoundError', str(result['warnings']))
+            finally:
+                writer.rollback()
+                writer.close()
 
     def test_semantic_contributes_and_scores_vary(self):
         partial = [
@@ -349,3 +405,67 @@ class BridgeMirrorTest(unittest.TestCase):
             self.assertEqual(engines, ['claude', 'pi'])
             self.assertNotIn('bridge-copy', [r['native_id'] for r in found])
             self.assertNotIn('bridge-copy', [r['native_id'] for r in idx.recent(data)])
+
+class ScopeTest(unittest.TestCase):
+    def test_default_deny_and_engine_project_choices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            roots = [('pi', root), ('codex', root)]
+            self.assertEqual(idx.history_scope(root, roots)[1], [])
+            setup = {'version':1, 'scope':'a' * 36, 'history':{'sources':['pi'], 'projects':['/work/acme']}}
+            (root / 'setup.json').write_text(json.dumps(setup))
+            directory, allowed, projects = idx.history_scope(root, roots)
+            self.assertEqual(allowed, roots[:1])
+            self.assertNotEqual(directory, root)
+            sample = root / 'session.jsonl'
+            for cwd, expected in [('/work/acme', True), ('/work/acme/src',True),('/work/acme-2',False), ('/work/acme/../other',False)]:
+                sample.write_text(json.dumps({'type':'session','cwd':cwd}))
+                self.assertEqual(idx.project_allowed(sample,'pi',projects),expected)
+            (root / 'setup.json').write_text('{')
+            self.assertEqual(idx.history_scope(root, roots)[1], [])
+
+
+class DateImportTests(unittest.TestCase):
+    def test_every_engine_filters_old_and_undated_messages_before_title_and_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for engine in ('pi','codex','claude'):
+                def row(text, stamp):
+                    r = {'timestamp': stamp, 'type': 'message', 'message': {'role': 'user', 'content': text}}
+                    if engine == 'codex':
+                        r.update(type='event_msg', payload={'type':'user_message','message':text})
+                    elif engine == 'claude':
+                        r.update(type='user')
+                    return r
+                f = root / (engine + '.jsonl')
+                f.write_text('\n'.join(json.dumps(r) for r in [
+                    row('Keep this old message private', 1600000000),
+                    row('No reliable time', None),
+                    row('Within range', 1700000000000),
+                    row('Another recent message', '2024-05-01T07:15:01Z'),
+                ]) + '\n')
+                meta, messages = idx.parse_session(f, engine, 1700000000)
+                self.assertEqual(meta['title'], 'Within range')
+                self.assertEqual(meta['undated'], 1)
+                self.assertTrue(meta['limited'])
+                self.assertEqual([m[2] for m in messages], ['Within range','Another recent message'])
+                data = root / 'index'
+                db = idx.connect(data)
+                idx.store_session(db, f, engine, f.stat(), meta, messages)
+                db.close()
+                session = idx.recent(data=data)[0]['id']
+                self.assertTrue(idx.preview(session, data)['limited'])
+                self.assertNotIn('private', json.dumps(idx.context([session],'private',data)))
+                self.assertNotIn('private', json.dumps(idx.brief(session,'private',data)))
+
+
+    def test_invalid_time_or_project_mapping_cannot_reopen_an_older_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for choice in ({'since': '90'}, {'since': -1}, {'aliases': {'/work': '/unapproved'}}):
+                state = {'version': 1, 'scope': 'legacy',
+                         'history': {'sources': ['codex'], 'projects': ['/work/repo'], **choice}}
+                (root / 'setup.json').write_text(json.dumps(state))
+                folder, sources, _ = idx.history_scope(root, [('codex', root)])
+                self.assertEqual(sources, [])
+                self.assertNotEqual(folder, root)

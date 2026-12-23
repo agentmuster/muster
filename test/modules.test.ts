@@ -483,3 +483,63 @@ test('a module with a sign-in: Muster runs it, keeps the tokens, refreshes them 
   modules.save('signy', {enabled: false});
   service.close();
 });
+
+test('verified work accounts require opt-in, isolate Inbox cursors and pause after disconnect', async t => {
+  const dir = path.join(local, 'slack');
+  mkdirSync(dir);
+  const bin = path.join(root, 'work-app-cli');
+  const accounts = path.join(data, 'work-apps.json');
+  const prior = process.env.MUSTER_COMPOSIO_BIN;
+  process.env.MUSTER_COMPOSIO_BIN = bin;
+  t.after(() => {
+    if (prior) process.env.MUSTER_COMPOSIO_BIN = prior;
+    else delete process.env.MUSTER_COMPOSIO_BIN;
+    rmSync(accounts, {force: true});
+  });
+  mkdirSync(path.join(data, 'work-apps'), {recursive: true});
+  writeFileSync(bin, '#!/bin/sh\nprintf \'{"args":"%s"}\' "$*"\n', {mode: 0o700});
+  writeFileSync(path.join(dir, 'muster-module.json'), JSON.stringify({
+    id: 'slack', name: 'Slack', version: '1.0.0', apiVersion: 1, entry: './index.mjs', network: ['slack.com'],
+    connectors: ['composio'], feeds: [{id: 'messages', title: 'Messages'}], settings: [],
+  }));
+  writeFileSync(path.join(dir, 'index.mjs'), `export default {feeds: {messages: {
+    async list(ctx, state) {
+      for (const [method, toolkit, verb] of [['chat.postMessage', 'slack', 'GET'], ['auth.test', 'outlook', 'GET'], ['auth.test', 'slack', 'POST']]) {
+        let blocked = false;
+        try { await ctx.composio('https://slack.com/api/' + method, {toolkit, method: verb}); }
+        catch { blocked = true; }
+        if (!blocked) throw Error('unexpected method or toolkit');
+      }
+      const r = await ctx.composio('https://slack.com/api/auth.test', {toolkit: 'slack'});
+      return {state: 'cursor', items: [{id:'x', title:'x', text: r.args + ' cursor=' + state, time:'2026-12-21T12:00:00Z'}]};
+    },
+  }}};`);
+  const select = (id: string) => writeFileSync(accounts, JSON.stringify({
+    slack: {account: 'ca_' + id, label: id, binding: id, key: id},
+  }));
+  const modules = new Modules([local]);
+  const manifest = modules.get('slack');
+  const items = () => modules.allItems().filter(i => i.module === 'slack');
+  select('east');
+  assert.equal(modules.enabled('slack'), false);
+  assert.throws(() => modules.save('slack', {enabled: true, binding: 'east'}), /Turn the module off/);
+  modules.save('slack', {binding: 'east'});
+  assert.equal(modules.enabled('slack'), false);
+  modules.save('slack', {enabled: true});
+  await modules.pollFeed(manifest, manifest.feeds[0]);
+  assert.equal(items().length, 1);
+  assert.match(items()[0].text, /--account ca_east cursor=null/);
+  const old = items()[0].key;
+  writeFileSync(accounts, '{}');
+  assert.deepEqual(items(), []);
+  assert(modules.list().find(m => m.id === 'slack')!.missing.length);
+  select('west');
+  assert.deepEqual(items(), []);
+  modules.save('slack', {enabled: false});
+  modules.save('slack', {binding: 'west'});
+  modules.save('slack', {enabled: true});
+  await modules.pollFeed(manifest, manifest.feeds[0]);
+  assert.equal(items().length, 1);
+  assert.notEqual(items()[0].key, old);
+  assert.match(items()[0].text, /--account ca_west cursor=null/);
+});

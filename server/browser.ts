@@ -391,7 +391,11 @@ export function validateInput(m: any): {method: string; params: Record<string, u
     const key = KEYS[m.key];
     return {
       method: 'Input.dispatchKeyEvent',
-      params: {type: m.event, key: m.key, code: key.code, windowsVirtualKeyCode: key.keyCode, modifiers: modifiers(m)},
+      params: {
+        type: m.event, key: m.key, code: key.code, windowsVirtualKeyCode: key.keyCode, modifiers: modifiers(m),
+        // Chromium needs the carriage return on keydown to activate the focused button or submit a form.
+        ...(m.key === 'Enter' && m.event === 'keyDown' ? {text: '\r'} : {}),
+      },
     };
   }
   if (m.type === 'shortcut' && Object.hasOwn(SHORTCUTS, m.action) && ['keyDown', 'keyUp'].includes(m.event)) {

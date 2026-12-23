@@ -19,6 +19,7 @@ const mac = process.platform === 'darwin';
 const domain = mac ? `gui/${process.getuid()}` : '';
 
 const USAGE = `Usage:
+  agentmuster managed status|install|update|repair|rollback|uninstall  manage a verified Mac runtime
   agentmuster start        run Muster in this terminal (when it isn't installed as a service)
   agentmuster stop         stop the Muster service
   agentmuster restart      restart the Muster service; running replies stop and can be resumed
@@ -66,6 +67,14 @@ function needService() {
 const port = envValue('PORT') || process.env.PORT || '47831';
 const url = `http://127.0.0.1:${port}`;
 
+const managedState = path.join(home,'Library/Application Support/Muster Service/current.json');
+if (command==='managed' || (mac && existsSync(managedState) && ['update','uninstall'].includes(command))) {
+  try{
+    const {manage}=await import('./managed.mjs');
+    console.log(await manage(command==='managed'?rest:[command,...rest]));
+    process.exit(0);
+  }catch(error){console.error(error.message);process.exit(1)}
+}
 switch (command) {
   case 'start':
     process.exit(run(process.execPath, ['--import', tsx, path.join(root, 'server/index.ts')], {cwd: root}));

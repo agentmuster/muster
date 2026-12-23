@@ -33,6 +33,7 @@ export type LessonTrigger = {tool: string; pattern: string};
 /** projects: the keys of the projects the message's session worked in. */
 export type Evidence = {session: string; engine: string; title: string; quote: string; at: number; projects?: string[]};
 export type Lesson = {
+  reviewScope?: boolean;
   id: string;
   rule: string;
   why: string;
@@ -158,10 +159,11 @@ function read(): Store {
 
 function save(store: Store) {
   mkdirSync(DIR, {recursive: true, mode: 0o700});
-  store.processed = store.processed.slice(-20_000);
+  // Keep only hashes. A bounded tail would reprocess the first pages of large imports.
+  store.processed = [...new Set(store.processed)];
   writePrivate(FILE, JSON.stringify(store));
   const active = store.lessons
-    .filter(lesson => lesson.status !== 'retired')
+    .filter(lesson => lesson.status !== 'retired' && !lesson.reviewScope)
     .map(({id, rule, how, scope, owner, status, evidence, fired}) => ({id, rule, how, scope, projects: scopeProjects(scope), owner, status, weight: evidence.length + (fired ?? 0)}));
   writePrivate(ACTIVE_FILE, JSON.stringify({lessons: active}));
 }
@@ -242,18 +244,39 @@ export function buildPrompt(lessons: Lesson[], batch: Candidate[], feedback: Fee
 }
 
 /** Applies the model's answer. Returns how many lessons were added or changed. */
-export function applyLessons(store: Store, result: any, batch: Candidate[], now = Date.now(), misses: CoachNote[] = [], table = projectTable(store.lessons, batch)) {
-  const active = store.lessons.filter(lesson => lesson.status !== 'retired');
+export function applyLessons(
+  store: Store,
+  result: any,
+  batch: Candidate[],
+  now = Date.now(),
+  misses: CoachNote[] = [],
+  table = projectTable(store.lessons, batch),
+  presented?: Lesson[],
+) {
+  // Resolve L-refs against the exact list presented to the model, even after a concurrent edit.
+  const active = (presented ?? store.lessons)
+    .filter(lesson => lesson.status !== 'retired')
+    .map(ref => store.lessons.find(l => l.id === ref.id && l.status !== 'retired'));
   const refs = new Map(batch.map((c, index) => [`c${index + 1}`, c]));
   const noteRefs = new Map(misses.map((note, index) => [`o${index + 1}`, note]));
-  const notesFor = (list: unknown) => (Array.isArray(list) ? list : []).map(ref => noteRefs.get(String(ref).trim())).filter((note): note is CoachNote => !!note);
+  const notesFor = (list: unknown) =>
+    (Array.isArray(list) ? list : []).map(ref => noteRefs.get(String(ref).trim())).filter((note): note is CoachNote => !!note);
   // Folders a lesson may keep: a message's, or one a lesson was scoped to before projects.
-  const folders = new Set([...batch.map(c => c.cwd), ...active.map(lesson => lesson.scope)].filter(folder => folder && folder.startsWith('/')));
+  const folders = new Set(
+    [...batch.map(c => c.cwd), ...active.map(lesson => lesson?.scope || '')].filter(folder => folder && folder.startsWith('/')),
+  );
   const evidenceFor = (list: unknown): Evidence[] =>
     (Array.isArray(list) ? list : [])
       .map(ref => refs.get(String(ref).trim()))
       .filter((c): c is Candidate => !!c)
-      .map(c => ({session: c.session, engine: c.engine, title: clean(c.title, 120), quote: redact(c.text).slice(0, 400), at: c.at, ...(c.projects?.length ? {projects: c.projects.map(ref => ref.key)} : {})}));
+      .map(c => ({
+        session: c.session,
+        engine: c.engine,
+        title: clean(c.title, 120),
+        quote: redact(c.text).slice(0, 400),
+        at: c.at,
+        ...(c.projects?.length ? {projects: c.projects.map(ref => ref.key)} : {}),
+      }));
   let changed = 0;
   for (const raw of Array.isArray(result?.lessons) ? result.lessons : []) {
     const evidence = evidenceFor(raw?.evidence);
@@ -265,6 +288,7 @@ export function applyLessons(store: Store, result: any, batch: Candidate[], now 
     const notes = existing ? notesFor(raw?.evidence) : [];
     if (!rule || (!evidence.length && !notes.length)) continue;
     const scope = scopeFrom(raw?.scope, table, folders);
+    const uncertain = scope === 'global' && raw?.scope !== 'global';
     const fields = {
       rule,
       why: clean(raw?.why, 200),
@@ -274,10 +298,17 @@ export function applyLessons(store: Store, result: any, batch: Candidate[], now 
     if (existing) {
       // Older guidance never overrides newer: a change needs a message sent after the lesson was last said, or the
       // coach's record of how it landed. An older message that says the same thing still counts as evidence.
+      if (uncertain) continue;
       const newer = notes.length > 0 || evidence.some(e => e.at > lastSaid(existing));
       const restates = rule.toLowerCase() === existing.rule.toLowerCase();
       if (!newer && !restates) {
-        log({lesson: existing.id, kind: 'kept', by: 'learning', reason: 'Older messages did not change a lesson said more recently', proposed: rule});
+        log({
+          lesson: existing.id,
+          kind: 'kept',
+          by: 'learning',
+          reason: 'Older messages did not change a lesson said more recently',
+          proposed: rule,
+        });
         continue;
       }
       const seen = new Set(existing.evidence.map(e => e.session + e.quote));
@@ -289,13 +320,33 @@ export function applyLessons(store: Store, result: any, batch: Candidate[], now 
         if (before.rule !== existing.rule || before.how !== existing.how || before.scope !== existing.scope) {
           // A changed lesson goes back to the owner's "new" list.
           existing.status = 'new';
-          log({lesson: existing.id, kind: 'changed', by: 'learning', before, after: {rule: existing.rule, how: existing.how, scope: existing.scope}, ...(notes.length ? {coachNotes: notes.map(note => ({note: note.note, outcome: note.outcome}))} : {})});
+          log({
+            lesson: existing.id,
+            kind: 'changed',
+            by: 'learning',
+            before,
+            after: {rule: existing.rule, how: existing.how, scope: existing.scope},
+            ...(notes.length ? {coachNotes: notes.map(note => ({note: note.note, outcome: note.outcome}))} : {}),
+          });
           changed++;
         }
       }
       existing.updated = now;
     } else {
-      const lesson: Lesson = {id: randomUUID(), ...fields, evidence, status: 'new', created: now, updated: now, audited: BAR_VERSION, scoped: SCOPE_VERSION};
+      if (store.lessons.some(l => l.scope === scope && l.rule.trim().toLowerCase() === rule.toLowerCase())) continue;
+      const lesson: Lesson = {
+        id: randomUUID(),
+        ...fields,
+        ...(uncertain
+          ? {reviewScope: true, attention: {reason: 'Check which project this lesson applies to before using it.', at: now}}
+          : {}),
+        evidence,
+        status: 'new',
+        created: now,
+        updated: now,
+        audited: BAR_VERSION,
+        scoped: SCOPE_VERSION,
+      };
       store.lessons.push(lesson);
       log({lesson: lesson.id, kind: 'created', by: 'learning', after: {rule: lesson.rule, how: lesson.how, scope: lesson.scope}});
       changed++;
@@ -409,12 +460,13 @@ export function applyAudit(store: Store, list: Lesson[], result: any, now = Date
   return retired;
 }
 
-type GuidanceSource = (since: number, limit: number) => Promise<Candidate[]>;
+type GuidanceSource = (since: number) => Promise<Candidate[]>;
 
 class Lessons {
+  infer:typeof askWithTool=askWithTool;
   running = false;
   /** Batches done of the running learning run, and messages left for the next one. */
-  progress?: {done: number; total: number; messages: number; left: number};
+  progress?: {done: number; total: number; messages: number; processed:number; left: number};
   private timer?: NodeJS.Timeout;
   /** Reads the owner's short messages from the session index; set by the app. */
   source?: GuidanceSource;
@@ -469,55 +521,80 @@ class Lessons {
     return {...this.list(), running: on || this.running};
   }
 
-  async run(days = WINDOW_DAYS) {
+  schedule(on: boolean) {
+    const store = read();
+    store.learning = on ? 'on' : 'off';
+    save(store);
+  }
+
+  async run(days = WINDOW_DAYS, initial?: {since: number; model: string; active: () => boolean}) {
     if (this.running || !this.source) return this.list();
     this.running = true;
+    let learned = 0;
     try {
-      await this.audit().catch(() => undefined);
-      await this.rescope().catch(() => undefined);
-      let store = read();
-      const since = Date.now() / 1000 - days * 86_400;
-      const seen = new Set(store.processed);
-      const candidates = (await this.source(since, 20_000)).filter(c => !seen.has(key(c))).sort((a, b) => a.at - b.at || a.id - b.id);
-      const useful = candidates.filter(c => !ACKNOWLEDGEMENT.test(c.text.trim()));
-      // Coach notes that missed since the last run go in with the first batch, or on their own when nothing is new.
-      const misses = ledger.misses(store.lastRun ?? 0);
-      const batches: Candidate[][] = [];
-      for (let i = 0; i < Math.min(useful.length, BATCH * MAX_BATCHES); i += BATCH) batches.push(useful.slice(i, i + BATCH));
-      if (!batches.length && misses.length) batches.push([]);
-      let learned = 0;
-      this.progress = {done: 0, total: batches.length, messages: Math.min(useful.length, BATCH * MAX_BATCHES), left: Math.max(0, useful.length - BATCH * MAX_BATCHES)};
-      try {
-        for (const [index, batch] of batches.entries()) {
-          const feedback = {tallies: ledger.byLesson(Date.now() - 30 * 86_400_000), misses: index === 0 ? misses : []};
-          for (const c of batch) c.projects = c.file ? sessionProjects(c.file, c.cwd) : rankProjects(c.cwd, []);
-          const table = projectTable(read().lessons, batch);
-          const result = await askWithTool({
-            prompt: buildPrompt(read().lessons, batch, feedback, table),
-            system: SYSTEM,
-            extension: 'server/lessons-extension.ts',
-            tool: 'submit_lessons',
-            timeoutMs: 300_000,
-          });
-          // Re-read: the owner may have edited lessons while the model was working.
-          store = read();
-          learned += applyLessons(store, result, batch, Date.now(), feedback.misses, table);
-          save(store);
-          this.progress = {...this.progress!, done: index + 1};
-        }
-        store = read();
-        // Acknowledgements are done with too.
-        store.processed.push(...candidates.filter(c => ACKNOWLEDGEMENT.test(c.text.trim())).map(key));
-        store.ok = true;
-        store.error = undefined;
-      } catch (error: any) {
-        store = read();
-        store.ok = false;
-        store.error = redact(String(error.message)).slice(0, 400);
+      if (!initial) {
+        await this.audit().catch(() => undefined);
+        await this.rescope().catch(() => undefined);
       }
-      store.lastRun = Date.now();
-      store.learned = learned;
-      save(store);
+      const store = read();
+      const since = initial?.since ?? Date.now() / 1000 - days * 86400;
+      const seen = new Set(store.processed);
+      const candidates: Candidate[] = [];
+      const rows = await this.source(since);
+      const sessions = new Set(rows.map(c => c.session));
+      for (const candidate of rows) {
+        const id = key(candidate);
+        if (!seen.has(id)) {
+          seen.add(id);
+          candidates.push(candidate);
+        }
+      }
+      const useful = candidates.filter(c => !ACKNOWLEDGEMENT.test(c.text.trim()));
+      const misses = initial ? [] : ledger.misses(store.lastRun ?? 0);
+      const count = initial ? useful.length : Math.min(useful.length, BATCH * MAX_BATCHES);
+      const total = Math.max(misses.length ? 1 : 0, Math.ceil(count / BATCH));
+      this.progress = {done: 0, total, messages: count, processed: 0, left: useful.length - count};
+      for (let i = 0; i < total; i++) {
+        if (initial && !initial.active()) throw Error('Learning stopped.');
+        const batch = useful.slice(i * BATCH, (i + 1) * BATCH);
+        const feedback = {tallies: ledger.byLesson(Date.now() - 30 * 86_400_000), misses: i === 0 ? misses : []};
+        for (const c of batch) c.projects = c.file && !initial?.since ? sessionProjects(c.file, c.cwd) : rankProjects(c.cwd, []);
+        const current = read();
+        // A scoped import may not reveal a different project's names, rules or evidence.
+        const table = initial
+          ? [...new Map(batch.flatMap(c => c.projects || []).map(p => [p.key, p])).values()]
+          : projectTable(current.lessons, batch);
+        const visible = initial
+          ? current.lessons.filter(l => !l.owner && l.evidence.some(e => e.at >= since && sessions.has(e.session)))
+          : current.lessons;
+        const result = await this.infer({
+          prompt: redact(buildPrompt(visible, batch, feedback, table)),
+          system: SYSTEM,
+          extension: 'server/lessons-extension.ts',
+          tool: 'submit_lessons',
+          timeoutMs: 300_000,
+          model: initial?.model,
+        });
+        if (initial && !initial.active()) throw Error('Learning stopped.');
+        if (!Array.isArray(result?.lessons)) throw Error('The model did not return valid lessons.');
+        const next = read();
+        learned += applyLessons(next, result, batch, Date.now(), feedback.misses, table, visible);
+        save(next);
+        this.progress = {...this.progress!, done: i + 1, processed: Math.min(count, (i + 1) * BATCH)};
+      }
+      const finished = read();
+      finished.processed.push(...candidates.filter(c => ACKNOWLEDGEMENT.test(c.text.trim())).map(key));
+      finished.ok = true;
+      finished.error = undefined;
+      finished.lastRun = Date.now();
+      finished.learned = learned;
+      save(finished);
+    } catch (error: any) {
+      const failed = read();
+      failed.ok = false;
+      failed.error = redact(String(error.message)).slice(0, 400);
+      failed.learned = learned;
+      save(failed);
     } finally {
       this.running = false;
       this.progress = undefined;
@@ -648,6 +725,7 @@ class Lessons {
     }
     // Keeping or editing a lesson answers any question the learning run raised about it.
     if (change.action === 'keep' || change.action === 'edit') lesson.attention = undefined;
+    if (change.action === 'keep' || change.action === 'edit') delete lesson.reviewScope;
     if (change.action === 'keep') lesson.status = 'kept';
     if (change.action === 'retire') lesson.status = 'retired';
     if (change.action === 'restore') lesson.status = 'kept';

@@ -121,12 +121,12 @@ export function Consent(props: {preview: InstallPreview; busy: boolean; install:
 }
 
 /** The modules in each repository, with Install, Update or Installed, and installing from a link. */
-export function Browse(props: {api: Api; review: (preview: InstallPreview) => void; disabled: boolean}) {
+export function Browse(props: {initial?: string; api: Api; review: (preview: InstallPreview) => void; disabled: boolean}) {
   const [data, setData] = useState<{registries: Registry[]} | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [link, setLink] = useState({git: '', path: '', ref: ''});
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(props.initial ?? '');
   const load = (refresh = false) => {
     setError('');
     return props
@@ -160,7 +160,7 @@ export function Browse(props: {api: Api; review: (preview: InstallPreview) => vo
       </div>
       {!data && !error && <p className="muted">Reading the module repository…</p>}
       {data?.registries.map(registry => {
-        const list = registry.modules.filter(m => !q || `${m.name} ${m.description} ${m.categories.join(' ')}`.toLowerCase().includes(q));
+        const list = registry.modules.filter(m => !q || `${m.id} ${m.name} ${m.description} ${m.categories.join(' ')}`.toLowerCase().includes(q));
         return (
           <section key={registry.url} className="module-registry">
             <h3 className="module-heading">

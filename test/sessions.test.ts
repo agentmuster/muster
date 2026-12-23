@@ -53,6 +53,9 @@ writeFileSync(claudeFile, jsonl([
   {type: 'assistant', uuid: 'u6', message: {role: 'assistant', content: [{type: 'text', text: 'Billing fix is live as v42.'}]}},
 ]));
 
+writeFileSync(path.join(process.env.MUSTER_DATA_DIR, 'setup.json'),JSON.stringify({
+  version:1, scope:'legacy', step:'ready', revision:0, history:{sources:['pi','claude'],projects:[]},
+}));
 // Registers both files in the test index, as the indexer would.
 execFileSync('python3', [path.resolve(import.meta.dirname, '../engine/indexer.py'), 'recent'], {input: '{}'});
 execFileSync('python3', ['-c', `
