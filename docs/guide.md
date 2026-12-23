@@ -66,7 +66,7 @@ Type **/** in the message box for the thread's commands: extension commands such
 
 Open **⋮ → MCP connections** to see Pi's desktop servers. **Connected** lists servers with a saved sign-in or a successful check. **Check connection** tests whether a server responds now. Cached tools show what Pi found earlier, even when no connection is open. **Add server** accepts a remote HTTPS URL without credentials. Add local commands and bearer tokens in Pi on the desktop.
 
-The panel writes changes to Pi's `mcp.json` and keeps the previous file as `mcp.json.muster-backup`. New Pi processes pick up the changes; repo settings can still override desktop settings. BrowserOS in Muster always uses the takeover controls.
+The panel writes changes to Pi's `mcp.json` and keeps the previous file as `mcp.json.muster-backup`. New Pi processes pick up the changes; repo settings can still override desktop settings. BrowserOS neo is listed like any other server, so you can switch its tools off here.
 
 For OAuth, click **Sign in** and approve access in the desktop browser. From a phone, use **Open approval page**. If the redirect can't reach the desktop callback, paste the final address into the panel's sign-in form, not the chat. Pi stores the sign-in. You can also use `/mcp-auth <server>` in a thread; the command without a server name only works in Pi's terminal UI.
 
@@ -80,7 +80,7 @@ The latest reply has two buttons. Copy copies its text. Retry (the circular arro
 
 When the server restarts, it marks active jobs as interrupted. If a job's Pi process is still running, the server stops it and its child processes, and the job status says so. Resume the conversation explicitly.
 
-Managed threads run your normal Pi setup: the extensions and packages in `~/.pi/agent/settings.json` (subagents, workflows, MCP, mempalace, goals), skills, prompt templates and `AGENTS.md` context files. The app adds its `browseros` tool and passes `--mcp-config` with a private copy of the Pi MCP layer that sets `disabled: true` on every BrowserOS MCP server, so browser work goes through the tool that respects takeover. Other MCP servers stay enabled. Extension dialogs (select, confirm, input, editor) are dismissed automatically because no one is at a terminal.
+Managed threads run your normal Pi setup: the extensions and packages in `~/.pi/agent/settings.json` (subagents, workflows, MCP, mempalace, goals), skills, prompt templates and `AGENTS.md` context files. Your MCP servers load as they do in a terminal, BrowserOS neo included, so agents have its full toolset: filling and clearing fields, picking options, keys, scripts, uploads and downloads. The app adds its own `browseros` tool, which drives the same browser and is how an agent hands you a page. Extension dialogs (select, confirm, input, editor) are dismissed automatically because no one is at a terminal.
 
 Muster uses the model chosen in Workspace setup, falling back to your Pi defaults. You can override it in the thread’s ⋯ menu. The model and thinking level you choose are saved per device and apply to the next message; the server only accepts models listed by `pi --list-models`.
 
@@ -140,7 +140,9 @@ On a phone, a key bar adds Ctrl (applies to the next key), Esc, Tab, the arrows,
 
 Open BrowserOS in the app, then select a tab in the embedded viewer. No tab streams until you select it. You can click, scroll, type, navigate, or open a new tab in the desktop browser's existing profile. Shift and Alt combine with navigation keys, and Cmd/Ctrl+A, C, X, Z and Shift+Z are sent as the browser's select-all, copy, cut, undo and redo commands. Copy and cut use the desktop's clipboard. Pasting sends your device's clipboard as text. Mobile users can focus a page field and use the masked text input below the view. That input sends text directly to the browser bridge, not through the model or chat logs.
 
-Taking control blocks the app's browser tools and sends SIGSTOP to each managed Pi process and every process group descended from it. That includes commands Pi's bash tool starts in their own process group. A login request from Pi also pauses the run. The viewer does not record frames or input. Closing the viewer, losing your connection, signing out, or letting a sign-in expire leaves the agent paused. Use **Return control to agent** when you have finished. The paused state survives a server restart.
+Agents sign in on their own with passwords saved in BrowserOS, through Neo's credentials tool, which fills a saved account without showing the agent the password. They ask you for one-time codes, CAPTCHAs, OAuth approvals, sign-ins with no saved password, and anything that pays or uses a card.
+
+Taking control blocks the app's browser tools and sends SIGSTOP to each managed Pi process and every process group descended from it. That includes commands Pi's bash tool starts in their own process group, and BrowserOS neo's MCP tools, which Pi calls from inside its own process. A Neo call already sent when you take control can still finish. A login request from Pi also pauses the run. The viewer does not record frames or input. Closing the viewer, losing your connection, signing out, or letting a sign-in expire leaves the agent paused. Use **Return control to agent** when you have finished. The paused state survives a server restart.
 
 The pause has limits. A process that fully detaches and is adopted by launchd is no longer a descendant, so it keeps running. Any local process can also connect to BrowserOS's unauthenticated debugging port on 9110 and read what you type. The app can't pause unrelated agents already using BrowserOS, so avoid running those during credential entry. The app is not a sandbox against a malicious agent or a hostile local process.
 

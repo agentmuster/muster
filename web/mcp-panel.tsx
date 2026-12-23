@@ -82,15 +82,13 @@ export function McpConnections({api, close}: {api: Api; close: () => void}) {
       <p className="muted">{server.host ?? (server.transport === 'local' ? 'Local server' : 'HTTP server')} · {authLabel[server.auth]}</p>
       <p>{serverStatus(server)}{server.lastCheck && ` · ${new Date(server.lastCheck.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`}</p>
       {server.lastCheck?.message && <small className="muted">{server.lastCheck.message}</small>}
-      {server.locked ? <small className="muted">Use the BrowserOS button for browser work in Muster.</small> : (
-        <div className="mcp-buttons">
-          <button disabled={disabled || server.disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'check'}))}>Check connection</button>
-          {!server.disabled && server.transport === 'http' && ['auto', 'oauth'].includes(server.auth) && (
-            <button disabled={disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'signin'}))}>{server.signIn === 'saved' && server.lastCheck?.state !== 'needs-auth' ? 'Sign in again' : 'Sign in'}</button>
-          )}
-          <button disabled={disabled} onClick={() => void run(async () => setData(await api('/mcp/enabled', {name: server.name, enabled: server.disabled})))}>{server.disabled ? 'Enable' : 'Disable'}</button>
-        </div>
-      )}
+      <div className="mcp-buttons">
+        <button disabled={disabled || server.disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'check'}))}>Check connection</button>
+        {!server.disabled && server.transport === 'http' && ['auto', 'oauth'].includes(server.auth) && (
+          <button disabled={disabled} onClick={() => void run(() => updateOperation('/mcp/operation', {name: server.name, action: 'signin'}))}>{server.signIn === 'saved' && server.lastCheck?.state !== 'needs-auth' ? 'Sign in again' : 'Sign in'}</button>
+        )}
+        <button disabled={disabled} onClick={() => void run(async () => setData(await api('/mcp/enabled', {name: server.name, enabled: server.disabled})))}>{server.disabled ? 'Enable' : 'Disable'}</button>
+      </div>
     </section>
   );
   return (

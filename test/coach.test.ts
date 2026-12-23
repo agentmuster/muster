@@ -124,6 +124,15 @@ test('the coach sees where the agent works, that project\'s lessons and rules, a
 test('the coach looks before calls that are slow to undo or leave the computer, whatever the lessons say', () => {
   assert(flagged('browseros', {action: 'open', url: 'https://x'}));
   assert(!flagged('browseros', {action: 'click', selector: 'a'}), 'clicks are not slowed down');
+  // Pages opened through BrowserOS neo's MCP tools get the same look, whichever way the agent calls them.
+  assert(flagged('mcp', {server: 'browseros-neo', tool: 'navigate', args: {page: 1, url: 'https://x'}}));
+  assert(flagged('mcp', {tool: 'browseros_neo_navigate', args: '{"url":"https://x"}'}));
+  assert(flagged('mcp__browseros_neo', {tool: 'navigate', args: {url: 'https://x'}}));
+  assert(flagged('mcp__browseros_neo', {tool: 'browseros-neo_navigate', args: {page: 2, url: 'https://x'}}), 'the name Pi actually sends');
+  assert(flagged('browseros_neo_navigate', {url: 'https://x'}));
+  assert(!flagged('mcp', {server: 'browseros-neo', tool: 'navigate', args: {action: 'back'}}), 'going back opens nothing new');
+  assert(!flagged('mcp', {server: 'browseros-neo', tool: 'act', args: {ref: 'e1'}}));
+  assert(!flagged('mcp', {server: 'acme', tool: 'navigate', args: {url: 'https://x'}}));
   assert(flagged('bash', {command: 'git push origin main'}));
   assert(!flagged('bash', {command: 'curl https://freeagent.network/api'}), 'no lesson text decides when to look');
   assert(!flagged('bash', {command: 'npm test'}));
