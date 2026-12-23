@@ -1,8 +1,9 @@
 import {api, sample, storagePrefix} from './client';
-import {ChatMessage, DisplayPrefs} from './messages';
+import {ChatMessage, MessageContext} from './messages';
 import {ago, providerName} from './labels';
 import type {Source, Thread, Notice, ModelList} from './contracts';
-import {FilesPanel, matchFile} from './files';
+import {FilesPanel} from './files';
+import {matchFile} from './file-links';
 import {FinderOptions, FinderPanel, SourceCard, Preview, sessionThread, type SessionAction} from './history';
 import {QueuePanel} from './queue';
 import {threadChannel} from './thread-channel';
@@ -56,6 +57,8 @@ function usePref<T>(key: string, initial: T) {
 
 function ModelPicker(props: {
   models: ModelList | null;
+  refreshing: boolean;
+  refresh: () => void;
   model: string;
   thinking: string;
   setModel: (value: string) => void;
@@ -99,6 +102,9 @@ function ModelPicker(props: {
           ))}
         </select>
       </label>
+      <button className="quiet" disabled={props.refreshing} onClick={props.refresh}>
+        {props.refreshing ? 'Checking models…' : 'Refresh models'}
+      </button>
       <small>Applies to the next message on this device.</small>
     </div>
   );
@@ -645,7 +651,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     mark();
     return () => observer.disconnect();
   }, []);
-  // Paths of shared files in chat messages open the file. Marked as links once the file is listed.
+  // Markdown links render with the message. Also mark shared paths in inline code once the file is listed.
   // Links to pull requests open them in the PR panel when a module for the code host is installed;
   // Cmd- or Ctrl-click still goes to the code host.
   const openThread_ = useRef<Thread | null>(null);
@@ -656,9 +662,14 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
       if (!open) return;
       const prs = new Set(sessionPrLinks(open.messages, prProviders_.current).map((link) => link.url));
       document.querySelectorAll<HTMLElement>('.copilotKitMessage code, .copilotKitMessage a').forEach((element) => {
-        if (element.closest('pre')) return;
+        if (element.closest('pre') || (element.tagName === 'CODE' && element.closest('a'))) return;
+        // The message renderer owns file links; only inline code is marked here.
+        if (element.tagName === 'A' && element.dataset.file) return;
         const target = element.tagName === 'A' ? element.getAttribute('href') || '' : element.textContent || '';
-        const file = open.files?.length ? matchFile(open, target) : undefined;
+        const file =
+          element.tagName === 'CODE' && open.files?.length
+            ? matchFile(open, target.trim().replace(/^(?:file:\/\/|sandbox:)/, '').replace(/[),.;:]+$/, ''))
+            : undefined;
         // React can reuse a text node after its attachment is unlisted or a provider is removed.
         if (element.dataset.file && !file) {
           element.classList.remove('file-link');
@@ -1101,13 +1112,29 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     };
   }, [search, signed, workspaceReady, status?.setup?.scope, status?.index?.finished]);
 
-  // The model list feeds the header chip, so load it once after signing in.
+  const [checkingModels, setCheckingModels] = useState(false);
+  const modelRequest = useRef(false);
+  const loadModels = useCallback(async (recheck = false) => {
+    if (modelRequest.current) return;
+    modelRequest.current = true;
+    setCheckingModels(true);
+    try {
+      setModels(await api(recheck ? '/models?recheck=1' : '/models'));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      modelRequest.current = false;
+      setCheckingModels(false);
+    }
+  }, []);
+  // The model list feeds the header chip, so load it after signing in, and again when the picker opens.
   useEffect(() => {
     if (!signed || models || (status?.setup && ['welcome', 'sources'].includes(status.setup.step))) return;
-    api('/models')
-      .then(setModels)
-      .catch((e) => setError(e.message));
+    void loadModels();
   }, [signed, status?.setup?.step]);
+  useEffect(() => {
+    if (signed && modelMenu) void loadModels();
+  }, [signed, modelMenu, loadModels]);
 
   // One stream per open thread. It follows every run on the thread, including runs started later.
   useEffect(() => {
@@ -1437,7 +1464,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
     inspect,
     remove: toggleSource,
     context: selected.flatMap((id) => (picked.has(id) ? [picked.get(id)!] : [])),
-    controls: <ModelPicker models={models} model={model} thinking={thinking} setModel={setModel} setThinking={setThinking} />,
+    controls: <ModelPicker models={models} refreshing={checkingModels} refresh={() => void loadModels(true)} model={model} thinking={thinking} setModel={setModel} setThinking={setThinking} />,
   };
   const destination = preview
     ? 'History'
@@ -2177,7 +2204,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                     <>
                       <div className="menu-backdrop" onClick={() => setModelMenu(false)} />
                       <div className="thread-menu model-menu" role="dialog" aria-label="Model and thinking level">
-                        <ModelPicker models={models} model={model} thinking={thinking} setModel={setModel} setThinking={setThinking} />
+                        <ModelPicker models={models} refreshing={checkingModels} refresh={() => void loadModels(true)} model={model} thinking={thinking} setModel={setModel} setThinking={setThinking} />
                       </div>
                     </>
                   )}
@@ -2421,7 +2448,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                       enableInspector={false}
                     >
                       <ChatLoading expected={thread.messages.length > 0} />
-                      <DisplayPrefs.Provider value={{thinking: showThinking, tools: showTools}}>
+                      <MessageContext.Provider value={{thinking: showThinking, tools: showTools, thread}}>
                         <CopilotChat
                           RenderMessage={ChatMessage}
                           Input={ChatInput}
@@ -2436,7 +2463,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                           onStopGeneration={() => void api('/threads/' + thread.id + '/stop', {})}
                           onInProgress={onChatProgress}
                         />
-                      </DisplayPrefs.Provider>
+                      </MessageContext.Provider>
                     </CopilotKit>
                   )}
                 </QueueContext.Provider>

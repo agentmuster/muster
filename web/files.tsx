@@ -6,6 +6,7 @@ import {sessionPrLinks, type PrProvider} from '../shared/pr-links';
 import {sizeLabel} from './composer';
 import {api, sample, sampleFile} from './client';
 import {ago} from './labels';
+import {fileUrl as sharedFileUrl} from './file-links';
 const PullRequestsPanel = lazy(() => import('./pull-requests'));
 
 // diff2html and highlight.js load only when a diff is opened.
@@ -28,30 +29,12 @@ function fileKind(file: SharedFile) {
   return 'other';
 }
 const fileUrl = (thread: Thread, file: SharedFile) =>
-  sample
-    ? 'data:text/plain;charset=UTF-8,' + encodeURIComponent(sampleFile(file.id))
-    : `/api/threads/${thread.id}/files/${file.id}?v=${Math.round(file.mtime)}`;
+  sample ? 'data:text/plain;charset=UTF-8,' + encodeURIComponent(sampleFile(file.id)) : sharedFileUrl(thread, file);
 /** Folder shown under a file name: relative to the thread's folder when inside it. */
 function fileFolder(thread: Thread, file: SharedFile) {
   const dir = file.path.slice(0, file.path.length - file.name.length - 1);
   if (dir === thread.cwd) return './';
   return dir.startsWith(thread.cwd + '/') ? './' + dir.slice(thread.cwd.length + 1) : dir;
-}
-
-/** Finds the shared file a path in a chat message refers to: absolute, ~/, relative to the folder, or a unique name. */
-export function matchFile(thread: Thread, raw: string) {
-  const files = thread.files ?? [];
-  const text = raw
-    .trim()
-    .replace(/^file:\/\//, '')
-    .replace(/[),.;:]+$/, '');
-  if (!text || text.length > 1000 || /\s/.test(text)) return undefined;
-  const exact = files.find((file) => file.path === text);
-  if (exact) return exact;
-  const tail = text.replace(/^~\//, '/').replace(/^\.\//, '/');
-  if (tail.includes('/')) return files.find((file) => file.path.endsWith(tail.startsWith('/') ? tail : '/' + tail));
-  const named = files.filter((file) => file.name === text);
-  return named.length === 1 ? named[0] : undefined;
 }
 
 function FileView({thread, file}: {thread: Thread; file: SharedFile}) {

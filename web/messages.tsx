@@ -1,8 +1,10 @@
-import {createContext, useContext, useEffect, useRef, useState} from 'react';
+import {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {AssistantMessage, ImageRenderer, Markdown, UserMessage} from '@copilotkit/react-ui';
 import {pastedTagsToFences} from '../shared/pasted';
 import {SnippetModal, snippetSize, QueueContext} from './composer';
-export const DisplayPrefs = createContext({thinking: false, tools: false});
+import {chatLinkRenderer} from './file-links';
+import type {Thread} from './contracts';
+export const MessageContext = createContext<{thinking: boolean; tools: boolean; thread: Thread | null}>({thinking: false, tools: false, thread: null});
 
 function parseArgs(raw: string) {
   try {
@@ -192,9 +194,16 @@ function SnippetCard({label, text}: {label: string; text: string}) {
 }
 
 export function ChatMessage(props: any) {
-  const prefs = useContext(DisplayPrefs);
+  const prefs = useContext(MessageContext);
   const queueing = useContext(QueueContext);
   let {message} = props;
+  const source = message.role === 'assistant' && typeof message.content === 'string' ? message.content : '';
+  const threadId = prefs.thread?.id;
+  const files = prefs.thread?.files;
+  const renderers = useMemo(() => {
+    if (!threadId || !source) return props.markdownTagRenderers;
+    return {...props.markdownTagRenderers, a: chatLinkRenderer(source, {id: threadId, files})};
+  }, [source, threadId, files, props.markdownTagRenderers]);
   const {messages, inProgress, index, isCurrentMessage} = props;
   const Assistant = props.AssistantMessage ?? AssistantMessage;
   const User = props.UserMessage ?? UserMessage;
@@ -270,7 +279,7 @@ export function ChatMessage(props: any) {
           onRegenerate={() => queueing.retry?.()}
           onCopy={props.onCopy}
           feedback={props.messageFeedback?.[message.id] || null}
-          markdownTagRenderers={props.markdownTagRenderers}
+          markdownTagRenderers={renderers}
           ImageRenderer={Images}
         />
       )}
