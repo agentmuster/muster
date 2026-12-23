@@ -28,7 +28,7 @@ export function WorkApps({
     setError('');
     setProgress(
       action === 'connect' && !state?.installed
-        ? 'Downloading and verifying Composio…'
+        ? 'Installing Composio for this workspace…'
         : action === 'preview'
           ? 'Checking access and loading a preview…'
           : 'Checking connection…',
@@ -80,39 +80,50 @@ export function WorkApps({
   const connection = current && state?.connections[current];
   const name = current && workApps[current].name;
   const any = !!state && !!Object.keys(state.connections).length;
+  const waiting = pending && opened === pending.id && !error;
   return (
     <>
-      <p>
-        {editing ? (
-          'Choose a message or page to start a task.'
-        ) : (
-          <>
-            Start from a message or page, or connect later in <b>App menu → Work apps</b>.
-          </>
-        )}
-      </p>
       {!pending && !current && state && (
-        <div className="setup-box work-apps">
-          {appIds.map(app => {
-            const saved = state.connections[app];
-            const info = workApps[app];
-            return (
-              <div className="setup-row" key={app}>
-                <div>
-                  <strong>{info.name}</strong>
-                  <div className="setup-help">{saved ? 'Linked · ' + saved.label : info.purpose}</div>
+        <>
+          {any ? (
+            <p>Choose Manage to preview a message or page, or connect another app.</p>
+          ) : (
+            <p>
+              Sign in once with your own Composio account, then approve each app. You won’t need an API key.{' '}
+              <a href="https://composio.dev/pricing/for-you" target="_blank" rel="noreferrer">
+                Free plan available ↗
+              </a>
+            </p>
+          )}
+          <div className="setup-box work-apps">
+            {appIds.map(app => {
+              const saved = state.connections[app];
+              const info = workApps[app];
+              return (
+                <div className="setup-row" key={app}>
+                  <div>
+                    <strong>{info.name}</strong>
+                    <div className="setup-help">{saved ? 'Linked · ' + saved.label : info.purpose}</div>
+                  </div>
+                  <button
+                    disabled={locked || state.otherWindow}
+                    aria-label={(saved ? 'Manage ' : 'Connect ') + info.name}
+                    onClick={() => {
+                      setError('');
+                      if (saved || !state.installed) select(app);
+                      else void act('connect', app);
+                    }}
+                  >
+                    {saved ? 'Manage' : 'Connect'}
+                  </button>
                 </div>
-                <button
-                  disabled={locked || state.otherWindow}
-                  aria-label={(saved ? 'Manage ' : 'Connect ') + info.name}
-                  onClick={() => select(app)}
-                >
-                  {saved ? 'Manage' : 'Connect'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+          <p className="setup-help">
+            Composio handles sign-in and sees requests and results. Previews run only when you ask. Nothing syncs or posts automatically.
+          </p>
+        </>
       )}
       {current && (
         <div className="setup-box setup-auth">
@@ -123,9 +134,12 @@ export function WorkApps({
                 <>
                   <p>
                     {pending.step === 'login'
-                      ? 'Sign in to Composio to link your work apps. Check that the browser shows this code.'
-                      : 'Review the account and permissions in your browser, then return here.'}
+                      ? 'Check that your browser shows the same code. Then return here to connect ' + name + '.'
+                      : 'Review the ' + name + ' account and permissions in your browser, then return here.'}
                   </p>
+                  {pending.step === 'link' && current === 'microsoft_teams' && (
+                    <p className="setup-help">Use a work or school account. Your administrator may need to approve access.</p>
+                  )}
                   {pending.code && <code>{pending.code}</code>}
                   <a
                     target="_blank"
@@ -142,12 +156,15 @@ export function WorkApps({
                     ↗
                   </a>
                   <p className="setup-help" role="status">
-                    {opened === pending.id && !error ? 'Waiting for browser approval… ' : ''}
+                    {waiting && 'Waiting for approval. Muster checks automatically. '}
                     Link expires at {new Date(pending.expires).toLocaleTimeString()}.
                   </p>
-                  <button disabled={locked} onClick={() => void act('poll')}>
-                    Check approval
-                  </button>
+                  <details className="setup-other" key={pending.id}>
+                    <summary>Already approved in the browser?</summary>
+                    <button disabled={locked} onClick={() => void act('poll')}>
+                      Check approval
+                    </button>
+                  </details>
                 </>
               ) : (
                 <>
@@ -173,9 +190,10 @@ export function WorkApps({
               {connection ? (
                 <>
                   <p>
-                    {connection.label} · Verified {new Date(connection.checked).toLocaleString()}
+                    <b>Connected</b> · {connection.label}
+                    <span className="setup-help"> · Verified {new Date(connection.checked).toLocaleString()}</span>
                   </p>
-                  <p className="setup-help">Preview up to five items through Composio. Choose one to put in an editable draft.</p>
+                  <p className="setup-help">Preview up to five items through Composio. Choose one to start a draft.</p>
                   <button className="primary" disabled={locked} onClick={() => void act('preview')}>
                     Preview {name}
                   </button>
@@ -226,15 +244,12 @@ export function WorkApps({
                 </>
               ) : (
                 <>
-                  <p>{workApps[current].purpose} First, verify your account through Composio.</p>
+                  <p>Muster will install Composio for this workspace. Sign in to Composio, then approve {name} in your browser.</p>
                   <p className="setup-help">
-                    {!state?.installed && 'Muster will download the Composio CLI from GitHub for this profile. '}
-                    Composio handles authorization and sees requests and results. Review all permissions in the browser.
-                    {current === 'microsoft_teams' &&
-                      ' Use a work or school account. Your administrator may need to approve access.'}
+                    Muster downloads the connector from GitHub and verifies it before use. Composio sees requests and results.
                   </p>
                   <button className="primary" disabled={locked} onClick={() => void act('connect')}>
-                    {state?.installed ? 'Continue with Composio' : 'Install and connect'}
+                    Install and connect
                   </button>
                 </>
               )}
@@ -252,7 +267,7 @@ export function WorkApps({
           )}
         </div>
       )}
-      {progress && <p role="status">{progress}</p>}
+      {progress && !waiting && <p role="status">{progress}</p>}
       {(error || state?.otherWindow) && (
         <p role="alert">
           {error || 'Finish connecting in the other window.'}{' '}
@@ -261,12 +276,12 @@ export function WorkApps({
           </button>
         </p>
       )}
-      {!pending && (
+      {!pending && (!current || connection) && state && (
         <>
-          <p className="setup-help">Optional. Previews run only when you ask. No automatic sync, model requests or replies.</p>
-          <button disabled={locked} className="primary" onClick={() => next()}>
+          <button disabled={locked} className={any && !current ? 'primary' : undefined} onClick={() => next()}>
             {editing ? 'Return to workspace' : any ? 'Choose first task' : 'Skip for now'}
           </button>
+          {!editing && !any && <span className="setup-help"> Optional. Connect later in App menu → Work apps.</span>}
         </>
       )}
     </>

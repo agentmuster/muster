@@ -8,6 +8,12 @@
 
 ## Implementation log
 
+### 23 December 2026 · Shorter Composio setup
+
+The [work apps step](../web/work-apps.tsx) explains whose Composio account is used, links to plan details and keeps connection optional. The first install still requires confirmation. Once installed, **Connect** starts the selected app’s flow directly. Muster checks approval automatically after opening the browser. A manual check remains available under **Already approved in the browser?**.
+
+Both renderer builds, both TypeScript checks, 206 Node tests, 29 Python tests and the two desktop setup journeys passed. The packaged Apple silicon app also passed the isolated work-app test. These flows use simulated provider approvals. A separate first-run workspace on the development Mac reached Welcome and detected local Pi, Claude Code and Codex session files while the older service stayed online. Live approval and preview checks remain pending.
+
 ### 23 December 2026 · One guided setup with optional work apps
 
 **Developer outcome.** Start with a real task, whether it comes from a local coding session, an incoming request or a blank project. The [2025 Stack Overflow developer survey](https://survey.stackoverflow.co/2025/ai) found that more developers distrusted AI output than trusted it. Keep the original evidence visible and let the developer review a suggested brief before it affects a task. Treat the share of users with existing sessions as a hypothesis.

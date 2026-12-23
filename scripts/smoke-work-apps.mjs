@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, realpathSync, existsSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, realpathSync, existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -57,6 +57,8 @@ try {
     '#!/bin/sh\nexec "' + process.execPath + '" "' + path.join(root, 'test/fixtures/work-apps.mjs') + '" "$@"\n',
     {mode: 0o700},
   );
+  // Keep the fixture unavailable until the user has seen the install disclosure.
+  if (!liveCli) renameSync(cli, cli + '.fixture');
   const service = process.env.MUSTER_TEST_SERVICE;
   const node = service ? path.join(service, 'node/bin/node') : process.execPath;
   const loader = service ? path.join(service, 'service/node_modules/tsx/dist/loader.mjs') : import.meta.resolve('tsx');
@@ -92,13 +94,18 @@ try {
   await button('Connect accounts').click();
   await button('Continue without a provider').click();
   await button('Connect Microsoft Teams').waitFor();
+  await page.getByText(/your own Composio account/).waitFor();
+  await page.getByRole('link', {name: /Free plan available/}).waitFor();
   assert(!existsSync(path.join(data, 'work-apps')));
   await page.reload();
   await button('Connect Microsoft Teams').click();
-  if (liveCli) {
-    await button('Install and connect').click();
-    await page.getByRole('link', {name: /Sign in to Composio/}).waitFor({timeout: 150000});
-  } else await button('Continue with Composio').click();
+  await button('Install and connect').waitFor();
+  assert(!existsSync(path.join(data, 'work-apps')));
+  if (!liveCli) renameSync(cli + '.fixture', cli);
+  await button('Install and connect').click();
+  await page.getByRole('link', {name: /Sign in to Composio/}).waitFor({timeout: liveCli ? 150000 : 15000});
+  await page.getByText(/Already approved in the browser/).click();
+  await button('Check approval').waitFor();
   await button('Cancel connection').click();
   await button('Connect Microsoft Teams').waitFor();
   await capture('13-mac-optional');
@@ -115,11 +122,12 @@ try {
       ['Confluence', 'Deploy the API'],
     ]) {
       await button('Connect ' + name).click();
-      await button('Continue with Composio').click();
       if (name === 'Microsoft Teams') {
         await page.getByRole('link', {name: /Sign in to Composio/}).click();
+        await page.getByText(/Muster checks automatically/).waitFor();
+        await page.getByText(/work or school account/).waitFor();
       }
-      await page.getByRole('link', {name: /Authorize/}).click();
+      await page.getByRole('link', {name: new RegExp('Authorize ' + name)}).click();
       await button('Preview ' + name).click();
       await page.getByText(text, {exact: true}).waitFor();
       if (name === 'Confluence') {

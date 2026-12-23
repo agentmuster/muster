@@ -4,8 +4,8 @@ Choose **Set up workspace** on first launch, or **App menu → Work apps** later
 
 ## One task from start to finish
 
-1. Choose an app. On the first connection, **Install and connect** downloads the Composio CLI from GitHub into the private Muster profile and checks its checksum. No shell changes are needed.
-2. Sign in to Composio in your browser. Match the code shown by Muster. Return to authorize the selected app or pick a previously linked account. Check the requested permissions before approving. Some organizations require an administrator.
+1. Choose **Connect** beside an app. If Composio is missing, **Install and connect** downloads the connector from GitHub into this Muster profile and verifies it. No shell changes are needed.
+2. Sign in with your own Composio account when prompted. Check that the browser code matches Muster. Your [Composio plan](https://composio.dev/pricing/for-you) applies and you don't need to enter an API key. Return to Muster to authorize the app or choose an existing account. Review the permissions before approving. Teams requires a work or school account and may require admin approval. Additional apps reuse the active Composio sign-in.
 3. Check the workspace, email address or site. A linked identity means the provider recognized that account. Choose **Preview** to test content access separately. A successful preview can have zero results.
 4. Select a result to prepare an editable draft. A ticket such as `PAY-42` filters your selected local sessions. Choose a matching session to add context and check its working folder, or keep just the work item. If you skipped history, choose a project folder directly.
 5. Optionally ask the selected model for a short brief. Review the text before clicking **Send text for a brief**. That call sends the draft for a proposed goal, first check and verification step. It does not attach the selected session, files or other preview results. It can use subscription quota or API credit.
@@ -34,7 +34,7 @@ Enabling a feed allows background reads, including messages and potentially atta
 
 ## Recover or disconnect
 
-- If you closed the browser, reopen the link for the current attempt or use **Check approval**. Cancel an expired attempt and start again. A service restart ends pending prompts. You can select a completed connection after signing back in.
+- Muster checks automatically after you open the browser. If you closed it, choose **Reopen browser**. If you already approved, expand **Already approved in the browser?** and choose **Check approval**. Start again if the link expired. A service restart ends pending prompts. You can select a completed connection after signing back in.
 - If you picked the wrong account or a preview fails, open **Work apps → Manage**. Check the account and its permissions. Use **Disconnect** and then **Connect** to select another account. Provider approval can be denied even when identity verification succeeds.
 - **Disconnect** removes the local binding and pauses modules that used it. It preserves prior work and does not revoke a shared upstream authorization. Remove obsolete grants in Composio or the provider's connected-app settings. To resume a paused module, turn it off and explicitly select a new account before enabling it.
 - An older local service can still open its workspace. For work apps, update the companion service from **Muster menu bar → Local service → Update or repair** after finishing active jobs.

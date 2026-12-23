@@ -478,7 +478,6 @@ try {
     await button(win, 'Connect Slack').waitFor();
     await capture('08-mac-apps');
     await button(win, 'Connect Slack').click();
-    await button(win, 'Continue with Composio').click();
     await win.getByText('123456', {exact: true}).waitFor();
     await win.getByRole('link', {name: /Sign in to Composio/}).click();
     await win.getByRole('link', {name: /Authorize Slack/}).click();
