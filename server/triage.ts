@@ -112,7 +112,7 @@ const stamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 const oneLine = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max);
 const byTime = (a: InboxItem, b: InboxItem) => Date.parse(a.time) - Date.parse(b.time);
 /** Messages in the same chat or ticket share a conversation. */
-export const conversationOf = (item: InboxItem) => `${item.module}:${item.feed}:${item.group || item.id}`;
+export const conversationOf = (item: InboxItem) => `${item.module}:${item.feed}${item.binding ? '@' + item.binding : ''}:${item.group || item.id}`;
 const since = (ms: number) => {
   const minutes = Math.max(1, Math.round(ms / 60_000));
   return minutes < 120 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
@@ -342,7 +342,7 @@ class Triage {
         .sort(byTime)
         .slice(-MAX_NEW);
       if (!fresh.length) return;
-      const open = store.requests.filter(request => request.status === 'open').sort((a, b) => b.updated - a.updated).slice(0, MAX_OPEN);
+      const open = store.requests.filter(request => request.status === 'open' && request.items.some(key => items.has(key))).sort((a, b) => b.updated - a.updated).slice(0, MAX_OPEN);
       const linked = new Set(open.map(request => request.thread).filter((id): id is string => !!id));
       let threads: WorkThread[] = [];
       try {
@@ -354,6 +354,10 @@ class Triage {
       let created: InboxRequest[] = [];
       try {
         const result = await ask(buildPrompt(open, fresh, items, forced, threads));
+        if (fresh.some(item => item.binding)) {
+          const active = new Set(modules.allItems().map(item => item.key));
+          if (fresh.some(item => !active.has(item.key))) return;
+        }
         // Re-read: the owner may have marked requests done while the model was working.
         store = read();
         const current = open.map(request => store.requests.find(entry => entry.id === request.id) ?? request);

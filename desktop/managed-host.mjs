@@ -13,7 +13,7 @@ export function managedHost({app, dialog, where, client, reload}) {
     app.relaunch({args: [...process.argv.slice(1).filter((arg) => arg !== '--live'), '--preview']});
     app.quit();
   }
-  async function manage(action) {
+  async function manage(action, welcome = false) {
     if (working) return false;
     working = true;
     let retry = false;
@@ -44,15 +44,19 @@ export function managedHost({app, dialog, where, client, reload}) {
         force = info.liveLegacy;
       }
       if (action === 'install') {
+        const sample = welcome && !migrate;
+        const buttons = ['Set up my workspace', 'Use existing Pi', ...(sample ? ['Explore a sample workspace'] : []), 'Cancel'];
         const {response} = await dialog.showMessageBox({
-          message: 'Prepare your workspace',
-          detail:
-            'Muster includes private Node, Python and Pi runtimes. Setup will check for the latest Pi and connect your accounts. Your existing tools stay installed.',
-          buttons: ['Set up automatically', 'Use existing Pi', 'Cancel'],
-          cancelId: 2,
+          message: sample ? 'Welcome to Muster' : 'Prepare your workspace',
+          detail: 'Set up a private local service with Node, Python and Pi. Your existing tools stay installed. ' +
+            'You’ll choose which sessions to include and which accounts to connect.' +
+            (sample ? ' The offline sample uses fictional data.' : ''),
+          buttons,
+          cancelId: buttons.length - 1,
           defaultId: 0,
         });
-        if (response === 2) return false;
+        if (sample && response === 2) demo();
+        if (response !== 0 && response !== 1) return false;
         managedPi = response === 0;
       }
       if (action !== 'install' || info.jobs) {
@@ -102,17 +106,7 @@ export function managedHost({app, dialog, where, client, reload}) {
   }
   async function begin() {
     if (!bundled || (await client.health())) return true;
-    if (!service.current() && !process.argv.includes('--live')) {
-      const {response} = await dialog.showMessageBox({
-        message: 'Welcome to Muster',
-        detail: 'Explore an offline sample or set up a local service to work with your own projects.',
-        buttons: ['Explore a sample workspace', 'Set up my workspace', 'Cancel'],
-        cancelId: 2,
-      });
-      if (response === 0) demo();
-      if (response !== 1) return false;
-    }
-    return manage('install');
+    return manage('install', !service.current() && !process.argv.includes('--live'));
   }
   function menu() {
     if (!bundled) return [];

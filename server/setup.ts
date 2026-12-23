@@ -26,7 +26,7 @@ export function setupStore(data: string, validateFolder: (value: string) => stri
       const value = JSON.parse(readFileSync(file, 'utf8'));
       if (
         value.version !== 1 ||
-        !['welcome', 'install', 'sources', 'provider', 'processing', 'tasks', 'ready'].includes(value.step) ||
+        !['welcome', 'install', 'sources', 'provider', 'processing', 'apps', 'tasks', 'ready'].includes(value.step) ||
         !Number.isSafeInteger(value.revision) ||
         !/^(pending|legacy|[a-f0-9-]{36})$/.test(value.scope) ||
         (value.history !== null &&
@@ -65,9 +65,10 @@ export function setupStore(data: string, validateFolder: (value: string) => stri
         if (!['install', 'provider', 'sources'].includes(request.step)) throw Error('Invalid setup step.');
         next.step = request.step;
         break;
+      case 'apps':
       case 'tasks':
         if (!current.history) throw Error('Choose history first.');
-        next.step = 'tasks';
+        next.step = request.action;
         break;
       case 'choose': {
         const {sources, projects} = request;
@@ -108,7 +109,7 @@ export function setupStore(data: string, validateFolder: (value: string) => stri
         }
         delete next.startFresh;
         next.history = choice;
-        next.step = choice.sources.length ? 'processing' : 'tasks';
+        next.step = choice.sources.length ? 'processing' : request.reviewApps === true ? 'apps' : 'tasks';
         next.analysis = {
           state: request.learn && choice.sources.length ? 'pending' : 'skipped',
           started: Date.now(),

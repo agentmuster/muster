@@ -7,7 +7,7 @@ export type HistoryChoice = {sources: Engine[]; projects: string[]; since?: numb
 export type SetupState = {
   version: 1;
   revision: number;
-  step: 'welcome' | 'install' | 'sources' | 'provider' | 'processing' | 'tasks' | 'ready';
+  step: 'welcome' | 'install' | 'sources' | 'provider' | 'processing' | 'apps' | 'tasks' | 'ready';
   history: HistoryChoice | null;
   scope: string;
   migrated?: boolean;

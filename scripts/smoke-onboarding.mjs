@@ -47,9 +47,10 @@ const mock = createServer(async (req, res) => {
     res.end(JSON.stringify({error: {message: 'Expired API token', type: 'authentication_error'}}));
     return;
   }
+  const brief = request.tools?.some(t => t.function?.name === 'submit_brief');
   const learn = request.tools?.some(t => t.function?.name === 'submit_lessons');
   const followup = request.messages.some(m => m.role === 'tool');
-  calls.push({learn, raw, followup});
+  calls.push({learn, brief, raw, followup});
   const lesson = {
     ref: 'new',
     kind: 'how-to-work',
@@ -66,7 +67,11 @@ const mock = createServer(async (req, res) => {
     attention: [],
   };
   const delta =
-    learn && !followup
+    brief && !followup
+      ? {tool_calls: [{index: 0, id: 'call_brief', type: 'function', function: {name: 'submit_brief', arguments: JSON.stringify({
+          goal: 'Trace duplicate invoices in PAY-42.', check: 'Check retry handling.', verification: 'Replay a duplicate event.',
+        })}}]}
+      : learn && !followup
       ? {tool_calls: [{index: 0, id: 'call_1', type: 'function', function: {name: 'submit_lessons', arguments: JSON.stringify(args)}}]}
       : {content: 'READY'};
   res.writeHead(200, {'content-type': 'text/event-stream'});
@@ -111,6 +116,9 @@ async function shot(name) {
   }
 }
 try {
+  env.MUSTER_COMPOSIO_BIN = path.join(home, 'composio-fixture');
+  writeFileSync(env.MUSTER_COMPOSIO_BIN, '#!/bin/sh\nexec "' + process.execPath + '" "' +
+    path.join(root, 'test/fixtures/work-apps.mjs') + '" "$@"\n', {mode: 0o700});
   const port = await listen(mock);
   const probe = createServer();
   const n = await listen(probe);
@@ -160,6 +168,7 @@ try {
       event('user_message', 'EXCLUDED-PRIVATE', '2001-01-01T00:00:00Z'),
       event('user_message', 'Finish payment review'),
       event('agent_message', 'Checking payments.'),
+      event('agent_message', 'Ticket PAY-42'),
       event('user_message', 'Run the payment tests before shipping.'),
       event('agent_message', 'The payment checks finished.'),
       event('user_message', 'Summarize all test failures first.'),
@@ -204,12 +213,12 @@ try {
   await page.goto(base);
   await page.locator('#password').fill(readFileSync(path.join(data, 'initial-password.txt'), 'utf8').trim());
   await page.locator('#password').press('Enter');
-  await button(page, 'Use existing work').waitFor();
+  await button(page, 'Set up workspace').waitFor();
   await page.locator('.discovery').getByText('1 file', {exact: true}).nth(2).waitFor();
   assert.equal(JSON.parse(readFileSync(path.join(data, 'setup.json'), 'utf8')).history, null);
   assert.equal(calls.length, 0);
   await shot('01-welcome');
-  await button(page, 'Use existing work').click();
+  await button(page, 'Set up workspace').click();
   await button(page, 'Connect accounts').waitFor({timeout: 90000});
   const installed = JSON.parse(readFileSync(path.join(data, 'pi-runtime/installed.json'), 'utf8'));
   assert.equal(installed.fallback, true);
@@ -350,7 +359,10 @@ try {
   assert.equal(calls.filter(c => c.learn && !c.followup).length, 1);
   assert(!calls.some(c => c.raw.includes('EXCLUDED-PRIVATE')));
   assert.equal(JSON.parse(readFileSync(path.join(data, 'lessons/lessons.json'), 'utf8')).learning, 'off');
-  await button(page, 'Choose your first task').click();
+  await button(page, 'Continue to work apps').click();
+  await page.getByRole('heading', {name: 'Connect work apps'}).waitFor();
+  await shot('05-apps');
+  await button(page, 'Skip for now').click();
   const task = label => page.locator('.setup-task').filter({hasText: label});
   await page.getByLabel('Filter recent tasks').fill('shipping');
   await task('Finish payment review').waitFor();
@@ -401,6 +413,20 @@ try {
   console.log(
     'Verified installation, private API-key flow, model test, 90-day scope, nested repository, project/global learning, draft and return visit.',
   );
+  // A newly installed renderer can be talking to a service from the previous build.
+  await page.route('**/api/status', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    delete json.workApps;
+    await route.fulfill({response, json});
+  });
+  await page.reload();
+  await button(page, 'App menu').click();
+  await page.locator('.app-menu').getByRole('button', {name: /^Work apps/}).click();
+  await page.getByText(/This service predates Work apps/).waitFor();
+  await button(page, 'Return to workspace').click();
+  await page.unroute('**/api/status');
+  console.log('Verified that the previous service can return to work without writing an unsupported setup step.');
   if (process.platform === 'darwin' && process.argv.includes('--desktop')) {
     mkdirSync(path.join(home, '.config/muster'), {recursive: true});
     writeFileSync(path.join(home, '.config/muster/desktop.json'), JSON.stringify({url: base, dataDir: data}));
@@ -442,6 +468,42 @@ try {
     await button(win, 'Use an API key').click();
     await win.locator('input[name="answer"]').waitFor();
     await button(win, 'Cancel sign-in').click();
+    await button(win, 'Return to workspace').click();
+    await button(win, 'App menu').click();
+    await win.locator('.app-menu').getByRole('button', {name: /^Work apps/}).click();
+    const count = calls.length;
+    const capture = async name => {
+      if (screenshots) await win.screenshot({path: path.join(screenshots, name + '.png')});
+    };
+    await button(win, 'Connect Slack').waitFor();
+    await capture('08-mac-apps');
+    await button(win, 'Connect Slack').click();
+    await button(win, 'Continue with Composio').click();
+    await win.getByText('123456', {exact: true}).waitFor();
+    await win.getByRole('link', {name: /Sign in to Composio/}).click();
+    await win.getByRole('link', {name: /Authorize Slack/}).click();
+    await win.getByText(/Example workspace · Rae/).waitFor();
+    await button(win, 'Preview Slack').click();
+    await win.getByText(/PAY-42 Can/).waitFor();
+    await capture('09-mac-preview');
+    await win.locator('.setup-task').filter({hasText: 'PAY-42'}).click();
+    await win.locator('.setup-task').filter({hasText: 'Finish payment review'}).click();
+    assert.equal(await win.getByLabel('Filter recent tasks').inputValue(), 'PAY-42');
+    assert.equal(await win.getByLabel('Working folder').inputValue(), repo);
+    assert.match(await win.getByLabel('First message').inputValue(), /PAY-42/);
+    assert.equal(calls.length, count, 'preview must not send model requests');
+    await win.getByText('Turn this into a task brief with AI').click();
+    await button(win, 'Send text for a brief').click();
+    await button(win, 'Add brief to draft').waitFor({timeout: 85000});
+    assert.equal(calls.filter(c => c.brief && !c.followup).length, 1);
+    const request = calls.find(c => c.brief).raw;
+    assert(request.includes('PAY-42') && !request.includes('OTHER-PRIVATE') && !request.includes('Checking payments.'));
+    await capture('10-mac-brief');
+    await button(win, 'Add brief to draft').click();
+    await button(win, 'Open draft in Muster').click();
+    await win.waitForFunction(() => document.querySelector('.copilotKitInput textarea')?.value.includes('Trace duplicate invoices'));
+    await capture('11-mac-draft');
+    console.log('Verified Mac work app login, account selection, preview, local ticket matching, scoped AI brief and unsent draft.');
     await app.close();
     app = undefined;
     console.log('Verified Mac sign-in, shared workspace and setup re-entry.');

@@ -539,7 +539,7 @@ function urlWith(changes: Record<string, string>) {
 }
 
 export function Workspace({desktop = false}: {desktop?: boolean}) {
-  const [configure, setConfigure] = useState<false | 'provider' | 'sources'>(false);
+  const [configure, setConfigure] = useState<false | 'provider' | 'sources' | 'apps'>(false);
   const [showWorkspaceGuide, setShowWorkspaceGuide] = useState(false);
   const [sidebar, setSidebar] = usePref('sidebar', true);
   const [review, setReview] = useState(false);
@@ -1389,6 +1389,10 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
         api={api}
         editing={configure}
         cancel={() => setConfigure(false)}
+        reviewModule={id => {
+          setModuleFocus(id);
+          setPanel('modules');
+        }}
         done={async (next, folder, chosen, created, draft) => {
           if (!configure || created) {
             setSidebar(true);
@@ -1746,6 +1750,12 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
               <>
                 <div className="menu-backdrop" onClick={() => setAppMenu(false)} />
                 <div className="thread-menu app-menu" role="menu">
+                  {status?.setup && !status.preview && (
+                    <button className="menu-item" onClick={() => {
+                      setAppMenu(false);
+                      setConfigure('apps');
+                    }}>Work apps<small>Connect accounts or start from a message or page</small></button>
+                  )}
                   {status?.setup && (
                     <button
                       className="menu-item"
@@ -2068,6 +2078,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                 setTab('history');
                 setShowWorkspaceGuide(false);
               }}>{status?.setup?.history?.sources.length ? 'Browse history' : 'Find local sessions'}</button>
+              {status?.setup && !status.preview && <button onClick={() => setConfigure('apps')}>Work apps</button>}
               <button aria-label="Dismiss workspace guide" onClick={() => setShowWorkspaceGuide(false)}>×</button>
             </div>
           )}

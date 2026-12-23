@@ -31,6 +31,8 @@ export type ModuleInfo = {
   providers?: {pullRequests?: {links: {host: string; path: string}[]; mergeAction: string}};
   tools?: string[];
   connectors?: string[];
+  binding?: string;
+  workAccount?: {binding: string; label: string};
   install?: InstallInfo;
   /** The module's sign-in to its service, when it has one. */
   oauth?: {label: string; connected: boolean; connectedAt?: number; account?: string};
@@ -174,18 +176,23 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
   const load = async () => {
     const data = await props.api('/modules');
     setInstallDisabled(!!data.installDisabled);
+    if (props.initial && !data.modules.some((m: ModuleInfo) => m.id === props.initial)) setTab('browse');
     replaced(data.modules);
   };
   useEffect(() => {
     void load().catch(error => setStatus({all: error.message}));
   }, []);
-  const save = async (module: ModuleInfo, enabled = module.enabled) => {
+  const save = async (module: ModuleInfo, enabled = module.enabled, binding?: string | null) => {
+    if (enabled && !module.enabled && module.connectors?.includes('composio')) {
+      const account = module.binding ? module.workAccount?.label || 'a disconnected account' : 'your default Composio CLI account';
+      if (!confirm('Enable ' + module.name + ' with ' + account + '? This permits background Inbox reads and agent tools. Messages may go to your model and trigger existing automations.')) return;
+    }
     setStatus(s => ({...s, [module.id]: 'Saving…'}));
     // The switch moves at once; a failed save puts it back.
     setModules(list => list?.map(m => (m.id === module.id ? {...m, enabled} : m)) ?? list);
     try {
       const draft = drafts[module.id];
-      const data = await props.api(`/modules/${module.id}/settings`, {enabled, values: draft.values, secrets: draft.secrets});
+      const data = await props.api(`/modules/${module.id}/settings`, {enabled, binding, values: draft.values, secrets: draft.secrets});
       setModules(data.modules);
       props.changed(data.modules);
       setDrafts(d => d[module.id] === draft ? {...d, [module.id]: {values: {...draft.values}, secrets: {}}} : d);
@@ -260,6 +267,7 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
           </div>
           {tab === 'browse' ? (
             <Browse
+              initial={props.initial}
               api={props.api}
               disabled={installDisabled}
               review={preview => {
@@ -342,6 +350,19 @@ export function ModulesSettings(props: {api: Api; close: () => void; changed: (m
                 </button>
               </header>
               {module.description && <p className="muted">{module.description}</p>}
+              {module.connectors?.includes('composio') && (
+                <div className="module-connect">
+                  <span>{module.binding ? (module.workAccount?.binding === module.binding
+                    ? 'Linked to ' + module.workAccount.label : 'Paused · reselect an account from Work apps')
+                    : 'Uses the default Composio CLI. Connect an account in App menu → Work apps.'}</span>
+                  {!module.enabled && module.workAccount && module.binding !== module.workAccount.binding && (
+                    <button onClick={() => void save(module, false, module.workAccount!.binding)}>Use {module.workAccount.label}</button>
+                  )}
+                  {!module.enabled && module.binding && (
+                    <button onClick={() => void save(module, false, null)}>Use default CLI</button>
+                  )}
+                </div>
+              )}
               {module.oauth && (
                 <div className={'module-connect' + (module.oauth.connected ? ' connected' : '')}>
                   {module.oauth.connected ? (

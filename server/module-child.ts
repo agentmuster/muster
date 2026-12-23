@@ -52,7 +52,7 @@ try {
     log: (...args: unknown[]) => console.error(...args),
   };
   if ((request.connectors ?? []).includes('composio')) {
-    ctx.composio = (url, options) => composio(url, options, allowed);
+    ctx.composio = (url, options) => composio(url, options, allowed, request.work);
   }
 
   const loaded = await import(pathToFileURL(request.entry).href);
@@ -92,8 +92,10 @@ async function call(module: MusterModule, request: any, ctx: ModuleContext): Pro
  * Runs `composio proxy` and returns the API's JSON answer. With binary, the answer is a file: Composio hands back a
  * short-lived download link, which is fetched here (not by the module), so its storage host needs no manifest entry.
  */
-async function composio(url: string, options: {toolkit: string; method?: string; body?: unknown; binary?: boolean}, allowed: Set<string>) {
-  const answer = await composioCall(url, options, allowed);
+type WorkAccess = {bin: string; home: string; env: NodeJS.ProcessEnv; account: string; toolkit: string};
+
+async function composio(url: string, options: {toolkit: string; method?: string; body?: unknown; binary?: boolean}, allowed: Set<string>, work?: WorkAccess) {
+  const answer = await composioCall(url, options, allowed, work);
   if (!options.binary) return answer;
   const link = answer?.binary_data?.url;
   if (typeof link !== 'string') {
@@ -112,16 +114,32 @@ async function composio(url: string, options: {toolkit: string; method?: string;
   return {contentType, size: bytes.length, data: bytes.toString('base64')};
 }
 
-async function composioCall(url: string, options: {toolkit: string; method?: string; body?: unknown}, allowed: Set<string>) {
+async function composioCall(url: string, options: {toolkit: string; method?: string; body?: unknown}, allowed: Set<string>, work?: WorkAccess) {
   const host = new URL(url).host.toLowerCase();
   if (!allowed.has(host)) throw new Error(`This module may not contact ${host}. Add it to the manifest's network list.`);
   if (!/^[a-z0-9_-]{1,60}$/.test(options.toolkit)) throw new Error('Invalid Composio toolkit name.');
   const method = (options.method ?? 'GET').toUpperCase();
   if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new Error('Invalid method.');
   const args = ['proxy', url, '--toolkit', options.toolkit, '--method', method];
+  if (work) {
+    const target = new URL(url);
+    const slack = options.toolkit === 'slack';
+    const batch = options.body as {requests?: {method: string; url: string}[]} | undefined;
+    const teamsRead = options.toolkit === 'microsoft_teams' && method === 'POST' &&
+      (target.pathname === '/v1.0/search/query' ||
+        (target.pathname === '/v1.0/$batch' && Array.isArray(batch?.requests) &&
+          batch.requests.every(r => r.method === 'GET' && /^\/(me|teams|chats)[/?]/.test(r.url))));
+    const read = method === 'GET' && !options.body && (slack
+      ? (host === 'files.slack.com' || /^\/api\/(auth\.test|search\.messages|users\.(info|conversations)|conversations\.(history|replies|info))$/.test(target.pathname))
+      : /^\/v1\.0\/(me|teams|chats)(\/|$)/.test(target.pathname));
+    if (work.toolkit !== options.toolkit || target.protocol !== 'https:' || target.username || target.password ||
+        !(slack ? ['slack.com', 'files.slack.com'].includes(host) : host === 'graph.microsoft.com') ||
+        !(read || teamsRead)) throw Error('This request is outside the connected work app.');
+    args.push('--account', work.account);
+  }
   if (options.body !== undefined) args.push('-H', 'Content-Type: application/json', '-d', JSON.stringify(options.body));
   return new Promise<any>((resolve, reject) => {
-    const child = spawn('composio', args, {stdio: ['ignore', 'pipe', 'pipe']});
+    const child = spawn(work?.bin || 'composio', args, {cwd: work?.home, env: work?.env, stdio: ['ignore', 'pipe', 'pipe']});
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), 90_000);
@@ -135,6 +153,7 @@ async function composioCall(url: string, options: {toolkit: string; method?: str
       try {
         const data = JSON.parse(out);
         if (data?.successful === false) {
+          if (work) return reject(Error('Check the account and permissions in Work apps.'));
           const hint = /NoActiveConnection/.test(String(data.slug)) ? ` Run: composio link ${options.toolkit}` : '';
           return reject(new Error(String(data.error ?? 'Composio call failed') + hint));
         }
@@ -143,6 +162,7 @@ async function composioCall(url: string, options: {toolkit: string; method?: str
         }
         resolve(data);
       } catch {
+        if (work) return reject(Error('Check the account and permissions in Work apps.'));
         const reason = (err || out).replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').find(line => line.trim()) ?? '';
         reject(new Error('Composio call failed' + (reason ? ': ' + reason.slice(0, 300) : '')));
       }

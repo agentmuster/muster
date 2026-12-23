@@ -4,9 +4,9 @@ Muster for Mac opens a two-pane workspace with an optional inspector for reviewi
 
 ## Set up your own workspace
 
-Open the [managed Mac build](install.md#managed-mac-test-build) and choose **Set up my workspace**. For a clean Mac choose **Set up automatically**. When upgrading a recognized older service, finish your current runs before choosing **Migrate**. The service keeps your existing workspace and saves a backup. An unknown process on the port blocks installation.
+Open the [managed Mac build](install.md#managed-mac-test-build) and choose **Set up my workspace**. When upgrading a recognized older service, finish your current runs before choosing **Migrate**. The service keeps your existing workspace and saves a backup. An unknown process on the port blocks installation.
 
-In the shared wizard choose **Use existing work** for local session search or **Start fresh** for a blank workspace. The [first-task guide](guide.md#choose-what-to-share) explains each step. Press **⌘B** to show the sidebar. Use **History → Add history** after a fresh start. If you already have a workspace, open **App menu → Workspace setup**. Use **My work** to return to threads you have started. Closing the window leaves the menu bar app running. Choose **Quit** from the menu bar to exit the desktop app.
+Choose **Set up workspace**. The wizard checks for local sessions, skips import on an empty profile and offers [work apps](work-apps.md) in either case. Choose **Continue without history** to leave detected sessions alone. The [first-task guide](guide.md#choose-what-to-share) explains each step. Press **⌘B** to show the sidebar. Use **History → Add history** after a fresh start. If you already have a workspace, open **App menu → Workspace setup**. Use **My work** to return to threads you have started. Closing the window leaves the menu bar app running. Choose **Quit** from the menu bar to exit the desktop app.
 
 ## Try the offline preview
 

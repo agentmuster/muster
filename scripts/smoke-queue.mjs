@@ -877,7 +877,7 @@ async function run() {
       mkdirSync(path.join(home, '.config/muster'), {recursive: true});
       writeFileSync(path.join(home, '.config/muster/desktop.json'), JSON.stringify({url: origin, dataDir: data}));
       const page = await launch(false);
-      await page.getByText('Start fresh', {exact: true}).waitFor();
+      await page.getByText('Set up workspace', {exact: true}).waitFor();
       console.log('Checking Mac fixture actions');
       await checkActions({page, origin, api, button, home, mac: true, desktop});
     }
@@ -906,15 +906,16 @@ async function run() {
     .waitFor();
   await login.fill(password);
   await login.press('Enter');
-  await button(web, 'Start fresh').waitFor();
+  await button(web, 'Set up workspace').waitFor();
   await web.getByText(/No prior tool sessions found/).waitFor();
   await capture(web, 'web-setup-1');
-  await button(web, 'Start fresh').click();
+  await button(web, 'Set up workspace').click();
   await button(web, 'Connect accounts').click();
   await button(web, 'Continue without a provider').waitFor();
   await capture(web, 'web-setup-2');
   await web.reload();
   await button(web, 'Continue without a provider').click();
+  await button(web, 'Skip for now').click();
   await web.getByRole('heading', {name: 'Start your first task'}).waitFor();
   assert.deepEqual((await api('/status')).setup.history.sources, []);
   await button(web, 'Open workspace').waitFor();

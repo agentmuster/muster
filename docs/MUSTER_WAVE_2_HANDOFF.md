@@ -8,6 +8,20 @@
 
 ## Implementation log
 
+### 23 December 2026 · One guided setup with optional work apps
+
+**Developer outcome.** Start with a real task, whether it comes from a local coding session, an incoming request or a blank project. The [2025 Stack Overflow developer survey](https://survey.stackoverflow.co/2025/ai) found that more developers distrusted AI output than trusted it. Keep the original evidence visible and let the developer review a suggested brief before it affects a task. Treat the share of users with existing sessions as a hypothesis.
+
+- [Mac launch](../desktop/managed-host.mjs) combines first-run choices into one prompt. The [shared wizard](../web/setup.tsx) checks directory entries and suggests the applicable steps. A complete empty scan skips history. Partial checks keep the review available. The older **Use existing work** and **Start fresh** welcome buttons described below have been retired.
+- [Work apps](work-apps.md) is optional for every profile and can be reopened independently. The [local connector](../server/work-apps.ts) uses Composio for Slack, Teams, Confluence Cloud and Outlook. The CLI is downloaded and verified only on request. Hosted sign-in and connection selection stay separate from Pi credentials. There is no shared project key.
+- A developer can preview recent items on demand and bring one into an editable draft. Ticket IDs narrow the local session search. Only a chosen session contributes context. A separate, explicit model request prepares a goal, a first check and a verification step from the draft text. The user can discard that suggestion or add it to the original.
+- Ongoing Inbox checks use separately reviewed and enabled [modules](modules.md). Bound modules specify the selected account on calls and use independent cursors, item IDs and conversation groups. Removing the local binding pauses the module. Existing CLI configurations retain their previous behavior.
+- The [post-build suite](../scripts/verify-onboarding.sh) covers an empty profile, an existing workspace, optional account and site selection, scoped previews, ticket matching, a real Pi request to a local model fixture, cancellation, restart, draft review, installation and migration. [Connection tests](../test/work-apps.test.ts) cover wrong identities, stale approvals, denied access and private state.
+
+**Mac verification.** The Apple silicon disk image passed `hdiutil verify`. The mounted application archive and service matched the build. The packaged app and extracted service ran against an isolated home. A separate network check installed the pinned Composio CLI and cancelled the real sign-in before approval. The official [Slack, Microsoft Teams and Outlook modules](https://github.com/agentmuster/muster-modules/tree/d65c4644b45e88b0ee43842905af3d1fc0a792ca/packages) completed feed checks against simulated provider responses, with explicit account IDs.
+
+**Live acceptance remains separate.** Before recommending a production rollout, use [the acceptance checklist](work-apps.md#release-checks) with real consent screens, workspaces and a clean macOS installation. Validate time to first useful draft, the ability to explain what was shared, switching accounts, and successful return to the task. Keep message content, account labels and paths out of analytics.
+
 ### 17 December 2026 · Saved accounts after restart
 
 The isolated upgrade preserved the thread, model choice and Pi credential file, but initially showed the Codex account as disconnected. The provider list depended on Pi’s in-memory availability check. With the same stored account the SDK returned false when that check was disabled and true when enabled, without a network request or credential change. The [connection service](../server/connections.ts) now allows the initial local refresh and disables remote catalog requests. The [cold-start fixture](../test/fixtures/saved-provider.mjs) starts a separate process to check a saved provider, a provider without approval, zero fetches and unchanged credential bytes. A saved account and an explicit successful model request remain separate states. The optional test result is per service process.

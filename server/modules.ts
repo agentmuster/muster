@@ -1,3 +1,5 @@
+import {moduleAccount} from './work-apps.js';
+import {composioCli} from './composio-cli.js';
 import {spawn} from 'node:child_process';
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync} from 'node:fs';
@@ -55,6 +57,7 @@ export const REVIEWED_PR = 'reviewed-pr';
 
 /** An Inbox entry: a feed item plus where it came from and whether the owner has dealt with it. */
 export type InboxItem = {
+  binding?: string;
   key: string;
   module: string;
   feed: string;
@@ -320,7 +323,7 @@ export class Modules {
     }
   }
 
-  private settings(): Record<string, {enabled?: boolean; values?: Record<string, unknown>}> {
+  private settings(): Record<string, {enabled?: boolean; binding?: string; values?: Record<string, unknown>}> {
     return readJson(SETTINGS_FILE, {});
   }
 
@@ -359,12 +362,15 @@ export class Modules {
     const secrets = this.secrets();
     return [...this.manifests.values()].map(manifest => {
       const missing = this.missing(manifest, secrets);
+      const account = manifest.connectors.includes('composio') && moduleAccount(DATA, manifest.id);
       return {
         id: manifest.id,
         name: manifest.name,
         description: manifest.description,
         version: manifest.version,
         enabled: this.enabled(manifest.id),
+        binding: this.settings()[manifest.id]?.binding,
+        workAccount: account ? {label: account.label, binding: account.binding} : undefined,
         settings: manifest.settings,
         values: this.values(manifest),
         secretsSet: Object.fromEntries(
@@ -390,6 +396,8 @@ export class Modules {
   /** What a module still needs before it can run: required settings, and its sign-in. */
   private missing(manifest: Manifest, secrets = this.secrets()) {
     const missing = manifest.settings.filter(field => field.required && !this.hasValue(manifest, field, secrets)).map(f => f.label);
+    const binding = this.settings()[manifest.id]?.binding;
+    if (binding && moduleAccount(DATA, manifest.id)?.binding !== binding) missing.push('Choose a verified work account');
     if (manifest.oauth && !secrets[manifest.id]?.[OAUTH_KEY]) missing.push(`Connect ${manifest.oauth.label}`);
     return missing;
   }
@@ -514,7 +522,7 @@ export class Modules {
   }
 
   /** Saves settings. Secrets are write-only: an empty value keeps the saved one, null removes it. */
-  save(id: string, change: {enabled?: unknown; values?: unknown; secrets?: unknown}) {
+  save(id: string, change: {binding?: unknown; enabled?: unknown; values?: unknown; secrets?: unknown}) {
     const manifest = this.get(id);
     const all = this.settings();
     const current = all[id] ?? {};
@@ -526,7 +534,17 @@ export class Modules {
       if (field.type === 'number') values[field.key] = value === '' || value === null ? '' : Number(value);
       else values[field.key] = String(value ?? '').slice(0, 4000);
     }
-    all[id] = {enabled: typeof change.enabled === 'boolean' ? change.enabled : current.enabled === true, values};
+    if (change.binding !== undefined) {
+      if (current.enabled || change.enabled || !manifest.connectors.includes('composio'))
+        throw Error('Turn the module off before changing accounts.');
+      if (change.binding === null) delete current.binding;
+      else if (typeof change.binding === 'string' && change.binding === moduleAccount(DATA, id)?.binding)
+        current.binding = change.binding;
+      else throw Error('Choose an account in Work apps first.');
+    }
+    if (change.enabled && current.binding && moduleAccount(DATA, id)?.binding !== current.binding)
+      throw Error('Reconnect the account in Work apps and select it again.');
+    all[id] = {binding: current.binding, enabled: typeof change.enabled === 'boolean' ? change.enabled : current.enabled === true, values};
     mkdirSync(STATE, {recursive: true, mode: 0o700});
     writePrivate(SETTINGS_FILE, JSON.stringify(all, null, 2));
 
@@ -567,7 +585,12 @@ export class Modules {
     const {[OAUTH_KEY]: _tokens, ...secrets} = this.secrets()[manifest.id] ?? {};
     // The sign-in's access token is added to requests to the service by the module's process, not handed to its code.
     const token = manifest.oauth ? await this.accessToken(manifest) : undefined;
+    const binding = this.settings()[manifest.id]?.binding;
+    const account = binding && moduleAccount(DATA, manifest.id);
+    if (binding && (!account || account.binding !== binding)) throw Error('Reconnect this module in Work apps.');
+    const {bin, env, home} = composioCli(DATA);
     const request = {
+      work: account ? {bin, env, home, toolkit: account.app, account: account.account} : undefined,
       entry: manifest.entry,
       method,
       action,
@@ -819,10 +842,14 @@ export class Modules {
   /** Called after a check adds new items, such as the request grouping. */
   itemListeners = new Set<(added: InboxItem[]) => void>();
 
+  private feedKey(module: string, feed: string, binding?: string) {
+    return module + ':' + feed + (binding ? '@' + binding : '');
+  }
+
   /** Every Inbox item of the feeds that are on, newest first. */
   allItems() {
     const active = new Set(this.activeFeeds().map(entry => entry.key));
-    return this.inboxStore().items.filter(item => active.has(`${item.module}:${item.feed}`));
+    return this.inboxStore().items.filter(item => active.has(this.feedKey(item.module, item.feed, item.binding)));
   }
 
   /** Feeds of enabled modules that have their required settings. */
@@ -831,14 +858,15 @@ export class Modules {
     for (const manifest of this.manifests.values()) {
       if (!this.enabled(manifest.id)) continue;
       if (this.missing(manifest).length) continue;
-      for (const feed of manifest.feeds) feeds.push({manifest, feed, key: `${manifest.id}:${feed.id}`});
+      for (const feed of manifest.feeds) feeds.push({manifest, feed, key: this.feedKey(manifest.id, feed.id, this.settings()[manifest.id]?.binding)});
     }
     return feeds;
   }
 
   /** Checks one feed and merges what it returns into the Inbox. */
   async pollFeed(manifest: Manifest, feed: FeedInfo) {
-    const key = `${manifest.id}:${feed.id}`;
+    const binding = this.settings()[manifest.id]?.binding;
+    const key = this.feedKey(manifest.id, feed.id, binding);
     if (this.polling.has(key)) return;
     this.polling.add(key);
     const status = (fields: FeedStatus) => {
@@ -850,6 +878,8 @@ export class Modules {
     try {
       const before = this.inboxStore().state[key] ?? null;
       const result = await this.call(manifest, 'feed', '', {}, undefined, FEED_TIMEOUT_MS, {feed: feed.id, state: before});
+      // A disconnect or switch while a slow poll was running must not publish old items.
+      if (binding !== this.settings()[manifest.id]?.binding || (binding && moduleAccount(DATA, manifest.id)?.binding !== binding)) return;
       const store = this.inboxStore();
       const known = new Map(store.items.map(item => [item.key, item]));
       let added = 0;
@@ -872,6 +902,7 @@ export class Modules {
         const entry: InboxItem = {
           ...item,
           key: itemKey,
+          ...(binding ? {binding} : {}),
           module: manifest.id,
           feed: feed.id,
           source: feed.title,
@@ -886,7 +917,7 @@ export class Modules {
       }
       const readBefore = result?.readBefore && typeof result.readBefore === 'object' ? result.readBefore : {};
       for (const item of store.items) {
-        const mark = item.module === manifest.id && item.feed === feed.id && item.group ? readBefore[item.group] : undefined;
+        const mark = item.binding === binding && item.module === manifest.id && item.feed === feed.id && item.group ? readBefore[item.group] : undefined;
         if (typeof mark === 'string' && Date.parse(item.time) <= Date.parse(mark)) item.read = true;
       }
       store.items.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
@@ -935,7 +966,7 @@ export class Modules {
       ...store.status[key],
       running: this.polling.has(key),
     }));
-    const items = store.items.filter(item => active.has(`${item.module}:${item.feed}`));
+    const items = store.items.filter(item => active.has(this.feedKey(item.module, item.feed, item.binding)));
     return {items, unread: items.filter(item => !item.read).length, feeds};
   }
 

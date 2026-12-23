@@ -14,14 +14,15 @@ With this branch running locally, [open the browser sample](http://127.0.0.1:478
 
 ## Start your first task
 
-Open the [managed Mac build](docs/install.md#managed-mac-test-build) and choose **Set up my workspace** → **Set up automatically**. The app includes Node, Python, the terminal, Pi and its extensions. No existing Pi account or Terminal setup is needed to browse history. You can also **Explore a sample workspace** offline.
+Open the [managed Mac build](docs/install.md#managed-mac-test-build) and choose **Set up my workspace**. The app includes Node, Python, the terminal, Pi and its extensions. No existing Pi account or Terminal setup is needed to browse history. You can also **Explore a sample workspace** offline.
 
-In the workspace wizard, choose **Use existing work** to bring in sessions or **Start fresh** to go straight from accounts to a new task. Add sessions later through **History → Add history**. Use **⌘B** to show the Mac sidebar.
+Choose **Set up workspace**. Muster checks for local Pi, Codex and Claude Code session files. An empty profile skips import. If files are available, you can review them or continue without history. Add sessions later through **History → Add history**. Use **⌘B** to show the Mac sidebar.
 
 1. Connect ChatGPT for Codex, Claude Code, OpenRouter or another Pi provider. Pick a model and optionally send a short test. You can skip this for local search.
 2. If importing, choose history sources and a date range. The default is 90 days. Confirm the repository if you opened its parent folder.
 3. Choose **Build local search only** or expand **Learn from corrections · optional** and choose **Build search and learn**. Learning can send selected content to your model and use quota.
-4. Select a recent task, check the folder and model, then **Open draft in Muster**. Review it before you send. Find it again in **My work**.
+4. Optionally [connect work apps](docs/work-apps.md). Preview a Slack mention, Teams chat, Confluence page or Outlook email. Skip this step to stay local.
+5. Choose a work item, a recent session or a new task. Check the folder and model, then **Open draft in Muster**. Review it before you send. Find it again in **My work**.
 
 See [how to pick up earlier work](docs/guide.md#choose-what-to-share) for what each action sends, and how to change your choices.
 

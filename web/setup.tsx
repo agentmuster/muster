@@ -4,6 +4,8 @@ import type {Source, Thread} from './contracts';
 import {providerName} from './labels';
 import {SetupSignIn, type Account, type Login} from './setup-sign-in';
 import {SourceList, useDiscovery} from './setup-discovery';
+import {WorkApps} from './work-apps';
+import {issueKey, workDraft, workApps, type AppId} from '../shared/work-apps';
 import './setup.css';
 
 declare global {
@@ -21,11 +23,13 @@ type Props = {
     workspaceRoots: string[];
     defaultCwd: string;
     tools?: Record<string, boolean>;
+    workApps?: boolean;
     onboarding?: {daily: boolean; coach: boolean};
   };
   api: (url: string, body?: unknown) => Promise<any>;
-  editing: false | 'provider' | 'sources';
+  editing: false | 'provider' | 'sources' | 'apps';
   cancel: () => void;
+  reviewModule: (module: string) => void;
   done: (state: SetupState, folder?: string, model?: string, thread?: Thread, draft?: string) => Promise<void>;
 };
 type Runtime = {
@@ -68,19 +72,20 @@ type Progress = {
   };
 };
 type Step = SetupState['step'];
-const steps: Step[] = ['install', 'provider', 'sources', 'processing', 'tasks'];
+const steps: Step[] = ['install', 'provider', 'sources', 'processing', 'apps', 'tasks'];
 const accountChoices = [
   ['openai-codex', 'Codex', 'ChatGPT plan'],
   ['claude-bridge', 'Claude Code', 'Claude subscription'],
   ['openrouter', 'OpenRouter', 'API balance'],
 ];
-const names = ['Install', 'Accounts', 'History', 'Prepare', 'Start'];
+const names = ['Install', 'Models', 'History', 'Prepare', 'Apps', 'Start'];
 const labels: Record<Step, string> = {
   welcome: 'Welcome to Muster',
   install: 'Set up this computer',
   provider: 'Connect your AI accounts',
   sources: 'Choose your history',
   processing: 'Preparing your workspace',
+  apps: 'Connect work apps',
   tasks: 'Pick up where you left off',
   ready: 'Workspace setup',
 };
@@ -96,7 +101,7 @@ export function enterSample() {
   if (window.musterMac) void window.musterMac.switchMode(true);
   else location.assign('/?sample=1&thread=1');
 }
-export function Setup({status, api, editing, cancel, done}: Props) {
+export function Setup({status, api, editing, cancel, done, reviewModule}: Props) {
   const [state, setState] = useState(status.setup);
   const [stage, setStage] = useState<Step>(editing || state.step);
   const [live, setLive] = useState<Progress>();
@@ -127,6 +132,9 @@ export function Setup({status, api, editing, cancel, done}: Props) {
   const [projectRoot, setProjectRoot] = useState('');
   const [source, setSource] = useState<(typeof tasks)[number]>();
   const [repositories, setRepositories] = useState<string[]>([]);
+  const [brief, setBrief] = useState('');
+  useEffect(() => setBrief(''), [model, stage, source]);
+  const [fromApp, setFromApp] = useState<AppId>();
   const [draft, setDraft] = useState('');
   const [taskFolder, setTaskFolder] = useState(state.history?.projects[0] || status.defaultCwd);
   const [choice, setChoice] = useState<'continue' | 'new' | 'split'>('split');
@@ -135,7 +143,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
   const [showLocal, setShowLocal] = useState(false);
   const draftBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (stage === 'tasks' && (source || showLocal)) draftBox.current?.scrollIntoView({block: 'nearest'});
+    if (stage === 'tasks' && (source || (showLocal && !fromApp))) draftBox.current?.scrollIntoView({block: 'nearest'});
   }, [stage, source, showLocal]);
   const [selectedLesson, setSelectedLesson] = useState<any>();
   const scroll = useRef<HTMLElement>(null);
@@ -154,12 +162,17 @@ export function Setup({status, api, editing, cancel, done}: Props) {
   const connectionRevision = useRef(0);
   function accountStatus(id: string) {
     if (runtime?.verified?.some(m => m.startsWith(id + '/'))) return 'Test passed';
-    if ((auth?.provider === id && auth.state === 'done') || accounts.some(a => a.id === id && a.configured)) return 'Sign-in saved';
+    if ((auth?.provider === id && auth.state === 'done') || accounts.some(a => a.id === id && a.configured))
+      return 'Sign-in saved';
     if (id === 'claude-bridge' && runtime?.claude) return 'Client installed';
     return '';
   }
-  const fresh = state.startFresh || (state.history && !state.history.sources.length && stage === 'tasks');
-  const visibleSteps = fresh && stage !== 'sources' ? steps.filter(s => s !== 'sources' && s !== 'processing') : steps;
+  const fresh = state.startFresh || (state.history && !state.history.sources.length && (stage === 'tasks' || stage === 'apps'));
+  const offerApps = !!status.workApps && !editing;
+  const visibleSteps = steps.filter(s => {
+    if (s === 'apps') return offerApps || stage === 'apps';
+    return !fresh || stage === 'sources' || (s !== 'sources' && s !== 'processing');
+  });
   const currentStep = visibleSteps.indexOf(stage);
   const paused = idx?.phase === 'failed' || idx?.phase === 'interrupted';
   const ready = idx?.phase === 'ready' && !idx.running;
@@ -233,7 +246,8 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       } catch (e) {
         if (!closed) problem(e);
       }
-      if (!closed) timer = window.setTimeout(poll, stage === 'processing' || stage === 'install' || stage === 'provider' ? 1100 : 3500);
+      if (!closed)
+        timer = window.setTimeout(poll, stage === 'processing' || stage === 'install' || stage === 'provider' ? 1100 : 3500);
     }
     void poll();
     return () => {
@@ -324,6 +338,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       if (!none && range === 'custom' && (!Number.isSafeInteger(days) || days < 1))
         throw Error('Enter a positive whole number of days.');
       await update('choose', {
+        reviewApps: offerApps,
         sources: none ? [] : sources,
         projects: none ? [] : projects,
         aliases: none ? {} : aliases,
@@ -339,6 +354,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       }
       setTasks([]);
       setSource(undefined);
+      setFromApp(undefined);
       setDraft('');
       setShowLocal(false);
       setQuery('');
@@ -563,7 +579,14 @@ export function Setup({status, api, editing, cancel, done}: Props) {
                 void run(async () => {
                   if (model && !runtime?.remote) await connection('default', {model});
                   if (state.startFresh && !state.history) {
-                    await update('choose', {sources: [], projects: [], learn: false, daily: false, coach: false});
+                    await update('choose', {
+                      reviewApps: offerApps,
+                      sources: [],
+                      projects: [],
+                      learn: false,
+                      daily: false,
+                      coach: false,
+                    });
                   } else await update('step', {step: 'sources'});
                 })
               }
@@ -587,8 +610,8 @@ export function Setup({status, api, editing, cancel, done}: Props) {
   const history = (
     <>
       <p>
-        Choose which tools to include in local search. Counts cover all dates. Some files may be duplicates or contain no messages in
-        your range.
+        Choose which tools to include in local search. Counts cover all dates. Some files may be duplicates or contain no messages
+        in your range.
       </p>
       <SourceList
         scan={scan}
@@ -619,11 +642,13 @@ export function Setup({status, api, editing, cancel, done}: Props) {
         </label>
       )}
       <p className="setup-help">
-        {since ? 'From ' + date(since) + ' through today. Older and undated messages will be excluded.' : 'All available dates.'} New
-        sessions will be added automatically.
+        {since ? 'From ' + date(since) + ' through today. Older and undated messages will be excluded.' : 'All available dates.'}{' '}
+        New sessions will be added automatically.
       </p>
       <details className="setup-other" open={!!state.history?.projects.length || undefined}>
-        <summary>{projects.length ? 'Project folders · ' + projects.length + ' selected' : 'All projects · choose folders'}</summary>
+        <summary>
+          {projects.length ? 'Project folders · ' + projects.length + ' selected' : 'All projects · choose folders'}
+        </summary>
         <p className="setup-help">Leave this empty to include all projects from the selected tools.</p>
         {projects.map(p => (
           <div className="setup-row" key={p}>
@@ -670,8 +695,8 @@ export function Setup({status, api, editing, cancel, done}: Props) {
           <div className="setup-box">
             <strong>Which repository is this work for?</strong>
             <p>
-              These repositories are inside {suggest.folder}. Choose one to include it and assign sessions started in the parent folder
-              to it.
+              These repositories are inside {suggest.folder}. Choose one to include it and assign sessions started in the parent
+              folder to it.
             </p>
             {suggest.children.map(child => (
               <button key={child} onClick={() => addProject(child, suggest.folder)}>
@@ -684,7 +709,11 @@ export function Setup({status, api, editing, cancel, done}: Props) {
         )}
       </details>
       <div className="setup-footer">
-        <button className="primary" disabled={busy || !sources.length || !!suggest || !!folder.trim()} onClick={() => choose(false)}>
+        <button
+          className="primary"
+          disabled={busy || !sources.length || !!suggest || !!folder.trim()}
+          onClick={() => choose(false)}
+        >
           Build local search only
         </button>
         <button disabled={busy} onClick={() => choose(false, true)}>
@@ -702,7 +731,12 @@ export function Setup({status, api, editing, cancel, done}: Props) {
             : 'Connect a model to learn from past corrections. Local search works without one.'}
         </p>
         <label>
-          <input type="checkbox" disabled={!model || !sources.length} checked={daily} onChange={e => setDaily(e.target.checked)} />
+          <input
+            type="checkbox"
+            disabled={!model || !sources.length}
+            checked={daily}
+            onChange={e => setDaily(e.target.checked)}
+          />
           Learn daily from new corrections
         </label>
         <label>
@@ -749,7 +783,10 @@ export function Setup({status, api, editing, cancel, done}: Props) {
               </label>
               <label className="setup-field">
                 Project name or path, blank for global
-                <input value={selectedLesson.scope} onChange={e => setSelectedLesson({...selectedLesson, scope: e.target.value})} />
+                <input
+                  value={selectedLesson.scope}
+                  onChange={e => setSelectedLesson({...selectedLesson, scope: e.target.value})}
+                />
               </label>
               <button disabled={busy}>Save lesson</button>
             </form>
@@ -829,8 +866,8 @@ export function Setup({status, api, editing, cancel, done}: Props) {
             Classify lessons
             <b>
               {lessons.filter(l => l.scope !== 'global').length} project ·{' '}
-              {lessons.filter(l => l.scope === 'global' && !l.reviewScope).length} global · {lessons.filter(l => l.reviewScope).length}{' '}
-              to review
+              {lessons.filter(l => l.scope === 'global' && !l.reviewScope).length} global ·{' '}
+              {lessons.filter(l => l.reviewScope).length} to review
             </b>
           </div>
         )}
@@ -858,8 +895,9 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       )}
       {ready && (
         <p>
-          {idx?.sessions || 0} searchable sessions · {idx?.mirrors || 0} duplicate conversations excluded · {idx?.outside || 0} outside
-          the date range · {idx?.undated || 0} undated records · {(idx?.errors || 0) + (idx?.skipped || 0)} files skipped or unreadable
+          {idx?.sessions || 0} searchable sessions · {idx?.mirrors || 0} duplicate conversations excluded · {idx?.outside || 0}{' '}
+          outside the date range · {idx?.undated || 0} undated records · {(idx?.errors || 0) + (idx?.skipped || 0)} files skipped
+          or unreadable
         </p>
       )}
       {(paused || !!idx?.errors) && (
@@ -884,9 +922,9 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       <button
         className="primary"
         disabled={busy || (!ready && !tasks.length && !paused)}
-        onClick={() => void run(() => update('tasks'))}
+        onClick={() => void run(() => update(offerApps ? 'apps' : 'tasks'))}
       >
-        {ready ? 'Choose your first task' : 'View available tasks'}
+        {!offerApps ? (ready ? 'Choose your first task' : 'View available tasks') : 'Continue to work apps'}
       </button>
       <button disabled={busy} onClick={() => step('sources')}>
         Review history choices
@@ -903,9 +941,18 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       {review}
       <p>
         Your workspace keeps Muster conversations in <b>My work</b>. <b>History</b>{' '}
-        {state.history?.sources.length ? 'searches the original sessions.' : 'is off. You can add sessions there later.'} Review saved
-        guidance in <b>Learnings</b>.
+        {state.history?.sources.length ? 'searches the original sessions.' : 'is off. You can add sessions there later.'} Review
+        saved guidance in <b>Learnings</b>.
       </p>
+      {fromApp && (
+        <p className="setup-help" role="status">
+          Your {workApps[fromApp].name} draft is ready below.{' '}
+          {!!state.history?.sources.length &&
+            (query
+              ? 'Choose a matching session to add project context, or use just the draft.'
+              : 'Optionally choose a local session for project context.')}
+        </p>
+      )}
       {!!state.history?.sources.length && (
         <>
           <h2>{query.trim() ? 'Matching sessions' : 'Recent sessions'}</h2>
@@ -952,7 +999,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
                   setShowLocal(false);
                   setTaskFolder(t.folder || '');
                   setChoice('split');
-                  setDraft('Summarize where we left off and check the current repository before making changes.');
+                  if (!fromApp) setDraft('Summarize where we left off and check the current repository before making changes.');
                 }}
               >
                 <span>
@@ -979,21 +1026,24 @@ export function Setup({status, api, editing, cancel, done}: Props) {
         <button
           onClick={() => {
             setSource(undefined);
-            setDraft('');
+            if (!fromApp) setDraft('');
+            else draftBox.current?.scrollIntoView({block: 'nearest'});
             setTaskFolder(projects[0] || status.defaultCwd);
             setShowLocal(true);
           }}
         >
-          Start a new task
+          {fromApp ? 'Use only the work item' : 'Start a new task'}
         </button>
       )}
-      {(source || showLocal || !state.history?.sources.length) && (
+      {(fromApp || source || showLocal || !state.history?.sources.length) && (
         <div className="setup-box" ref={draftBox}>
           {source && (
             <>
               <strong>{source.title}</strong>
               {!source.folder && (
-                <p role="status">The original folder is unavailable in this workspace. Choose a working folder before continuing.</p>
+                <p role="status">
+                  The original folder is unavailable in this workspace. Choose a working folder before continuing.
+                </p>
               )}
               {source.engine === 'pi' && !source.limited && (
                 <label>
@@ -1018,7 +1068,9 @@ export function Setup({status, api, editing, cancel, done}: Props) {
           )}
           {!!repositories.length && source && (
             <div className="setup-other">
-              <p>This session started above a Git repository. Choose the project for your new thread or keep the original folder.</p>
+              <p>
+                This session started above a Git repository. Choose the project for your new thread or keep the original folder.
+              </p>
               {repositories.map(repo => (
                 <button key={repo} aria-pressed={taskFolder === repo} onClick={() => setTaskFolder(repo)}>
                   {repo.split('/').pop()}
@@ -1047,14 +1099,52 @@ export function Setup({status, api, editing, cancel, done}: Props) {
           <label className="setup-field">
             First message
             <textarea
-              rows={3}
+              rows={fromApp ? 8 : 3}
               value={draft}
-              onChange={e => setDraft(e.target.value)}
+              disabled={busy}
+              onChange={e => {
+                setDraft(e.target.value);
+                setBrief('');
+              }}
               placeholder="Describe what you want to work on."
             />
           </label>
+          {model && status.workApps && !runtime?.remote && (
+            <details className="setup-other" open={brief ? true : undefined}>
+              <summary>Turn this into a task brief with AI</summary>
+              <p className="setup-help">
+                Send just the text above to {model} for a goal, a first check and a way to verify the result. This may use your
+                quota. No session or project files are attached.
+              </p>
+              <button
+                disabled={busy || !draft.trim() || draft.length > 5000}
+                onClick={() =>
+                  void run(async () => {
+                    setBrief((await api('/setup/brief', {model, draft})).brief);
+                  })
+                }
+              >
+                {busy ? 'Preparing…' : 'Send text for a brief'}
+              </button>
+              {brief && (
+                <>
+                  <p style={{whiteSpace: 'pre-wrap'}}>{brief}</p>
+                  <button
+                    onClick={() => {
+                      setDraft(brief + '\n\n' + draft);
+                      setBrief('');
+                    }}
+                  >
+                    Add brief to draft
+                  </button>
+                  <button onClick={() => setBrief('')}>Keep original</button>
+                </>
+              )}
+            </details>
+          )}
           <p className="setup-help">
-            Nothing is sent until you review the draft and press Send.{source && ' Your model will receive the attached context.'}
+            Opening a draft starts no work. Review it in My work and press Send when ready.
+            {source && ' Your model will receive the attached context.'}
           </p>
           <button className="primary" disabled={busy || !taskFolder} onClick={() => void run(() => finish(true))}>
             Open draft in Muster
@@ -1064,6 +1154,11 @@ export function Setup({status, api, editing, cancel, done}: Props) {
       <button disabled={busy} onClick={() => void run(() => finish())}>
         Open workspace
       </button>
+      {status.workApps && (
+        <button disabled={busy} onClick={() => void run(() => update('apps'))}>
+          Work apps
+        </button>
+      )}
       <button onClick={() => step('sources')}>{state.history?.sources.length ? 'Change history' : 'Add history'}</button>
     </>
   );
@@ -1073,7 +1168,7 @@ export function Setup({status, api, editing, cancel, done}: Props) {
         <div className="setup-brand">
           <span aria-hidden="true">✳</span> MUSTER <span> / Workspace setup</span>
         </div>
-        {currentStep >= 0 && (
+        {currentStep >= 0 && !(editing && stage === 'apps') && (
           <ol aria-label="Setup steps" style={{gridTemplateColumns: 'repeat(' + visibleSteps.length + ', 1fr)'}}>
             {visibleSteps
               .map(s => names[steps.indexOf(s)])
@@ -1084,28 +1179,30 @@ export function Setup({status, api, editing, cancel, done}: Props) {
               ))}
           </ol>
         )}
-        <h1>{stage === 'tasks' && !state.history?.sources.length ? 'Start your first task' : labels[stage]}</h1>
+        <h1>
+          {stage === 'tasks' && fromApp
+            ? 'Review your task'
+            : stage === 'tasks' && !state.history?.sources.length
+              ? 'Start your first task'
+              : labels[stage]}
+        </h1>
         {stage === 'welcome' && (
           <>
-            <p>Bring earlier conversations into one searchable workspace, or start with a new task.</p>
+            <p>Set up your coding tools, choose a model and bring in the work you want to continue.</p>
             <SourceList scan={scan} />
             <p className="setup-help">
               {empty
-                ? 'Start fresh to open a workspace without importing history.'
-                : 'Muster checks file names only. You choose what to index in the History step.'}
+                ? 'We’ll skip history for now. You can add sessions later in History.'
+                : 'Only file names are checked. You can choose what to include or skip history entirely.'}
+              {status.workApps && ' Slack, Teams, Confluence and Outlook are optional.'}
             </p>
-            <div className="setup-actions">
-              <button className={!empty ? 'primary' : ''} disabled={busy} onClick={() => void run(() => update('begin'))}>
-                {empty ? 'Choose history sources' : 'Use existing work'}
-              </button>
-              <button
-                className={empty ? 'primary' : ''}
-                disabled={busy}
-                onClick={() => void run(() => update('begin', {startFresh: true}))}
-              >
-                Start fresh
-              </button>
-            </div>
+            <button
+              className="primary"
+              disabled={busy || (!scan.result && !scan.failed)}
+              onClick={() => void run(() => update('begin', {startFresh: empty}))}
+            >
+              Set up workspace
+            </button>
             <button onClick={enterSample}>Explore a sample workspace</button>
           </>
         )}
@@ -1113,13 +1210,54 @@ export function Setup({status, api, editing, cancel, done}: Props) {
         {stage === 'provider' && providers}
         {stage === 'sources' && history}
         {stage === 'processing' && processing}
+        {stage === 'apps' && !status.workApps && (
+          <>
+            <p>
+              {status.workApps === false
+                ? 'Manage work apps on the computer running Muster.'
+                : 'This service predates Work apps. On a managed Mac, use the menu bar icon → Local service → Update or repair. For a source install, update the service and restart it.'}
+            </p>
+            <button onClick={() => (state.step === 'ready' ? cancel() : void run(() => update('tasks')))}>
+              {state.step === 'ready' ? 'Return to workspace' : 'Skip for now'}
+            </button>
+          </>
+        )}
+        {stage === 'apps' && status.workApps && (
+          <WorkApps
+            api={api}
+            busy={busy}
+            editing={!!editing && state.step === 'ready'}
+            reviewModule={id =>
+              void run(async () => {
+                if (state.step === 'ready') cancel();
+                else await finish();
+                reviewModule(id);
+              })
+            }
+            next={picked => {
+              if (!picked && editing && state.step === 'ready') return cancel();
+              void run(async () => {
+                await update('tasks');
+                if (!picked) return;
+                setFromApp(picked.app);
+                setSource(undefined);
+                setTasks([]);
+                setProjectRoot('');
+                setTaskFolder(state.history?.projects[0] || status.defaultCwd);
+                setQuery(issueKey(picked.item) || '');
+                setDraft(workDraft(picked.app, picked.item));
+                setShowLocal(true);
+              });
+            }}
+          />
+        )}
         {stage === 'tasks' && firstTask}
         {(error || state.error) && (
           <p role="alert">
             {error || state.error} <button onClick={() => location.reload()}>Reload setup</button>
           </p>
         )}
-        {editing && !waiting && (
+        {editing && stage !== 'apps' && !waiting && (
           <button
             disabled={busy}
             onClick={() =>

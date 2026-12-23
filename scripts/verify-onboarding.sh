@@ -34,6 +34,7 @@ check types npm run typecheck
 check desktop-types ./node_modules/.bin/tsc --noEmit -p desktop/tsconfig.json
 check unit npm test
 check onboarding npm run smoke:onboarding -- "$runtime" --desktop
+check work-apps node scripts/smoke-work-apps.mjs
 check queue npm run smoke:queue
 check actions npm run smoke:actions
 check install npm run smoke:install
