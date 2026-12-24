@@ -26,6 +26,7 @@ function save(file, obj) {
   writeFileSync(file, JSON.stringify(obj));
 }
 const env = {
+  NODE_DISABLE_COMPILE_CACHE: '1',
   HOME: home,
   PATH: process.env.PATH,
   CFFIXED_USER_HOME: home,
@@ -148,7 +149,42 @@ save(path.join(data, 'threads', other + '.json'), {
   title: 'Update the retry contract',
   messages: [{id: 'y', role: 'user', content: 'Review the retry count.'}],
 });
-// Seed feature-specific history here.
+// Optional local client test on macOS. Use empty profiles, synthetic keys and no network access.
+const clients = process.env.MUSTER_TEST_CLIENTS === '1';
+if (clients) {
+  const codex = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+  const claude = '/opt/homebrew/bin/claude';
+  assert([codex, claude, '/usr/bin/sandbox-exec'].every((p) => existsSync(p)));
+  Object.assign(env, {
+    CODEX_HOME: path.join(home, '.codex'),
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ANTHROPIC_API_KEY: 'local-test',
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:65532',
+  });
+  mkdirSync(env.CODEX_HOME, {recursive: true});
+  writeFileSync(
+    path.join(env.CODEX_HOME, 'config.toml'),
+    'model = "test"\nmodel_provider = "local_test"\n[model_providers.local_test]\nname = "Local test"\nbase_url = "http://127.0.0.1:65532/v1"\nwire_api="responses"\n',
+  );
+  save(path.join(env.CLAUDE_CONFIG_DIR, '.claude.json'), {
+    hasCompletedOnboarding: true,
+    theme: 'dark',
+    projects: {[repo]: {hasTrustDialogAccepted: true}},
+    customApiKeyResponses: {approved: ['local-test']},
+  });
+  for (const [name, bin] of Object.entries({codex, claude})) {
+    writeFileSync(
+      path.join(home, 'bin', name),
+      "#!/bin/sh\nexec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \"" +
+        bin +
+        '" ' +
+        (name === 'claude' ? '--bare ' : '') +
+        '"$@"\n',
+      {mode: 0o700},
+    );
+  }
+}
 save(path.join(data, 'threads', id + '.json'), thread);
 let desktop, page;
 const release = process.env.MUSTER_TEST_RELEASE;
@@ -205,173 +241,248 @@ try {
   await page.locator('.mac-row').filter({hasText: thread.title}).first().click();
   await click('Check what changed');
   await page.getByText('Build evidence', {exact: true}).waitFor();
-  if (!process.env.ONLY_LATE) {
-    if (live) {
-      await click('Check selected links');
-      await page.getByText(/Merge reached main/).waitFor({timeout: 30000});
-    }
-    if (live || !existsSync(path.join(process.env.MUSTER_CAPTURE_DIR || home, '01-resume.png'))) await capture('01-resume');
-    await click('Open draft');
-    await page.locator('.continuity').waitFor({state: 'hidden'});
-    await click('Check what changed');
-    await page.getByText('Same checkout as your last review').waitFor();
-    await choose('Context recovery');
-    await page.getByLabel('Leave retries unchanged.').check();
-    await capture('02-recovery');
-    await click('Restore to draft');
-    await page.locator('.continuity').waitFor({state: 'hidden'});
-    assert.match(await page.locator('.copilotKitInput textarea').first().inputValue(), /Leave retries unchanged/);
-    await click('Check what changed');
-    await choose('Toolsmith');
-    await click('Scan this project');
-    await click('Test suggestion');
-    await capture('03-toolsmith');
-    await click('Enable suggestion');
-    await click('Roll back');
-    await page.getByText('Test suggestion').waitFor();
-    await choose('Share challenge');
-    await page.getByLabel('Code host unavailable').uncheck();
-    await click('Review export');
-    await capture('04-challenge');
-    const output = path.join(home, 'example.html');
-    await desktop.evaluate(
-      ({session}, out) => session.defaultSession.once('will-download', (_, item) => item.setSavePath(out)),
-      output,
-    );
-    await click('Save offline file');
-    for (let n = 0; n < 40 && !existsSync(output); n++) await sleep(100);
-    const browser = await chromium.launch({channel: 'chrome'});
-    try {
-      const p = await browser.newPage({offline: true});
-      await p.goto('file://' + output);
-      assert.doesNotMatch(await p.content(), /9603920|agentmuster|release.md/);
-      await p.locator('#check').click();
-      assert.match(await p.locator('#result').innerText(), /Correct/);
-      await p.locator('#facts').selectOption('2');
-      await p.locator('#check').click();
-      assert.match(await p.locator('#result').innerText(), /Try again/);
-      const down = p.waitForEvent('download');
-      await p.locator('#save').click();
-      await (await down).saveAs(path.join(home, 'variant.html'));
-      await p.goto('file://' + home + '/variant.html');
-      assert.equal(await p.locator('#facts').inputValue(), '2');
-    } finally {
-      await browser.close();
-    }
-  }
-  if (process.env.MUSTER_TEST_STAGE === 'P0') console.log('P0 complete');
-  else {
-    if (!process.env.ONLY_LATE) {
-      await choose('Decisions');
-      await page.getByPlaceholder('What did we agree to?').fill('Maybe increase retries.');
-      await click('Defer');
-      await page.getByText(/Deferred · Owner/).waitFor();
-      await page.getByPlaceholder('What did we agree to?').fill('Leave retries unchanged.');
-      await click('Accept decision');
-      await page.getByText('+export const retries = 5', {exact: true}).waitFor();
-      await capture('05-decisions');
-      await choose('Completion');
-      await click('Review test run');
-      await click('Confirm test run');
-      await page.getByText('Passed', {exact: true}).waitFor();
-      writeFileSync(path.join(repo, 'export.ts'), 'export const retries = 3\n');
-      await click('Refresh checks');
-      await page.getByText('Recheck required', {exact: true}).waitFor();
-      await capture('06-completion');
-    }
-    await choose('Handoff');
-    await page.getByLabel('Destination', {exact: true}).selectOption('claude');
-    await page.getByLabel('Handoff · editable').fill('Verify the Mac release. Keep retries unchanged.');
-    await click('Save draft');
-    await page.getByRole('button', {name: 'Draft saved'}).waitFor();
-    await choose('Memory');
-    await choose('Handoff');
-    await page.getByLabel('Handoff · editable').waitFor();
-    assert.match(await page.getByLabel('Handoff · editable').inputValue(), /Verify the Mac release/);
-    await capture('07-handoff');
-    await click('Open client');
-    await page
-      .locator('.xterm-rows')
-      .getByText(/Receiving test client/)
-      .waitFor();
-    await click('Insert handoff at ready prompt');
-    await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('Verify the Mac release'));
-    await click('Hide terminal');
-    await click('Check what changed');
-    await choose('Repeated failures');
-    await page.evaluate(async (id) => {
-      const r = await fetch('/api/threads/' + id + '/run', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({prompt: 'Test the release'}),
-      });
-      if (!r.ok) throw Error(await r.text());
-    }, id);
-    await page.evaluate(async (id) => {
-      for (let attempt = 0; attempt < 40; attempt++) {
-        if (
-          (
-            await (
-              await fetch('/api/threads/' + id + '/continuity', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({op: 'repeated'}),
-              })
-            ).json()
-          ).item?.count === 3
-        )
-          return;
-        await new Promise((res) => setTimeout(res, 300));
-      }
-      throw Error('Missing run evidence ' + JSON.stringify((await (await fetch('/api/threads/' + id)).json()).run));
-    }, id);
-    await click('Check again');
-    await page.getByRole('heading', {name: '3 identical failures'}).waitFor();
-    await capture('08-failures');
-    await click('Dismiss');
-    await page.getByText('No current matching failures.').waitFor();
-    await choose('Memory');
-    await page.getByLabel('New guidance').fill('Use pnpm test for release checks.');
-    await click('Review impact');
-    await page
-      .getByText(/Used in this task/)
-      .nth(1)
-      .waitFor();
-    await capture('09-memory');
-    await click('Apply correction');
-    await page.getByRole('button', {name: 'Undo correction'}).waitFor();
-    assert.equal(await page.getByLabel('New guidance').inputValue(), 'Use pnpm test for release checks.');
-    await click('Undo correction');
-    await page.getByRole('button', {name: 'Undo correction'}).waitFor({state: 'hidden'});
-    assert.equal(await page.getByLabel('New guidance').inputValue(), 'Use npm test for release checks.');
-    await choose('Coordination');
-    const action = async (worker, kind, prompt) =>
-      page.evaluate(
-        async ({worker, kind, prompt}) => {
-          const response = await fetch('/api/threads/' + worker + '/' + kind, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({prompt}),
-          });
-          if (!response.ok) throw Error(await response.text());
-        },
-        {worker, kind, prompt},
+  if (clients) {
+    for (const target of ['codex', 'claude']) {
+      await choose('Handoff');
+      await page.getByLabel('Destination', {exact: true}).selectOption(target);
+      await page.getByLabel('Handoff · editable').fill('Keep retries unchanged.');
+      await click('Open client');
+      await page.waitForFunction((t) => {
+        const s = document.querySelector('.xterm-rows')?.textContent || '';
+        return t === 'codex'
+          ? s.includes('Ask Codex') || (s.includes('shortcuts') && s.includes('›'))
+          : s.includes('Claude Code') && s.includes('❯');
+      }, target);
+      await click('Insert handoff at ready prompt');
+      await page.waitForFunction(() =>
+        document.querySelector('.xterm-rows')?.textContent.replace(/\s/g, '').includes('Keepretriesunchanged.'),
       );
-    await action(id, 'run', 'Monitor API release changes');
-    await action(other, 'run', 'Monitor API retry contract');
-    await click('Check active work');
-    await page.getByText('export.ts · line 1').waitFor();
-    await page.getByRole('button', {name: 'Check active work', disabled: false}).waitFor();
-    await capture('10-coordination');
-    await click('Draft for api-change');
-    await page.getByRole('button', {name: 'Open unsent note'}).waitFor();
-    await click('Dismiss these edits');
-    await page.getByText('No new overlapping edits found.').waitFor();
-    await click('Check active work');
-    await page.getByText('No new overlapping edits found.').waitFor();
-    await action(id, 'stop');
-    await action(other, 'stop');
-    // Workflow assertions.
+      await capture('client-' + target);
+      await click('Hide terminal');
+      await click('Check what changed');
+    }
+  } else {
+    if (!process.env.ONLY_LATE) {
+      if (live) {
+        await click('Check selected links');
+        await page.getByText(/Merge reached main/).waitFor({timeout: 30000});
+      }
+      if (live || !existsSync(path.join(process.env.MUSTER_CAPTURE_DIR || home, '01-resume.png'))) await capture('01-resume');
+      await click('Open draft');
+      await page.locator('.continuity').waitFor({state: 'hidden'});
+      await click('Check what changed');
+      await page.getByText('Same checkout as your last review').waitFor();
+      await choose('Context recovery');
+      await page.getByLabel('Leave retries unchanged.').check();
+      await capture('02-recovery');
+      await click('Restore to draft');
+      await page.locator('.continuity').waitFor({state: 'hidden'});
+      assert.match(await page.locator('.copilotKitInput textarea').first().inputValue(), /Leave retries unchanged/);
+      await click('Check what changed');
+      await choose('Toolsmith');
+      await click('Scan this project');
+      await click('Test suggestion');
+      await capture('03-toolsmith');
+      await click('Enable suggestion');
+      await click('Roll back');
+      await page.getByText('Test suggestion').waitFor();
+      await choose('Share challenge');
+      await page.getByLabel('Code host unavailable').uncheck();
+      await click('Review export');
+      await page.locator('.continuity').getByRole('button', {name: 'Cancel', exact: true}).click();
+      await click('Review export');
+      await capture('04-challenge');
+      const output = path.join(home, 'example.html');
+      await desktop.evaluate(
+        ({session}, out) => session.defaultSession.once('will-download', (_, item) => item.setSavePath(out)),
+        output,
+      );
+      await click('Save offline file');
+      for (let n = 0; n < 40 && !existsSync(output); n++) await sleep(100);
+      const browser = await chromium.launch({channel: 'chrome'});
+      try {
+        const p = await browser.newPage({offline: true});
+        await p.goto('file://' + output);
+        assert.doesNotMatch(await p.content(), /9603920|agentmuster|release.md/);
+        await p.locator('#check').click();
+        assert.match(await p.locator('#result').innerText(), /Correct/);
+        await p.locator('#facts').selectOption('2');
+        await p.locator('#check').click();
+        assert.match(await p.locator('#result').innerText(), /Try again/);
+        const down = p.waitForEvent('download');
+        await p.locator('#save').click();
+        await (await down).saveAs(path.join(home, 'variant.html'));
+        await p.goto('file://' + home + '/variant.html');
+        assert.equal(await p.locator('#facts').inputValue(), '2');
+      } finally {
+        await browser.close();
+      }
+    }
+    if (process.env.MUSTER_TEST_STAGE === 'P0') console.log('P0 complete');
+    else {
+      if (!process.env.ONLY_LATE) {
+        await choose('Decisions');
+        await page.getByPlaceholder('What did we agree to?').fill('Maybe increase retries.');
+        await click('Defer');
+        await page.getByText(/Deferred · Owner/).waitFor();
+        await page.getByPlaceholder('What did we agree to?').fill('Leave retries unchanged.');
+        await click('Accept decision');
+        await page.getByText('+export const retries = 5', {exact: true}).waitFor();
+        await capture('05-decisions');
+        await choose('Completion');
+        await click('Review test run');
+        await click('Confirm test run');
+        await page.getByText('Passed', {exact: true}).waitFor();
+        writeFileSync(path.join(repo, 'export.ts'), 'export const retries = 3\n');
+        await click('Refresh checks');
+        await page.getByText('Recheck required', {exact: true}).waitFor();
+        await capture('06-completion');
+      }
+      await choose('Handoff');
+      await page.getByLabel('Destination', {exact: true}).selectOption('claude');
+      await page.getByLabel('Handoff · editable').fill('Verify the Mac release. Keep retries unchanged.');
+      await click('Save draft');
+      await page.getByRole('button', {name: 'Draft saved'}).waitFor();
+      await choose('Memory');
+      await choose('Handoff');
+      await page.getByLabel('Handoff · editable').waitFor();
+      assert.match(await page.getByLabel('Handoff · editable').inputValue(), /Verify the Mac release/);
+      await capture('07-handoff');
+      await click('Open client');
+      await page
+        .locator('.xterm-rows')
+        .getByText(/Receiving test client/)
+        .waitFor();
+      await click('Insert handoff at ready prompt');
+      await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('Verify the Mac release'));
+      await click('Hide terminal');
+      await click('Check what changed');
+      await choose('Repeated failures');
+      await page.evaluate(async (id) => {
+        const r = await fetch('/api/threads/' + id + '/run', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({prompt: 'Test the release'}),
+        });
+        if (!r.ok) throw Error(await r.text());
+      }, id);
+      await page.evaluate(async (id) => {
+        for (let attempt = 0; attempt < 40; attempt++) {
+          if (
+            (
+              await (
+                await fetch('/api/threads/' + id + '/continuity', {
+                  method: 'POST',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify({op: 'repeated'}),
+                })
+              ).json()
+            ).item?.count === 3
+          )
+            return;
+          await new Promise((res) => setTimeout(res, 300));
+        }
+        throw Error('Missing run evidence ' + JSON.stringify((await (await fetch('/api/threads/' + id)).json()).run));
+      }, id);
+      await click('Check again');
+      await page.getByRole('heading', {name: '3 identical failures'}).waitFor();
+      await capture('08-failures');
+      await click('Dismiss');
+      await page.getByText('No current matching failures.').waitFor();
+      await choose('Memory');
+      await page.getByLabel('New guidance').fill('Use pnpm test for release checks.');
+      await click('Review impact');
+      await page
+        .getByText(/Used in this task/)
+        .nth(1)
+        .waitFor();
+      await capture('09-memory');
+      await click('Apply correction');
+      await page.getByRole('button', {name: 'Undo correction'}).waitFor();
+      assert.equal(await page.getByLabel('New guidance').inputValue(), 'Use pnpm test for release checks.');
+      await page.reload();
+      await page.locator('.mac-row').filter({hasText: thread.title}).first().click();
+      await click('Check what changed');
+      await choose('Memory');
+      await click('Undo correction');
+      await page.getByRole('button', {name: 'Undo correction'}).waitFor({state: 'hidden'});
+      assert.equal(await page.getByLabel('New guidance').inputValue(), 'Use npm test for release checks.');
+      await choose('Coordination');
+      const action = async (worker, kind, prompt) =>
+        page.evaluate(
+          async ({worker, kind, prompt}) => {
+            const response = await fetch('/api/threads/' + worker + '/' + kind, {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({prompt}),
+            });
+            if (!response.ok) throw Error(await response.text());
+          },
+          {worker, kind, prompt},
+        );
+      await action(id, 'run', 'Monitor API release changes');
+      await action(other, 'run', 'Monitor API retry contract');
+      await click('Check active work');
+      await page.getByText('export.ts · line 1').waitFor();
+      await page.getByRole('button', {name: 'Check active work', disabled: false}).waitFor();
+      await capture('10-coordination');
+      await click('Draft for api-change');
+      await page.getByRole('button', {name: 'Open unsent note'}).waitFor();
+      await click('Dismiss these edits');
+      await page.getByText('No new overlapping edits found.').waitFor();
+      await click('Check active work');
+      await page.getByText('No new overlapping edits found.').waitFor();
+      await action(id, 'stop');
+      await action(other, 'stop');
+      await choose('Handoff');
+      await page.getByLabel('Destination', {exact: true}).selectOption('pi');
+      const goal = 'Inspect release evidence and leave retries unchanged.';
+      await page.getByLabel('Handoff · editable').fill(goal);
+      await click('Open Pi draft');
+      await page.locator('.continuity').waitFor({state: 'hidden'});
+      await page.waitForFunction((goal) => document.querySelector('.copilotKitInput textarea')?.value === goal, goal);
+      assert.equal(
+        await page.evaluate(
+          async (id) =>
+            (await (await fetch('/api/threads/' + id)).json()).messages.some(
+              (m) => m.content === document.querySelector('.copilotKitInput textarea')?.value,
+            ),
+          id,
+        ),
+        false,
+      );
+      console.log('Passed Pi draft transfer without submission');
+      if (process.env.MUSTER_TEST_WEB) {
+        const web = await chromium.launch({channel: 'chrome'});
+        try {
+          const p = await web.newPage({viewport: {width: 1170, height: 860}});
+          const {readFileSync} = await import('node:fs');
+          const loggedIn = await p.request.post(origin + '/api/login', {
+            headers: {origin},
+            data: {password: readFileSync(path.join(data, 'initial-password.txt'), 'utf8').trim()},
+          });
+          assert(loggedIn.ok());
+          await p.goto(origin + '/?thread=' + id);
+          p.setDefaultTimeout(12000);
+          await p.getByRole('button', {name: 'Check what changed'}).click();
+          await p.getByText('Build evidence', {exact: true}).waitFor();
+          await p.getByLabel('Review tool').selectOption({label: 'Memory'});
+          await p.getByLabel('New guidance').waitFor();
+          assert.equal(await p.getByLabel('New guidance').inputValue(), 'Use npm test for release checks.');
+          await p.setViewportSize({width: 390, height: 800});
+          await p.getByLabel('Review tool').selectOption({label: 'Context recovery'});
+          await p.getByLabel('Leave retries unchanged.').waitFor();
+          const box = await p.locator('.continuity').boundingBox();
+          assert(box.x >= 0 && box.x + box.width <= 390);
+          await p.getByLabel('Review tool').selectOption({label: 'Share challenge'});
+          await p.getByRole('button', {name: 'Review export'}).click();
+          await p.getByRole('button', {name: 'Save offline file'}).waitFor();
+          console.log('Passed wide and narrow shared web review.');
+        } finally {
+          await web.close();
+        }
+      }
+    }
   }
 } catch (e) {
   if (page)
@@ -388,5 +499,5 @@ try {
   await desktop?.close().catch(() => {});
   server.kill('SIGTERM');
   if (server.exitCode === null) await Promise.race([once(server, 'exit'), sleep(2000)]);
-  rmSync(home, {recursive: true, force: true});
+  rmSync(home, {recursive: true, force: true, maxRetries: 8, retryDelay: 180});
 }

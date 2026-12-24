@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {killTree} from './process-tree.js';
 import type {Thread} from './jobs.js';
 import {checkout, readRecord, storeRecord, fingerprint} from './continuity.js';
@@ -7,12 +7,9 @@ const active = new Map<string, () => void>();
 export async function verification(t: Thread, body: any) {
   const key = 'test:' + t.id;
   const machine = 'Node ' + process.version + ' · ' + process.platform + ' ' + process.arch;
+  if (body.mode === 'cancel') active.get(t.id)?.();
   const start = await checkout(t.cwd);
   const approval = fingerprint(['node --test', t.id, t.cwd, machine, start.stamp]);
-  if (body.mode === 'cancel') {
-    active.get(t.id)?.();
-    return {};
-  }
   if (body.mode === 'run') {
     if (!start.stamp || body.approval !== approval) throw Error('Checkout changed. Refresh and confirm again.');
     if (active.has(t.id)) throw Error('A check is running.');
@@ -26,22 +23,26 @@ export async function verification(t: Thread, body: any) {
       count: 0,
     };
     storeRecord(key, result);
-    let cancelled = false;
-    const child = execFile(process.execPath, ['--test', '--test-reporter=tap'], {
+    let interrupted = '';
+    // Give the runner an independent process group so cancellation also reaches test workers.
+    const child = spawn(process.execPath, ['--test', '--test-reporter=tap'], {
       cwd: t.cwd,
-      timeout: 120000,
-      maxBuffer: 4e6,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
       env: {PATH: process.env.PATH, HOME: process.env.HOME, CI: '1'},
     });
-    const cancel = () => {
-      cancelled = true;
-      if (child.pid) killTree(child.pid);
+    const stop = (reason: string) => {
+      if (interrupted || !child.pid || child.exitCode !== null) return;
+      interrupted = reason;
+      killTree(child.pid, [child.pid]);
     };
-    active.set(t.id, cancel);
+    const timeout = setTimeout(() => stop('Timed out'), 120000);
+    active.set(t.id, () => stop('Cancelled'));
     try {
       let output = '';
       child.stdout?.on('data', (s) => {
-        if (output.length < 4e6) output += s;
+        if (output.length + s.length <= 4e6) output += s;
+        else stop('Output exceeded limit');
       });
       await new Promise<void>((resolve) => {
         child.once('close', (code) => {
@@ -52,8 +53,8 @@ export async function verification(t: Thread, body: any) {
       });
       result.count = Number(output.match(/^# pass (\d+)\s*$/m)?.[1] || 0);
       const end = await checkout(t.cwd);
-      result.result = cancelled
-        ? 'Cancelled'
+      result.result = interrupted
+        ? interrupted
         : result.code === null
           ? 'Interrupted'
           : result.code !== 0
@@ -65,6 +66,7 @@ export async function verification(t: Thread, body: any) {
                 : 'Passed';
       storeRecord(key, result);
     } finally {
+      clearTimeout(timeout);
       active.delete(t.id);
     }
   }
