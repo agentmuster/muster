@@ -154,7 +154,7 @@ function TerminalView(props: {id: string; ended: () => void}) {
   );
 }
 
-export function TerminalPanel(props: {api: Api; close: () => void}) {
+export function TerminalPanel(props: {handoff?:{id:string;text:string};consumed?:()=>void;api: Api; close: () => void}) {
   const host = usePanelHost();
   const modal = useIsModal();
   const [info, setInfo] = useState<{enabled: boolean; locked: boolean; sessions: SessionInfo[]; defaultCwd: string} | null>(null);
@@ -166,6 +166,7 @@ export function TerminalPanel(props: {api: Api; close: () => void}) {
     setInfo(data);
     return data;
   };
+  useEffect(()=>{if(props.handoff)void load().then(()=>setCurrent(props.handoff!.id)).catch(e=>setError(e.message))},[props.handoff]);
   // One tap: opening the panel goes straight to the newest shell, or starts one if none is running.
   useEffect(() => {
     void (async () => {
@@ -239,6 +240,9 @@ export function TerminalPanel(props: {api: Api; close: () => void}) {
       aria-label="Terminal"
       style={viewport ? {top: viewport.top, height: viewport.height, bottom: 'auto'} : undefined}
     >
+      {props.handoff?.id===current&&props.handoff&&<button onClick={()=>{const area=document.querySelector<HTMLTextAreaElement>('.terminal-panel .xterm-helper-textarea');if(!area)return;
+      const data=new DataTransfer();data.setData('text/plain','Handoff · '+props.handoff!.text.replace(/[\u0000-\u001f\u007f-\u009f]+/g,' '));
+      area.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));props.consumed?.()}}>Insert handoff at ready prompt</button>}
       <header>
         <strong>Terminal</strong>
         {info?.enabled && (

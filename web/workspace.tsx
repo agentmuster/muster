@@ -591,6 +591,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
+  const [handoff,setHandoff]=useState<{id:string;text:string}>();
   const [requestId, setRequestId] = useState('');
   const [panel, changePanel] = useState<
     '' | 'Task review' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'Inbox' | 'Context' | 'learnings' | 'automations'
@@ -1536,7 +1537,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   );
   const contents = (
     <>
-      {visiblePanel==='Task review' && thread && <Continuity key={thread.id} thread={thread} desktop={!!desktop} preview={!!status?.preview} close={()=>setPanel('')}/>}
+      {visiblePanel==='Task review' && thread && <Continuity transfer={(target,id,text)=>{if(target==='pi'){setPanel('');void openById(id,text)}else{setHandoff({id,text});setPanel('terminal')}}} key={thread.id} thread={thread} desktop={!!desktop} preview={!!status?.preview} close={()=>setPanel('')}/>}
       {desktop && destination === 'Context' && (
         <section className="inspector-request">
           <FinderOptions {...options} docked />
@@ -1639,7 +1640,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
 
       {visiblePanel === 'terminal' && (
         <Suspense fallback={null}>
-          <TerminalPanel api={api} close={() => setPanel('')} />
+          <TerminalPanel handoff={handoff} consumed={()=>setHandoff(undefined)} api={api} close={() => setPanel('')} />
         </Suspense>
       )}
       {(visiblePanel === 'actions' || (desktop && visited.has('actions'))) && (

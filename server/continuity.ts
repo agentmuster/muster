@@ -95,7 +95,7 @@ export async function review(t:Thread,body:any):Promise<Review>{
  }
  return {at:Date.now(),checkout:local,previous:old?.revision,links,reader:!!reader,facts,next,version};
 }
-export async function continuity(id:string,body:any) {
+export async function continuity(id:string,body:any,owner:string) {
  const t=jobs.get(id);
  canonicalCwd(t.cwd);
  if(body.op==='recovery'){
@@ -108,6 +108,7 @@ export async function continuity(id:string,body:any) {
  if(body.op==='practice')return (await import('./practice.js')).practice(t,body);
  if(body.op==='decisions')return (await import('./decisions.js')).decisions(t,body);
  if(body.op==='verification')return (await import('./verification.js')).verification(t,body);
+ if(body.op==='handoff')return (await import('./handoff.js')).handoff(t,body,owner);
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }

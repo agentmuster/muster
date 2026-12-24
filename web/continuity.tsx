@@ -1,5 +1,6 @@
 import {Decisions} from './decisions';
 import {Verification} from './verification';
+import {Handoff} from './handoff';
 import {ChallengePanel} from './challenge';
 import type {Challenge} from '../shared/challenge';
 import {Practice} from './practice';
@@ -11,14 +12,15 @@ import {chatDrafts} from './composer';
 import type {Review} from '../shared/continuity';
 import './continuity.css';
 
-export type Tools={thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
-const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion'] as const;
-export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
+type Transfer=(target:string,id:string,text:string)=>void;
+export type Tools={transfer:Transfer;thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
+const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion','Handoff'] as const;
+export function Continuity({thread,close,desktop,preview,transfer}:{transfer:Transfer;thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
  const [tab,setTab]=useState<string>('Resume'),[error,setError]=useState('');
  const [example,seed]=useState<Challenge>({kind:'release',open:0,approved:false,offline:true});
  const live=useRef(true);
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[]);
- const tools:Tools={thread,preview,call:body=>{setError('');return api('/threads/'+thread.id+'/continuity',body)},error:e=>setError(e.message),
+ const tools:Tools={thread,preview,transfer,call:body=>{setError('');return api('/threads/'+thread.id+'/continuity',body)},error:e=>setError(e.message),
  draft:text=>{
  if(!live.current||!text.trim())return;
  const d=chatDrafts.get(thread.id);
@@ -34,6 +36,7 @@ export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:(
  {tab==='Share challenge'&&<ChallengePanel initial={example} error={tools.error}/>}
  {tab==='Decisions'&&<Decisions {...tools}/>}
  {tab==='Completion'&&<Verification {...tools}/>}
+ {tab==='Handoff'&&<Handoff {...tools}/>}
  {tab==='Resume'&&<Resume {...tools} seed={seed} />}
  </section>
 }

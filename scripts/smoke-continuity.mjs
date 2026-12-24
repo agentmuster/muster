@@ -51,10 +51,16 @@ for(let n=0;n<3;n++){
 }
 writeFileSync(path.join(repo,'export.ts'),'export const retries = 5\n');
 writeFileSync(path.join(repo,'release.test.mjs'),"import test from 'node:test';import assert from 'node:assert/strict';test('retry budget',()=>assert.equal(2+2,4))");
+save(path.join(data,'terminal.json'),{enabled:true});
+const client=path.join(home,'bin/claude');
+mkdirSync(path.dirname(client),{recursive:true});
+writeFileSync(client,'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2 fixture"; exit; fi\necho "Receiving test client"\nread -r line\n',{mode:0o700});
+env.PATH=path.dirname(client)+':'+env.PATH;
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
-const server=spawn(process.execPath,['--import',import.meta.resolve('tsx'),path.join(root,'server/index.ts')],{env,cwd:home,stdio:['ignore','ignore','inherit']});
+const release=process.env.MUSTER_TEST_RELEASE;
+const server=spawn(release?path.join(release,'node/bin/node'):process.execPath,['--import',release?path.join(release,'service/node_modules/tsx/dist/loader.mjs'):import.meta.resolve('tsx'),path.join(release?path.join(release,'service'):root,'server/index.ts')],{env,cwd:home,stdio:['ignore','ignore','inherit']});
 const capture=async name=>{
  const dir=process.env.MUSTER_CAPTURE_DIR;
  if(dir){mkdirSync(dir,{recursive:true});await page.screenshot({scale:'css',path:path.join(dir,name+'.png')})}
@@ -64,13 +70,16 @@ const click=label=>page.getByRole('button',{name:label,exact:true}).click();
 const choose=label=>page.getByLabel('Review tool').selectOption({label});
 try{
  for(let i=0;i<120;i++){if(await fetch(origin+'/api/health').then(r=>r.ok,()=>false))break;await sleep(100)}
- desktop=await _electron.launch({executablePath:path.join(root,'desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:[path.join(root,process.env.MUSTER_DEV?'.data/dev':'','test/fixtures/queue-desktop.mjs')],env});
+ const packaged=process.env.MUSTER_TEST_APP;
+ desktop=await _electron.launch(packaged?{executablePath:packaged,args:['--user-data-dir='+path.join(home,'chromium')],env}:{executablePath:path.join(root,'desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:[path.join(root,process.env.MUSTER_DEV?'.data/dev':'','test/fixtures/queue-desktop.mjs')],env});
+ if(packaged)assert(await desktop.evaluate(({app})=>app.isPackaged));
  page=await desktop.firstWindow();page.setDefaultTimeout(12000);
  page.on('pageerror',e=>console.error('Renderer:',e.message));
  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1360,864));
  await page.locator('.mac-row').filter({hasText:thread.title}).first().click();
  await click('Check what changed');
  await page.getByText('Build evidence',{exact:true}).waitFor();
+ if(!process.env.ONLY_LATE){
  if(live){
  await click('Check selected links');
  await page.getByText(/Merge reached main/).waitFor({timeout:30000})
@@ -102,6 +111,9 @@ try{
  await p.locator('#facts').selectOption('2');await p.locator('#check').click();assert.match(await p.locator('#result').innerText(),/Try again/);
  const down=p.waitForEvent('download');await p.locator('#save').click();await (await down).saveAs(path.join(home,'variant.html'));await p.goto('file://'+home+'/variant.html');assert.equal(await p.locator('#facts').inputValue(),'2');
  }finally{await browser.close()}
+ }
+ if(process.env.MUSTER_TEST_STAGE==='P0')console.log('P0 complete');else{
+ if(!process.env.ONLY_LATE){
  await choose('Decisions');
  await page.getByPlaceholder('What did we agree to?').fill('Maybe increase retries.');await click('Defer');await page.getByText(/Deferred · Owner/).waitFor();
  await page.getByPlaceholder('What did we agree to?').fill('Leave retries unchanged.');await click('Accept decision');
@@ -109,7 +121,18 @@ try{
  await choose('Completion');
  await click('Review test run');await click('Confirm test run');await page.getByText('Passed',{exact:true}).waitFor();
  writeFileSync(path.join(repo,'export.ts'),'export const retries = 3\n');await click('Refresh checks');await page.getByText('Recheck required',{exact:true}).waitFor();await capture('06-completion');
+ }
+ await choose('Handoff');
+ await page.getByLabel('Destination',{exact:true}).selectOption('claude');
+ await page.getByLabel('Handoff · editable').fill('Verify the Mac release. Keep retries unchanged.');
+ await capture('07-handoff');
+ await click('Open client');
+ await page.locator('.xterm-rows').getByText(/Receiving test client/).waitFor();
+ await click('Insert handoff at ready prompt');
+ await page.waitForFunction(()=>document.querySelector('.xterm-rows')?.textContent.includes('Verify the Mac release'));
+ await click('Hide terminal');await click('Check what changed');
  // Workflow assertions.
+ }
 } catch(e){
  if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));
  throw e
