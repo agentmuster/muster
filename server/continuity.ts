@@ -99,17 +99,19 @@ export async function continuity(id:string,body:any,owner:string) {
  const t=jobs.get(id);
  canonicalCwd(t.cwd);
  if(body.op==='recovery'){
- if(t.recovery)return t.recovery;
+ const {currentItems}=await import('./memory.js');
+ if(t.recovery)return {...t.recovery,items:currentItems(t,t.recovery.items)};
  const turns=messages(t);
  const idx=turns.map(m=>m.role==='assistant'&&m.text.startsWith('Summary of earlier conversation:')).lastIndexOf(true);
  const summary=idx<0?'':turns[idx].text.slice(32,4032);
- return {run:t.run?.id||'',at:t.updated,summary,reason:summary?'Saved Pi summary':'Visible history only',items:compareContext(idx<0?turns:turns.slice(0,idx),summary)}
+ return {run:t.run?.id||'',at:t.updated,summary,reason:summary?'Saved Pi summary':'Visible history only',items:currentItems(t,compareContext(idx<0?turns:turns.slice(0,idx),summary))}
  }
  if(body.op==='practice')return (await import('./practice.js')).practice(t,body);
  if(body.op==='decisions')return (await import('./decisions.js')).decisions(t,body);
  if(body.op==='verification')return (await import('./verification.js')).verification(t,body);
  if(body.op==='handoff')return (await import('./handoff.js')).handoff(t,body,owner);
  if(body.op==='repeated')return (await import('./repetition.js')).repeated(t,body);
+ if(body.op==='memory')return (await import('./memory.js')).memory(t,body);
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }

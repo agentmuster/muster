@@ -2,6 +2,7 @@ import {Decisions} from './decisions';
 import {Verification} from './verification';
 import {Handoff} from './handoff';
 import {Repeated} from './repeated';
+import {Memory} from './memory';
 import {ChallengePanel} from './challenge';
 import type {Challenge} from '../shared/challenge';
 import {Practice} from './practice';
@@ -15,7 +16,7 @@ import './continuity.css';
 
 type Transfer=(target:string,id:string,text:string)=>void;
 export type Tools={transfer:Transfer;thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
-const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion','Handoff','Repeated failures'] as const;
+const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion','Handoff','Repeated failures','Memory'] as const;
 export function Continuity({thread,close,desktop,preview,transfer}:{transfer:Transfer;thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
  const [tab,setTab]=useState<string>('Resume'),[error,setError]=useState('');
  const [example,seed]=useState<Challenge>({kind:'release',open:0,approved:false,offline:true});
@@ -30,7 +31,7 @@ export function Continuity({thread,close,desktop,preview,transfer}:{transfer:Tra
  }};
  return <section className={'continuity'+(desktop?'':' floating')} role="dialog" aria-label="Task review">
  {!desktop&&<button className="quiet" onClick={close}>Close</button>}
- <div className="cw-top"><span>{preview?'Sample workspace':thread.cwd.split('/').pop()}</span><select aria-label="Review tool" value={tab} onChange={e=>{setError('');setTab(e.target.value)}}>{views.map(v=><option key={v}>{v}</option>)}</select></div>
+ <div className="cw-top"><span>{preview?'Sample workspace':thread.cwd.split('/').pop()}</span><select aria-label="Review tool" value={tab} onChange={e=>{setError('');setTab(e.target.value)}}>{views.filter(v=>!preview||['Resume','Context recovery','Share challenge'].includes(v)).map(v=><option key={v}>{v}</option>)}</select></div>
  {error&&<p role="alert">{error}</p>}
  {tab==='Context recovery'&&<Recovery {...tools}/>}
  {tab==='Toolsmith'&&<Practice {...tools}/>}
@@ -39,6 +40,7 @@ export function Continuity({thread,close,desktop,preview,transfer}:{transfer:Tra
  {tab==='Completion'&&<Verification {...tools}/>}
  {tab==='Handoff'&&<Handoff {...tools}/>}
  {tab==='Repeated failures'&&<Repeated {...tools}/>}
+ {tab==='Memory'&&<Memory {...tools}/>}
  {tab==='Resume'&&<Resume {...tools} seed={seed} />}
  </section>
 }

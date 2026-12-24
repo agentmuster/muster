@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import type {Tools} from './continuity';
-import {compareContext,type Checkpoint} from '../shared/recovery';
+import {type Checkpoint} from '../shared/recovery';
 export function Recovery({call,error,draft,thread,preview}:Tools){
  const [data,set]=useState<Checkpoint>(),[chosen,pick]=useState<number[]>([]),[hidden,hide]=useState<number[]>([]);
  useEffect(()=>{if(preview)set({run:'sample',reason:'Sample',at:0,summary:'Recover 64 missing accounts.',items:[{id:'example',role:'user',text:'Leave retries unchanged.'}]});else call({op:'recovery'}).then(set).catch(error)},[thread.run?.id]);

@@ -57,6 +57,9 @@ mkdirSync(path.dirname(client),{recursive:true});
 writeFileSync(client,'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2 fixture"; exit; fi\necho "Receiving test client"\nread -r line\n',{mode:0o700});
 env.PATH=path.dirname(client)+':'+env.PATH;
 env.FAKE_PI_SCENARIO='repeat-test';
+const guidance={id:'guide',rule:'Use npm test for release checks.'};
+save(path.join(data,'lessons','lessons.json'),{lessons:[{...guidance,scope:repo,status:'kept',owner:true,created:now,updated:now,how:'',why:'',evidence:[]}],processed:[],learning:'off'});
+thread.appliedLessons=[guidance];
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -137,6 +140,13 @@ try{
  await page.evaluate(async id=>{const r=await fetch('/api/threads/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'Test the release'})});if(!r.ok)throw Error(await r.text())},id);
  await page.evaluate(async id=>{for(let attempt=0;attempt<40;attempt++){if((await (await fetch('/api/threads/'+id+'/continuity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'repeated'})})).json()).item?.count===3)return;await new Promise(res=>setTimeout(res,300))};throw Error('Missing run evidence '+JSON.stringify((await (await fetch('/api/threads/'+id)).json()).run))},id);
  await click('Check again');await page.getByRole('heading',{name:'3 identical failures'}).waitFor();await capture('08-failures');await click('Dismiss');await page.getByText('No current matching failures.').waitFor();
+ await choose('Memory');
+ await page.getByLabel('New guidance').fill('Use pnpm test for release checks.');await click('Review impact');
+ await page.getByText(/Used in this task/).waitFor();await capture('09-memory');
+ await click('Apply correction');await page.getByRole('button',{name:'Undo correction'}).waitFor();
+ assert.equal(await page.getByLabel('New guidance').inputValue(),'Use pnpm test for release checks.');
+ await click('Undo correction');await page.getByRole('button',{name:'Undo correction'}).waitFor({state:'hidden'});
+ assert.equal(await page.getByLabel('New guidance').inputValue(),'Use npm test for release checks.');
  // Workflow assertions.
  }
 } catch(e){
