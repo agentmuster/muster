@@ -70,6 +70,7 @@ Set `MUSTER_TEST_MODULES` to the absolute directory containing the GitHub module
 - [Desktop suite](../scripts/smoke-continuity.mjs) covers the ten panels, stale checks, cancellation, reloading a correction, a new Pi draft and an offline challenge round trip. Set `MUSTER_CAPTURE_DIR` to save test screenshots. `MUSTER_TEST_WEB=1` adds wide and narrow Chrome checks.
 - [Pi suite](../scripts/smoke-recovery.mjs) uses the real Pi executable, local streamed model responses, manual compaction and threshold compaction. A fresh task verifies that a matching command is paused, the suggested alternative succeeds and rollback removes the rule.
 - `MUSTER_TEST_CLIENTS=1 npm run smoke:continuity` runs the installed Codex and Claude Code CLIs in temporary profiles on a Mac with the paths in the script. It blocks networking for the CLI processes and tests unsent text only. The ordinary desktop suite uses a test receiver.
+- With `MUSTER_TEST_RELEASE` set, run `node scripts/smoke-review-restart.mjs` and `python3 scripts/smoke-review-scope.py`. They check rollback across service processes, revoked decisions and the scoped report against duplicate, old and excluded sessions.
 - [Service tests](../test/continuity.test.ts) cover source and branch binding, stale approvals, scope isolation, edits during undo, independent changes, cancellation, polling and mismatched follow-up commands.
 
 ## Build record
