@@ -1,0 +1,78 @@
+// Desktop workflow test with the real local service and a disposable repository.
+// Set MUSTER_CHECK_PUBLIC_PR=1 to exercise the companion reader against a public PR.
+import {spawn,execFileSync} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:net';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {mkdtempSync,realpathSync,mkdirSync,writeFileSync,rmSync,existsSync} from 'node:fs';
+import path from 'node:path';
+import {tmpdir} from 'node:os';
+import assert from 'node:assert/strict';
+import {_electron} from 'playwright-core';
+const root=path.resolve(import.meta.dirname,'..');
+const home=realpathSync(mkdtempSync(path.join(tmpdir(),'muster-review-')));
+const data=path.join(home,'data'), repo=path.join(home,'muster');
+const live=process.env.MUSTER_CHECK_PUBLIC_PR==='1';
+const moduleDir=process.env.MUSTER_TEST_MODULES||path.join(root,'../muster-wave-3-modules/packages');
+const probe=createServer().listen(0,'127.0.0.1');
+await once(probe,'listening');
+const {port}=probe.address();probe.close();await once(probe,'close');
+const origin='http://127.0.0.1:'+port;
+function save(file,obj){mkdirSync(path.dirname(file),{recursive:true});writeFileSync(file,JSON.stringify(obj))}
+const env={HOME:home,PATH:process.env.PATH,CFFIXED_USER_HOME:home,MUSTER_FIXTURE_HOME:home,TMPDIR:home,PORT:String(port),
+ MUSTER_ALLOWED_HOSTS:'127.0.0.1:'+port,MUSTER_DATA_DIR:data,MUSTER_WORKSPACE_ROOTS:home,MUSTER_INBOX_DISABLED:'1',
+ MUSTER_EXISTING_PI:'1',PI_BIN:path.join(root,'test/fake-pi.mjs'),PI_CODING_AGENT_DIR:path.join(home,'.pi/agent'),
+ PYTHON:path.join(root,'.data/release-runtime/python/bin/python3'),MUSTER_MODULE_REGISTRIES:'file:///nonexistent-muster-registry',
+ ...(live?{MUSTER_MODULES_DIR:moduleDir}:{})};
+const id='b1134e58-9b87-4794-a264-0d8de6372fb1';
+const now=Date.now();
+const thread={id,cwd:repo,title:'Ship the Mac onboarding update',created:now,updated:now,events:[],automatic:false,queue:[],context:[],sources:[],
+ messages:[{id:'a',role:'user',content:'Check https://github.com/agentmuster/muster/pull/1 before building the Mac app. Leave retries unchanged.'},
+ {id:'b',role:'assistant',content:'I tested revision 9603920. I’ll check the current release before rebuilding.'}]};
+mkdirSync(repo);
+const git=(...args)=>execFileSync('git',args,{cwd:repo,env,encoding:'utf8'});
+git('init','-q','-b','main');git('remote','add','origin','https://github.com/agentmuster/muster.git');
+writeFileSync(path.join(repo,'export.ts'),'export const retries = 2\n');git('add','.');git('-c','user.name=Sample','-c','user.email=test@example.org','commit','-qm','Prepare release');
+writeFileSync(path.join(repo,'release.md'),'Check build');
+save(path.join(home,'.config/muster/desktop.json'),{url:origin,dataDir:data});
+save(path.join(data,'setup.json'),{version:1,revision:1,step:'ready',history:{sources:['pi'],projects:[repo]},scope:'legacy'});
+save(path.join(data,'modules/settings.json'),{'github-evidence':{enabled:live}});
+// Seed feature-specific history here.
+save(path.join(data,'threads',id+'.json'),thread);
+let desktop,page;
+const server=spawn(process.execPath,['--import',import.meta.resolve('tsx'),path.join(root,'server/index.ts')],{env,cwd:home,stdio:['ignore','ignore','inherit']});
+const capture=async name=>{
+ const dir=process.env.MUSTER_CAPTURE_DIR;
+ if(dir){mkdirSync(dir,{recursive:true});await page.screenshot({scale:'css',path:path.join(dir,name+'.png')})}
+ console.log('Passed',name)
+};
+const click=label=>page.getByRole('button',{name:label,exact:true}).click();
+const choose=label=>page.getByLabel('Review tool').selectOption({label});
+try{
+ for(let i=0;i<120;i++){if(await fetch(origin+'/api/health').then(r=>r.ok,()=>false))break;await sleep(100)}
+ desktop=await _electron.launch({executablePath:path.join(root,'desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:[path.join(root,process.env.MUSTER_DEV?'.data/dev':'','test/fixtures/queue-desktop.mjs')],env});
+ page=await desktop.firstWindow();page.setDefaultTimeout(12000);
+ page.on('pageerror',e=>console.error('Renderer:',e.message));
+ await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1360,864));
+ await page.locator('.mac-row').filter({hasText:thread.title}).first().click();
+ await click('Check what changed');
+ await page.getByText('Build evidence',{exact:true}).waitFor();
+ if(live){
+ await click('Check selected links');
+ await page.getByText(/Merge reached main/).waitFor({timeout:30000})
+ }
+ if(live || !existsSync(path.join(process.env.MUSTER_CAPTURE_DIR||home,'01-resume.png')))await capture('01-resume');
+ await click('Open draft');
+ await page.locator('.continuity').waitFor({state:'hidden'});
+ await click('Check what changed');
+ await page.getByText('Same checkout as your last review').waitFor();
+ // Workflow assertions.
+} catch(e){
+ if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));
+ throw e
+} finally {
+ await desktop?.close().catch(()=>{});server.kill('SIGTERM');
+ if(server.exitCode===null)await Promise.race([once(server,'exit'),sleep(2000)]);
+ rmSync(home,{recursive:true,force:true})
+}
+
