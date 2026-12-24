@@ -50,6 +50,7 @@ for(let n=0;n<3;n++){
  writeFileSync(file,rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
 }
 writeFileSync(path.join(repo,'export.ts'),'export const retries = 5\n');
+writeFileSync(path.join(repo,'release.test.mjs'),"import test from 'node:test';import assert from 'node:assert/strict';test('retry budget',()=>assert.equal(2+2,4))");
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -105,6 +106,9 @@ try{
  await page.getByPlaceholder('What did we agree to?').fill('Maybe increase retries.');await click('Defer');await page.getByText(/Deferred · Owner/).waitFor();
  await page.getByPlaceholder('What did we agree to?').fill('Leave retries unchanged.');await click('Accept decision');
  await page.getByText('+export const retries = 5',{exact:true}).waitFor();await capture('05-decisions');
+ await choose('Completion');
+ await click('Review test run');await click('Confirm test run');await page.getByText('Passed',{exact:true}).waitFor();
+ writeFileSync(path.join(repo,'export.ts'),'export const retries = 3\n');await click('Refresh checks');await page.getByText('Recheck required',{exact:true}).waitFor();await capture('06-completion');
  // Workflow assertions.
 } catch(e){
  if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));

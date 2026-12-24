@@ -1,4 +1,5 @@
 import {Decisions} from './decisions';
+import {Verification} from './verification';
 import {ChallengePanel} from './challenge';
 import type {Challenge} from '../shared/challenge';
 import {Practice} from './practice';
@@ -11,7 +12,7 @@ import type {Review} from '../shared/continuity';
 import './continuity.css';
 
 export type Tools={thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
-const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions'] as const;
+const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion'] as const;
 export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
  const [tab,setTab]=useState<string>('Resume'),[error,setError]=useState('');
  const [example,seed]=useState<Challenge>({kind:'release',open:0,approved:false,offline:true});
@@ -32,6 +33,7 @@ export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:(
  {tab==='Toolsmith'&&<Practice {...tools}/>}
  {tab==='Share challenge'&&<ChallengePanel initial={example} error={tools.error}/>}
  {tab==='Decisions'&&<Decisions {...tools}/>}
+ {tab==='Completion'&&<Verification {...tools}/>}
  {tab==='Resume'&&<Resume {...tools} seed={seed} />}
  </section>
 }

@@ -107,6 +107,7 @@ export async function continuity(id:string,body:any) {
  }
  if(body.op==='practice')return (await import('./practice.js')).practice(t,body);
  if(body.op==='decisions')return (await import('./decisions.js')).decisions(t,body);
+ if(body.op==='verification')return (await import('./verification.js')).verification(t,body);
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }
