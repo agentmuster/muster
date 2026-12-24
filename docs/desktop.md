@@ -2,6 +2,10 @@
 
 Muster for Mac opens a two-pane workspace with an optional inspector for reviewing a thread's changes. The Mac client uses the same local service, session index and Pi jobs as the web app. The [managed test build](install.md#managed-mac-test-build) can set up the service. With a source checkout, install the [local service](install.md#source-installer) separately. If it is offline, the window retries automatically.
 
+## Review an existing task
+
+Open a conversation in **My work** and click **Check what changed** under its title. **Review tools** switches between evidence, context recovery, completion checks and handoff without changing the selected conversation. [See all ten tools](guide.md#review-a-task). To try this branch with fictional history on a build Mac, use the [desktop demo](MUSTER_WAVE_3_HANDOFF.md#try-the-desktop-demo).
+
 ## Set up your own workspace
 
 Open the [managed Mac build](install.md#managed-mac-test-build) and choose **Set up my workspace**. When upgrading a recognized older service, finish your current runs before choosing **Migrate**. The service keeps your existing workspace and saves a backup. An unknown process on the port blocks installation.

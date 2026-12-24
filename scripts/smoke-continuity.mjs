@@ -10,6 +10,7 @@ import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {_electron, chromium} from 'playwright-core';
 const root = path.resolve(import.meta.dirname, '..');
+const explore = process.argv.includes('--explore');
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'muster-review-')));
 const data = path.join(home, 'data'),
   repo = path.join(home, 'muster');
@@ -40,7 +41,10 @@ const env = {
   MUSTER_EXISTING_PI: '1',
   PI_BIN: path.join(root, 'test/fake-pi.mjs'),
   PI_CODING_AGENT_DIR: path.join(home, '.pi/agent'),
-  PYTHON: path.join(root, '.data/release-runtime/python/bin/python3'),
+  PYTHON:
+    process.env.MUSTER_TEST_PYTHON ||
+    path.join(process.env.MUSTER_TEST_RELEASE || path.join(root, '.data/release-runtime'), 'python/bin/python3'),
+  ...(explore ? {MUSTER_TERMINAL_DISABLED: '1'} : {}),
   MUSTER_MODULE_REGISTRIES: 'file:///nonexistent-muster-registry',
   ...(live ? {MUSTER_MODULES_DIR: moduleDir} : {}),
 };
@@ -49,7 +53,7 @@ const now = Date.now();
 const thread = {
   id,
   cwd: repo,
-  title: 'Ship the Mac onboarding update',
+  title: (explore ? 'Demo · ' : '') + 'Ship the Mac onboarding update',
   created: now,
   updated: now,
   events: [],
@@ -151,6 +155,36 @@ save(path.join(data, 'threads', other + '.json'), {
 });
 // Optional local client test on macOS. Use empty profiles, synthetic keys and no network access.
 const clients = process.env.MUSTER_TEST_CLIENTS === '1';
+const sourceFile = path.join(home, '.codex/sessions/codex-example.jsonl');
+const originalPrompt = 'Verify release packaging. Keep retries unchanged.';
+const originalSource =
+  [
+    {type: 'session_meta', payload: {id: 'demo-codex', cwd: repo}},
+    {type: 'event_msg', timestamp: new Date(now - 360000).toISOString(), payload: {type: 'user_message', message: originalPrompt}},
+    {
+      type: 'response_item',
+      timestamp: new Date(now - 360000).toISOString(),
+      payload: {type: 'message', role: 'user', content: [{type: 'input_text', text: originalPrompt}]},
+    },
+    {
+      type: 'response_item',
+      timestamp: new Date(now - 350000).toISOString(),
+      payload: {type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'I will check the current build.'}]},
+    },
+  ]
+    .map((row) => JSON.stringify(row))
+    .join('\n') + '\n';
+if (clients || explore) {
+  mkdirSync(path.dirname(sourceFile), {recursive: true});
+  writeFileSync(sourceFile, originalSource);
+  save(path.join(data, 'setup.json'), {
+    version: 1,
+    revision: 1,
+    step: 'ready',
+    history: {sources: ['pi', 'codex'], projects: [repo]},
+    scope: 'legacy',
+  });
+}
 if (clients) {
   const codex = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
   const claude = '/opt/homebrew/bin/claude';
@@ -228,9 +262,12 @@ try {
           env,
         },
   );
+  const health = await (await fetch(origin + '/api/health')).json();
+  assert.equal(health.service, 'muster');
+  assert.equal(health.protocol, 1);
   if (packaged) {
     const info = await desktop.evaluate(({app}) => [app.isPackaged, app.getVersion(), app.getPath('userData')]);
-    assert.deepEqual(info, [true, '0.1.0', path.join(home, 'chromium')]);
+    assert.deepEqual(info, [true, health.version, path.join(home, 'chromium')]);
     assert(release, 'Packaged tests require the bundled service.');
   }
   page = await desktop.firstWindow();
@@ -241,11 +278,29 @@ try {
   await page.locator('.mac-row').filter({hasText: thread.title}).first().click();
   await click('Check what changed');
   await page.getByText('Build evidence', {exact: true}).waitFor();
-  if (clients) {
+  if (explore) {
+    console.log(
+      'Demo is ready. This workspace is temporary. Pi replies are simulated and terminals are disabled. Quit Electron or press Return here to finish.',
+    );
+    await Promise.race([once(desktop, 'close'), once(process.stdin, 'data'), once(process, 'SIGTERM')]);
+    process.stdin.pause();
+  } else if (clients) {
     for (const target of ['codex', 'claude']) {
+      if (target === 'claude') {
+        await page
+          .getByRole('button', {name: /^History /})
+          .first()
+          .click();
+        const card = page.locator('.source-card').filter({hasText: 'Verify release packaging'});
+        await card.getByRole('button', {name: 'Continue in Muster'}).click({timeout: 30000});
+        await page.waitForFunction((id) => location.search.includes('thread=') && !location.search.includes(id), id);
+        if (!(await page.locator('.continuity').isVisible())) await click('Check what changed');
+      }
       await choose('Handoff');
       await page.getByLabel('Destination', {exact: true}).selectOption(target);
-      await page.getByLabel('Handoff · editable').fill('Keep retries unchanged.');
+      const outgoing = page.getByLabel('Handoff · editable');
+      if (target === 'claude') assert((await outgoing.inputValue()).includes(originalPrompt));
+      await outgoing.fill(target === 'claude' ? originalPrompt : 'Keep retries unchanged.');
       await click('Open client');
       await page.waitForFunction((t) => {
         const s = document.querySelector('.xterm-rows')?.textContent || '';
@@ -257,6 +312,8 @@ try {
       await page.waitForFunction(() =>
         document.querySelector('.xterm-rows')?.textContent.replace(/\s/g, '').includes('Keepretriesunchanged.'),
       );
+      const {readFileSync} = await import('node:fs');
+      assert.equal(readFileSync(sourceFile, 'utf8'), originalSource);
       await capture('client-' + target);
       await click('Hide terminal');
       await click('Check what changed');
@@ -266,6 +323,28 @@ try {
       if (live) {
         await click('Check selected links');
         await page.getByText(/Merge reached main/).waitFor({timeout: 30000});
+      }
+      if (live && process.env.MUSTER_TEST_STACK) {
+        const findings = await page.evaluate(async (id) => {
+          const response = await fetch('/api/threads/' + id + '/continuity', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              op: 'review',
+              target: 'main',
+              links: [1, 2, 3].map((n) => 'https://github.com/agentmuster/muster/pull/' + n),
+            }),
+          });
+          return (await response.json()).facts.filter((f) => f.url);
+        }, id);
+        assert.deepEqual(
+          findings.map((f) => f.state),
+          ['confirmed', 'confirmed', 'confirmed'],
+        );
+        console.log(
+          'Read-only stacked PR check passed',
+          findings.map((f) => f.detail),
+        );
       }
       if (live || !existsSync(path.join(process.env.MUSTER_CAPTURE_DIR || home, '01-resume.png'))) await capture('01-resume');
       await click('Open draft');
@@ -303,7 +382,9 @@ try {
       try {
         const p = await browser.newPage({offline: true});
         await p.goto('file://' + output);
-        assert.doesNotMatch(await p.content(), /9603920|agentmuster|release.md/);
+        const {readFileSync, copyFileSync} = await import('node:fs');
+        assert.doesNotMatch(readFileSync(output, 'utf8'), /9603920|agentmuster|release.md|muster-review-|export\.ts|Ship the Mac/);
+        if (process.env.MUSTER_TEST_EXPORT) copyFileSync(output, process.env.MUSTER_TEST_EXPORT);
         await p.locator('#check').click();
         assert.match(await p.locator('#result').innerText(), /Correct/);
         await p.locator('#facts').selectOption('2');
@@ -337,6 +418,27 @@ try {
         await click('Refresh checks');
         await page.getByText('Recheck required', {exact: true}).waitFor();
         await capture('06-completion');
+        const testFile = path.join(repo, 'release.test.mjs');
+        writeFileSync(testFile, "import test from 'node:test';test('cancel',()=>new Promise(resolve=>setTimeout(resolve,30000)))");
+        await click('Refresh checks');
+        await click('Review test run');
+        await click('Confirm test run');
+        await page.getByRole('button', {name: 'Cancel check', exact: true}).waitFor();
+        await page.evaluate(async (id) => {
+          for (let n = 0; n < 50; n++) {
+            const response = await fetch('/api/threads/' + id + '/continuity', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({op: 'verification'}),
+            });
+            if ((await response.json()).active) return;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          throw Error('No active test process');
+        }, id);
+        await click('Cancel check');
+        await page.getByRole('heading', {name: 'Cancelled'}).waitFor({timeout: 7000});
+        console.log('Passed cancelling a running Node test');
       }
       await choose('Handoff');
       await page.getByLabel('Destination', {exact: true}).selectOption('claude');

@@ -84,6 +84,27 @@ Managed threads run your normal Pi setup: the extensions and packages in `~/.pi/
 
 Muster uses the model chosen in Workspace setup, falling back to your Pi defaults. You can override it in the thread’s ⋯ menu. The model and thinking level you choose are saved per device and apply to the next message; the server only accepts models listed by `pi --list-models`.
 
+## Review a task
+
+Open a thread in **My work**, or select an earlier conversation in **History** and choose **Continue in Muster**. Check the working folder. Click **Check what changed** under the thread title. In the side panel, use **Review tools** to choose a task. The browser uses the same tools in a sheet. The offline sample offers Resume, Context recovery and Share challenge with fictional data.
+
+| If you want to… | Choose | What to look for |
+|---|---|---|
+| Return to work after a break | Resume | Check the branch, revision, local edits and build evidence. Edit the proposed next step. **Open draft** checks the evidence again and adds text to the composer. |
+| Recover a missing instruction | Context recovery | Compare the visible summary with earlier wording. Check only instructions that still apply, then choose **Restore to draft**. |
+| Prevent a recurring mistake | Toolsmith | **Scan this project** examines the last 90 days within your history settings. Review the examples and comparison before enabling a suggestion. **Roll back** removes it. |
+| Show someone a decision | Share challenge | Set the facts, review the export and save the standalone HTML file. The recipient can change facts offline. The exercise uses fixed choices. |
+| Compare a decision with code | Decisions | Select a source or enter a note. Accept or defer it. Inspect edits that mention terms in the latest accepted decision. |
+| Check a test result | Completion | Review the folder before running `node --test`. This executes project code with your account permissions. Use only a trusted project. Refresh after changes. |
+| Switch agents | Handoff | Review the folder and text. Save a draft, open a Pi draft, or open an installed CLI with Terminal enabled. Sign in there if needed. Insert the handoff only when you can see the client's input prompt. Check the text before sending. |
+| Investigate retries | Repeated failures | Inspect three matching failures. Dismiss them, prepare an alternative, or stop an active run. |
+| Fix guidance for future runs | Memory | Review the scope and affected tasks. Select any matching editable drafts, then apply the correction. Undo is available until a newer edit conflicts. |
+| Compare active work | Coordination | Run **Check active work**. Review different replacements of the same original lines in separate worktrees. Draft a note to one worker or dismiss the finding. |
+
+The local Git review works without a GitHub account. For a remote check install and enable the optional **GitHub evidence** module. Expand **Check GitHub**, verify the repository, links and destination branch, then choose **Check selected links**. A merge can reach a branch and later be reverted. Review the current code and test it before relying on an old result.
+
+Opening a draft leaves the send decision with you. Ordinary composer drafts live in the current window. Choose **Save draft** in Handoff to keep a transfer locally across restarts. Credentials, usage limits and any subscription charges are managed by the receiving client.
+
 ## Let Pi search your sessions
 
 Muster includes a Pi package, `pi-session-memory`, that lets the agent look up earlier sessions itself. Install it once:
