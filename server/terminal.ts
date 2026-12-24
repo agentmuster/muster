@@ -101,7 +101,7 @@ export class Terminals {
     }));
   }
 
-  create(cwd: string, owner: string) {
+  create(cwd: string, owner: string, client?:string) {
     if (!this.enabled()) throw new Error('Turn on the terminal first.');
     const live = [...this.sessions.values()].filter(session => session.exited === undefined);
     if (live.length >= MAX_SESSIONS) throw new Error(`At most ${MAX_SESSIONS} terminals can be open. Close one first.`);
@@ -111,7 +111,7 @@ export class Terminals {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !/^(MUSTER_|META_|COPILOTKIT_|BROWSEROS_CDP)/.test(key)),
     ) as Record<string, string>;
-    const pty = this.pty.spawn(shell, ['-l'], {
+    const pty = this.pty.spawn(client||shell, client?[]:['-l'], {
       name: 'xterm-256color',
       cols: 80,
       rows: 24,

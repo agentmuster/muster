@@ -1,3 +1,4 @@
+import {compareContext} from '../shared/recovery.js';
 import {createInterface} from 'node:readline';
 import type {QueueEvent, QueueItem, QueueState} from '../shared/queue.js';
 export type {QueueItem} from '../shared/queue.js';
@@ -235,6 +236,7 @@ export type Thread = QueueState & {
   thinking?: string;
   /** Where the thread came from when it was opened from an earlier session. */
   origin?: {action: 'continue' | 'split' | 'new'; sessionId: string; engine: string; title: string; path: string};
+  recovery?: import('../shared/recovery.js').Checkpoint;
   contextUsage?: ContextUsage;
   /** Files the agent wrote or shared, viewable from the app. */
   files?: SharedFile[];
@@ -577,6 +579,7 @@ export async function piSetup(cwd: string, projects: string[] = []) {
     args: [
       '-e', path.join(ROOT, 'server/pi-browser-extension.ts'),
       '-e', path.join(ROOT, 'server/pi-files-extension.ts'),
+      '-e', path.join(ROOT, 'server/practice-extension.ts'),
       // Tools from enabled modules, such as Teams search; each call goes back through the app.
       ...(moduleTools.length ? ['-e', path.join(ROOT, 'server/pi-modules-extension.ts')] : []),
       // Lessons learned from the owner, at the start of each run and when a tool call matches one.
@@ -584,6 +587,8 @@ export async function piSetup(cwd: string, projects: string[] = []) {
       '--append-system-prompt', SYSTEM_PROMPT,
     ],
     env: {
+      MUSTER_PRACTICE:path.join(DATA,'continuity',createHash('sha256').update(JSON.stringify('practice:'+cwd)).digest('hex')+'.json'),
+      MUSTER_PRACTICE_SETUP:path.join(DATA,'setup.json'),
       ...(moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : {}),
       ...(existsSync(LESSONS_FILE) ? {MUSTER_LESSONS_FILE: LESSONS_FILE} : {}),
       ...(coaching ? {MUSTER_COACH: '1'} : {}),
@@ -1172,6 +1177,13 @@ export class Jobs {
       case 'auto_retry_end':
         if (record.success === false) this.fail(live, redact(String(record.finalError || 'Pi retries failed')));
         return;
+      case 'compaction_end':
+        if (!record.aborted && record.result) {
+          this.checkpoint(live, record.result.summary, live.recovering ? 'overflow' : record.reason);
+          if (!live.recovering && record.reason !== 'manual' && thread.recovery?.items.length)
+            this.note(live, 'Pi summarized the conversation. Check what changed → Context recovery shows earlier wording worth reviewing.');
+        }
+        return;
       case 'compaction_start':
         this.activity(live, 'Compacting context');
         return;
@@ -1179,6 +1191,11 @@ export class Jobs {
         this.extensionUi(live, record);
         return;
       case 'tool_execution_start': {
+        if(record.toolName==='bash'&&typeof record.args?.command==='string'){
+          const commands=this.observedCommands.get(live)||new Map();
+          commands.set(String(record.toolCallId),record.args.command);
+          this.observedCommands.set(live,commands);
+        }
         this.activity(live, toolActivity(String(record.toolName), record.args, live.thread.cwd));
         if ((record.toolName === 'write' || record.toolName === 'edit') && typeof record.args?.path === 'string') {
           (live.pendingFiles ??= new Map()).set(String(record.toolCallId), record.args.path);
@@ -1199,6 +1216,12 @@ export class Jobs {
       case 'tool_execution_end': {
         const toolCallId = String(record.toolCallId);
         const content = toolResultText(record.result, record.isError === true, toolImages(record.result));
+        const cmd=this.observedCommands.get(live)?.get(toolCallId);
+        if(cmd){
+          this.observedCommands.get(live)?.delete(toolCallId);
+          const run=thread.run?.id;
+          void import('./repetition.js').then(({observe})=>observe(thread,cmd,content,record.isError===true,run)).catch(()=>{});
+        }
         const messageId = randomUUID();
         this.event(live, {type: 'TOOL_CALL_RESULT', messageId, toolCallId, content, role: 'tool'});
         thread.messages.push({id: messageId, role: 'tool', toolCallId, content});
@@ -1344,6 +1367,7 @@ export class Jobs {
     if (typeof state.sessionFile !== 'string') throw new Error('Pi did not report the branched session file.');
     retry.previous = thread.piSession;
     retry.branched = state.sessionFile;
+    delete thread.recovery;
     thread.piSession = {mode: 'fork', from: this.sessionArgs(thread)[1] ?? '', id: String(state.sessionId), path: state.sessionFile};
     // The first prompt carried the excerpts from earlier sessions; send them again with it.
     if (index === 0 && thread.context.length) thread.contextDelivered = false;
@@ -1435,12 +1459,22 @@ export class Jobs {
     if (live.awaitingStats) this.finish(live);
   }
 
+  private observedCommands=new WeakMap<Live,Map<string,string>>();
+  private checkpoint(live:Live,summary:unknown,reason:string) {
+    const thread=live.thread;
+    const visible=typeof summary==='string'?summary.slice(0,4000):'';
+    const turns=thread.messages.slice(-200).filter(m=>m.role==='user'||m.role==='assistant').map(m=>({id:m.id,role:m.role,text:typeof m.content==='string'?m.content:Array.isArray(m.content)?m.content.map((p:any)=>p.text||'').join(' '):''}));
+    thread.recovery={run:thread.run?.id||'',at:Date.now(),reason:reason==='manual'?'Manual compaction':'Automatic compaction',summary:visible,items:compareContext(turns,visible)};
+    this.save(thread);
+  }
+
   private compacted(live: Live, record: any) {
     if (record.success === false) {
       this.fail(live, redact('Compaction failed: ' + String(record.error || 'unknown error')));
       return;
     }
     const data = record.data ?? {};
+    if(live.thread.recovery?.run!==live.thread.run?.id)this.checkpoint(live,data.summary,live.recovering?'overflow':'manual');
     const before = Number(data.tokensBefore) || 0;
     const after = Number(data.estimatedTokensAfter) || 0;
     const window = live.thread.contextUsage?.contextWindow ?? null;
@@ -1454,7 +1488,7 @@ export class Jobs {
     const note = before && after
       ? `Compacted the conversation from about ${k(before)} to ${k(after)} tokens. Earlier turns are kept as a summary.`
       : 'Compacted the conversation. Earlier turns are kept as a summary.';
-    this.note(live, note + (live.recovering ? ' Retrying your message…' : ''));
+    this.note(live, note + (live.recovering ? ' Retrying your message…' : '') + ' Compare earlier instructions under Check what changed → Context recovery.');
     if (live.recovering) {
       this.activity(live, 'Retrying after compaction');
       this.sendPrompt(live);
@@ -1465,6 +1499,13 @@ export class Jobs {
 
   /** A short assistant line in the chat, such as the result of a compaction. */
   /** A message from Muster rather than the agent. kind marks its id (coach-…, learned-…) so the chat can show it apart. */
+  notifyRepeated(thread: Thread, text: string) {
+    const live = this.working(thread.id);
+    if (live) this.note(live, text);
+    else thread.messages.push({id: randomUUID(), role: 'assistant', content: text});
+    this.save(thread);
+  }
+
   private note(live: Live, text: string, kind?: NoteKind) {
     this.closeText(live);
     const messageId = noteId(kind);

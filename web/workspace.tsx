@@ -13,6 +13,7 @@ import type {QueueImage} from '../shared/queue';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {Activity} from 'react';
+import {Continuity} from './continuity';
 import {Inspector, useIsModal} from './inspector';
 import {groupThreads, fromInbox} from './navigation';
 import {Setup} from './setup';
@@ -590,9 +591,10 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   const [appMenu, setAppMenu] = useState(false);
   // Modules: integrations with actions such as deploys (Settings → Modules, the ⚡ Actions panel).
   const [moduleList, setModuleList] = useState<ModuleInfo[]>([]);
+  const [handoff,setHandoff]=useState<{id:string;text:string}>();
   const [requestId, setRequestId] = useState('');
   const [panel, changePanel] = useState<
-    '' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'Inbox' | 'Context' | 'learnings' | 'automations'
+    '' | 'Task review' | 'actions' | 'modules' | 'mcp' | 'terminal' | 'Inbox' | 'Context' | 'learnings' | 'automations'
   >(() => (navigator.userAgent.includes('Electron/') && location.search === '?panel=terminal' ? 'terminal' : ''));
   // A module to open straight to in Module settings; the menu opens the picker.
   const [moduleFocus, setModuleFocus] = useState('');
@@ -1535,6 +1537,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
   );
   const contents = (
     <>
+      {visiblePanel==='Task review' && thread && <Continuity transfer={(target,id,text)=>{if(target==='pi'){setPanel('');void openById(id,text)}else{setHandoff({id,text});setPanel('terminal')}}} key={thread.id} thread={thread} desktop={!!desktop} preview={!!status?.preview} close={()=>setPanel('')}/>}
       {desktop && destination === 'Context' && (
         <section className="inspector-request">
           <FinderOptions {...options} docked />
@@ -1637,7 +1640,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
 
       {visiblePanel === 'terminal' && (
         <Suspense fallback={null}>
-          <TerminalPanel api={api} close={() => setPanel('')} />
+          <TerminalPanel handoff={handoff} consumed={()=>setHandoff(undefined)} api={api} close={() => setPanel('')} />
         </Suspense>
       )}
       {(visiblePanel === 'actions' || (desktop && visited.has('actions'))) && (
@@ -2195,6 +2198,7 @@ export function Workspace({desktop = false}: {desktop?: boolean}) {
                     ■
                   </button>
                 )}
+                <button className="cw-open" aria-label="Check what changed" onClick={()=>setPanel('Task review')}>Check what changed</button>
                 <div className="menu-wrap model-wrap">
                   <button className="model-chip" title={chipTitle} aria-expanded={modelMenu} onClick={() => setModelMenu((open) => !open)}>
                     <span className="model-name">{shortModel(model || models?.defaults.model || '')}</span>

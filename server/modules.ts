@@ -51,7 +51,7 @@ const KNOWN_KINDS: Record<string, FeedKind> = {'microsoft-teams': 'chat', 'outlo
 export type FeedInfo = {id: string; title: string; every: number; kind?: FeedKind};
 export type ToolInfo = {name: string; description: string; parameters: Record<string, unknown>};
 /** A Muster feature the module provides, such as reviewing and merging pull requests. */
-export type Providers = {pullRequests?: {links: LinkTemplate[]; mergeAction: string}};
+export type Providers = {evidence?: {host: string}; pullRequests?: {links: LinkTemplate[]; mergeAction: string}};
 /** The policy a pull-request provider's merge action must carry: the owner reviewed this exact revision. */
 export const REVIEWED_PR = 'reviewed-pr';
 
@@ -209,7 +209,7 @@ export function loadManifest(dir: string): Manifest | undefined {
     })),
     connectors: raw.connectors ?? [],
     tools: (raw.tools ?? []).map((t: any) => ({name: t.name, description: t.description.slice(0, 2000), parameters: t.parameters})),
-    providers: raw.providers?.pullRequests
+    providers: raw.providers?.evidence ? {evidence: {host:raw.providers.evidence.host}} : raw.providers?.pullRequests
       ? {pullRequests: {links: raw.providers.pullRequests.links.map((l: any) => ({host: l.host, path: l.path})), mergeAction: raw.providers.pullRequests.mergeAction}}
       : {},
     ...(raw.oauth
@@ -265,7 +265,10 @@ function oauthProblem(raw: any) {
 function providerProblem(raw: any) {
   if (raw.providers === undefined) return '';
   if (!raw.providers || typeof raw.providers !== 'object') return 'invalid providers';
-  const known = ['pullRequests'];
+  const known = ['pullRequests','evidence'];
+  if (raw.providers.evidence !== undefined &&
+    (raw.providers.pullRequests || raw.providers.evidence?.host !== 'github.com' || raw.actions?.length))
+    return 'Evidence readers require a separate, read-only GitHub module.';
   if (Object.keys(raw.providers).some(key => !known.includes(key))) return `unknown provider (known: ${known.join(', ')})`;
   const pr = raw.providers.pullRequests;
   if (pr === undefined) return '';
@@ -761,6 +764,10 @@ export class Modules {
   // Providers: modules that supply a Muster feature, such as pull-request review and merge.
 
   /** Modules that provide pull requests, enabled or not; links only count for installed modules. */
+  reader() {
+    return [...this.manifests.values()].find(m => m.providers.evidence && this.enabled(m.id) && !this.missing(m).length)?.id;
+  }
+
   prProviders() {
     return [...this.manifests.values()]
       .filter(manifest => manifest.providers.pullRequests)

@@ -350,6 +350,7 @@ function fixture() {
       const t = threads.find((t) => path.split('/')[3] === t.id);
       if (t && path.startsWith('/api/threads/')) {
         const sub = path.split('/').slice(4).join('/');
+        if (sub==='continuity' && body.op==='review')return reply({at:Date.now(),links:[],checkout:{files:[]},facts:[{label:'Region mapping restored',state:'confirmed',detail:'Sample patch · 64 accounts recovered'},{label:'Retries unchanged',state:'confirmed',detail:'Matches the latest decision'},{label:'Staging approval',state:'unknown',detail:'Waiting for the owner'}],version:'sample',next:'Review the mapping fix. Wait for approval before staging.'});
         if (!sub) return reply(t);
         if (sub === 'events') return new Response(null, {status: 204});
         if (sub === 'seen') {

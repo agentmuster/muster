@@ -4,6 +4,10 @@ Muster is a self-hosted workspace for coding agents. Search your Claude Code, Co
 
 [Website](https://agentmuster.io) · [Mac app](docs/desktop.md) · [User guide](docs/guide.md) · [Modules](https://github.com/agentmuster/muster-modules) · [License](#license)
 
+## Review a task on the Wave 3 branch
+
+Open a thread in **My work** and choose **Check what changed**. Compare the saved conversation with the current Git checkout. Use **Review tools** to inspect decisions, recover instructions, test a local change or draft a handoff. [Walk through the ten tools](docs/guide.md#review-a-task) or [open a disposable demo](docs/MUSTER_WAVE_3_HANDOFF.md#try-the-desktop-demo).
+
 ## Try Wave 2
 
 [Watch the sample review](docs/images/muster-sample.mp4) · [Try the interactive Mac preview](docs/desktop.md#try-the-offline-preview) · [Build the Mac test image](docs/install.md#managed-mac-test-build) · [Developer installer](#install-the-local-service)

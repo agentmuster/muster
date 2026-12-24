@@ -70,6 +70,7 @@
     "providers": {
       "type": "object",
       "properties": {
+        "evidence": {"type":"object","required":["host"],"properties":{"host":{"const":"github.com"}}},
         "pullRequests": {
           "type": "object",
           "required": ["links", "mergeAction"],

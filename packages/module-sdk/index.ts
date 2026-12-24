@@ -136,11 +136,18 @@ export type PullRequestProvider = {
   snapshot(ctx: ModuleContext, input: {url: string}): Promise<PullRequestSnapshot>;
 };
 
+export type EvidenceReader = {
+  inspect(ctx: ModuleContext, input:{repository:string; number:number; target:string}):Promise<{
+    repository:string; number:number; state:'merged'|'open'|'closed'; target:string; head:string;
+    merge?:string; included:boolean|null; checks:{name:string; result:string}[]
+  }>;
+};
+
 export type MusterModule = {
   actions?: Record<string, Action>;
   feeds?: Record<string, Feed>;
   tools?: Record<string, Tool>;
-  providers?: {pullRequests?: PullRequestProvider};
+  providers?: {pullRequests?: PullRequestProvider; evidence?: EvidenceReader};
 };
 
 /** Identity helper for type checking: export default defineModule({actions: {...}}). */

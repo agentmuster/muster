@@ -575,6 +575,13 @@ app.get('/api/models', async (_req, res, next) => {
   }
 });
 
+app.post('/api/threads/:id/continuity', async (req, res, next) => {
+  try {
+    const {continuity} = await import('./continuity.js');
+    res.json(await continuity(String(req.params.id), req.body ?? {}, ownerOf(req)));
+  } catch (error) { next(error); }
+});
+
 app.get('/api/threads', (_req, res) => {
   res.json(jobs.list());
 });
