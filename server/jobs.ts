@@ -1178,7 +1178,11 @@ export class Jobs {
         if (record.success === false) this.fail(live, redact(String(record.finalError || 'Pi retries failed')));
         return;
       case 'compaction_end':
-        if(!record.aborted&&record.result) this.checkpoint(live, record.result.summary,record.reason);
+        if (!record.aborted && record.result) {
+          this.checkpoint(live, record.result.summary, live.recovering ? 'overflow' : record.reason);
+          if (!live.recovering && record.reason !== 'manual' && thread.recovery?.items.length)
+            this.note(live, 'Pi summarized the conversation. Check what changed → Context recovery shows earlier wording worth reviewing.');
+        }
         return;
       case 'compaction_start':
         this.activity(live, 'Compacting context');
@@ -1484,7 +1488,7 @@ export class Jobs {
     const note = before && after
       ? `Compacted the conversation from about ${k(before)} to ${k(after)} tokens. Earlier turns are kept as a summary.`
       : 'Compacted the conversation. Earlier turns are kept as a summary.';
-    this.note(live, note + (live.recovering ? ' Retrying your message…' : ''));
+    this.note(live, note + (live.recovering ? ' Retrying your message…' : '') + ' Compare earlier instructions under Check what changed → Context recovery.');
     if (live.recovering) {
       this.activity(live, 'Retrying after compaction');
       this.sendPrompt(live);
@@ -1495,6 +1499,13 @@ export class Jobs {
 
   /** A short assistant line in the chat, such as the result of a compaction. */
   /** A message from Muster rather than the agent. kind marks its id (coach-…, learned-…) so the chat can show it apart. */
+  notifyRepeated(thread: Thread, text: string) {
+    const live = this.working(thread.id);
+    if (live) this.note(live, text);
+    else thread.messages.push({id: randomUUID(), role: 'assistant', content: text});
+    this.save(thread);
+  }
+
   private note(live: Live, text: string, kind?: NoteKind) {
     this.closeText(live);
     const messageId = noteId(kind);

@@ -31,9 +31,9 @@ def inspect(project):
                 continue
             key = (a[6], b[6])
             if all(re.fullmatch(r'(?:npm|pnpm|yarn|bun) (?:run )?(?:test|build|lint|typecheck)(?::[\w-]+)?', x) for x in key):
-                pairs.setdefault(key,{})[run['path']] = {'at': a[0], 'engine': run['engine'], 'failed':a[6], 'then':b[6]}
+                pairs.setdefault(a[6],{})[run['path']] = {'at': a[0], 'engine': run['engine'], 'failed':a[6], 'then':b[6]}
     return {'sessions':len(sessions), 'since':since, 'patterns':toolsmith.mine(sessions,limit=12),
-            'candidates':[list(values.values())[:20] for values in pairs.values() if len(values)>=3][:10]}
+            'candidates':[sorted(values.values(), key=lambda case: case['at'])[-20:] for values in pairs.values() if len(values)>=3][:10]}
 
 if __name__=='__main__':
     print(json.dumps(inspect(pathlib.Path(sys.argv[1]).resolve())))

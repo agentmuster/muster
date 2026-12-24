@@ -46,6 +46,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts && python3 -m unittest discover -s test -p '*_test.py'",
     "index": "python3 engine/indexer.py index",
+    "smoke:continuity": "node scripts/smoke-continuity.mjs",
     "smoke:actions": "node scripts/smoke-queue.mjs --actions",
     "smoke:queue": "node scripts/smoke-queue.mjs",
     "smoke:pi": "node scripts/smoke-pi.mjs",
