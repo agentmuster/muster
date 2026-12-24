@@ -1,3 +1,5 @@
+import {ChallengePanel} from './challenge';
+import type {Challenge} from '../shared/challenge';
 import {Practice} from './practice';
 import {Recovery} from './recovery';
 import {useState,useEffect,useRef} from 'react';
@@ -8,9 +10,10 @@ import type {Review} from '../shared/continuity';
 import './continuity.css';
 
 export type Tools={thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
-const views=['Resume','Context recovery','Toolsmith'] as const;
+const views=['Resume','Context recovery','Toolsmith','Share challenge'] as const;
 export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
  const [tab,setTab]=useState<string>('Resume'),[error,setError]=useState('');
+ const [example,seed]=useState<Challenge>({kind:'release',open:0,approved:false,offline:true});
  const live=useRef(true);
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[]);
  const tools:Tools={thread,preview,call:body=>{setError('');return api('/threads/'+thread.id+'/continuity',body)},error:e=>setError(e.message),
@@ -26,10 +29,11 @@ export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:(
  {error&&<p role="alert">{error}</p>}
  {tab==='Context recovery'&&<Recovery {...tools}/>}
  {tab==='Toolsmith'&&<Practice {...tools}/>}
- {tab==='Resume'&&<Resume {...tools} />}
+ {tab==='Share challenge'&&<ChallengePanel initial={example} error={tools.error}/>}
+ {tab==='Resume'&&<Resume {...tools} seed={seed} />}
  </section>
 }
-function Resume({call,draft,error,thread,preview}:Tools){
+function Resume({call,draft,error,thread,preview,seed}:Tools&{seed:(c:Challenge)=>void}){
  const [data,set]=useState<Review>(),[busy,wait]=useState(false),[links,pick]=useState(''),[target,branch]=useState('main');
  const [text,edit]=useState(''),[remote,checked]=useState(false);
  const seq=useRef(0);
@@ -39,6 +43,8 @@ function Resume({call,draft,error,thread,preview}:Tools){
  const v:Review=await call({op:'review',links:check?links.trim().split(/\s+/).filter(Boolean):[],target,accept});
  if(seq.current!==id)return;
  if(accept){draft(text);return}
+ const prs=v.facts.filter(f=>f.url);
+ if(check)seed({kind:'release',approved:false,open:prs.filter(f=>f.state==='changed').length,offline:!prs.length||prs.some(f=>f.state==='unknown')});
  set(v);checked(check);if(!check)pick(v.links.join('\n'));
  edit(v.next)
  }catch(e){if(seq.current===id)error(e as Error)}finally{if(seq.current===id)wait(false)}

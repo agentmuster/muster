@@ -8,7 +8,7 @@ import {mkdtempSync,realpathSync,mkdirSync,writeFileSync,rmSync,existsSync} from
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
-import {_electron} from 'playwright-core';
+import {_electron,chromium} from 'playwright-core';
 const root=path.resolve(import.meta.dirname,'..');
 const home=realpathSync(mkdtempSync(path.join(tmpdir(),'muster-review-')));
 const data=path.join(home,'data'), repo=path.join(home,'muster');
@@ -87,6 +87,19 @@ try{
  await click('Check what changed');
  await choose('Toolsmith');await click('Scan this project');await click('Test suggestion');
  await capture('03-toolsmith');await click('Enable suggestion');await click('Roll back');await page.getByText('Test suggestion').waitFor();
+ await choose('Share challenge');await page.getByLabel('Code host unavailable').uncheck();await click('Review export');await capture('04-challenge');
+ const output=path.join(home,'example.html');
+ await desktop.evaluate(({session},out)=>session.defaultSession.once("will-download",(_,item)=>item.setSavePath(out)),output);
+ await click('Save offline file');
+ for(let n=0;n<40&&!existsSync(output);n++)await sleep(100);
+ const browser=await chromium.launch({channel:'chrome'});
+ try{
+ const p=await browser.newPage({offline:true});await p.goto('file://'+output);
+ assert.doesNotMatch(await p.content(),/9603920|agentmuster|release.md/);
+ await p.locator('#check').click();assert.match(await p.locator('#result').innerText(),/Correct/);
+ await p.locator('#facts').selectOption('2');await p.locator('#check').click();assert.match(await p.locator('#result').innerText(),/Try again/);
+ const down=p.waitForEvent('download');await p.locator('#save').click();await (await down).saveAs(path.join(home,'variant.html'));await p.goto('file://'+home+'/variant.html');assert.equal(await p.locator('#facts').inputValue(),'2');
+ }finally{await browser.close()}
  // Workflow assertions.
 } catch(e){
  if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));
