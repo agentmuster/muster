@@ -579,6 +579,7 @@ export async function piSetup(cwd: string, projects: string[] = []) {
     args: [
       '-e', path.join(ROOT, 'server/pi-browser-extension.ts'),
       '-e', path.join(ROOT, 'server/pi-files-extension.ts'),
+      '-e', path.join(ROOT, 'server/practice-extension.ts'),
       // Tools from enabled modules, such as Teams search; each call goes back through the app.
       ...(moduleTools.length ? ['-e', path.join(ROOT, 'server/pi-modules-extension.ts')] : []),
       // Lessons learned from the owner, at the start of each run and when a tool call matches one.
@@ -586,6 +587,8 @@ export async function piSetup(cwd: string, projects: string[] = []) {
       '--append-system-prompt', SYSTEM_PROMPT,
     ],
     env: {
+      MUSTER_PRACTICE:path.join(DATA,'continuity',createHash('sha256').update(JSON.stringify('practice:'+cwd)).digest('hex')+'.json'),
+      MUSTER_PRACTICE_SETUP:path.join(DATA,'setup.json'),
       ...(moduleTools.length ? {MUSTER_MODULE_TOOLS: JSON.stringify(moduleTools)} : {}),
       ...(existsSync(LESSONS_FILE) ? {MUSTER_LESSONS_FILE: LESSONS_FILE} : {}),
       ...(coaching ? {MUSTER_COACH: '1'} : {}),

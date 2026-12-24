@@ -42,3 +42,24 @@ test('missing wording is a candidate, preserved wording is excluded',()=>{
  const turns=[{id:'one',role:'user',text:'Leave retries unchanged. Keep local copies.'},{id:'two',role:'assistant',text:'The first build failed.'}];
  assert.deepEqual(compareContext(turns,'Keep local copies').map(m=>m.text),['Leave retries unchanged.','The first build failed.']);
 });
+test('approved practice interrupts once, records actual reuse, and respects rollback',async()=>{
+ const {replay}=await import('../server/practice.js');
+ const {default:extension}=await import('../server/practice-extension.js');
+ const {rule,passed}=replay([1,2,3].map(at=>({failed:'npm test',then:'pnpm test',engine:'pi',at})),'legacy');
+ assert(passed);
+ const file=path.join(home,'practice');
+ process.env.MUSTER_PRACTICE=file;
+ process.env.MUSTER_PRACTICE_SETUP=file+'.setup';
+ writeFileSync(file+'.setup',JSON.stringify({scope:'legacy'}));
+ writeFileSync(file,JSON.stringify({active:rule}));
+ const hooks:any={};extension({on:(event:string,hook:any)=>hooks[event]=hook});
+ hooks.before_agent_start();
+ const trigger={toolName:'bash',input:{command:'npm test'}};
+ assert.equal(hooks.tool_call(trigger).block,true);
+ assert.equal(hooks.tool_call(trigger),undefined);
+ hooks.tool_result({toolName:'bash',input:{command:'pnpm test'},isError:false});
+ const {readFileSync}=await import('node:fs');
+ assert.match(readFileSync(file+'.events','utf8'),/succeeded/);
+ writeFileSync(file,'{}');hooks.before_agent_start();
+ assert.equal(hooks.tool_call(trigger),undefined);
+});

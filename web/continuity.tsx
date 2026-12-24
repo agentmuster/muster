@@ -1,3 +1,4 @@
+import {Practice} from './practice';
 import {Recovery} from './recovery';
 import {useState,useEffect,useRef} from 'react';
 import type {Thread} from './contracts';
@@ -7,7 +8,7 @@ import type {Review} from '../shared/continuity';
 import './continuity.css';
 
 export type Tools={thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
-const views=['Resume','Context recovery'] as const;
+const views=['Resume','Context recovery','Toolsmith'] as const;
 export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
  const [tab,setTab]=useState<string>('Resume'),[error,setError]=useState('');
  const live=useRef(true);
@@ -24,6 +25,7 @@ export function Continuity({thread,close,desktop,preview}:{thread:Thread;close:(
  <div className="cw-top"><span>{preview?'Sample workspace':thread.cwd.split('/').pop()}</span><select aria-label="Review tool" value={tab} onChange={e=>{setError('');setTab(e.target.value)}}>{views.map(v=><option key={v}>{v}</option>)}</select></div>
  {error&&<p role="alert">{error}</p>}
  {tab==='Context recovery'&&<Recovery {...tools}/>}
+ {tab==='Toolsmith'&&<Practice {...tools}/>}
  {tab==='Resume'&&<Resume {...tools} />}
  </section>
 }

@@ -38,6 +38,17 @@ save(path.join(home,'.config/muster/desktop.json'),{url:origin,dataDir:data});
 save(path.join(data,'setup.json'),{version:1,revision:1,step:'ready',history:{sources:['pi'],projects:[repo]},scope:'legacy'});
 save(path.join(data,'modules/settings.json'),{'github-evidence':{enabled:live}});
 thread.messages.push({id:'summary',role:'assistant',content:'Summary of earlier conversation:\n\nCheck the release and build the Mac app.'});
+for(let n=0;n<3;n++){
+ const file=path.join(home,'.pi/agent/sessions/run'+n+'.jsonl');
+ mkdirSync(path.dirname(file),{recursive:true});
+ const rows=[{type:'session',id:'example-'+n,cwd:repo,version:3}];
+ for(const [i,command] of ['npm test','pnpm test'].entries()){
+ const timestamp=now-(n+1)*86400000+i*5000;
+ rows.push({type:'message',id:'a'+i,message:{role:'assistant',timestamp,content:[{type:'toolCall',id:'c'+i,name:'bash',arguments:{command}}]}},
+ {type:'message',id:'r'+i,message:{role:'toolResult',timestamp:timestamp+100,toolCallId:'c'+i,isError:i===0,content:[{type:'text',text:i?'passed':'failed'}]}})
+ }
+ writeFileSync(file,rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
+}
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -74,6 +85,8 @@ try{
  await page.locator('.continuity').waitFor({state:'hidden'});
  assert.match(await page.locator('.copilotKitInput textarea').first().inputValue(),/Leave retries unchanged/);
  await click('Check what changed');
+ await choose('Toolsmith');await click('Scan this project');await click('Test suggestion');
+ await capture('03-toolsmith');await click('Enable suggestion');await click('Roll back');await page.getByText('Test suggestion').waitFor();
  // Workflow assertions.
 } catch(e){
  if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));
