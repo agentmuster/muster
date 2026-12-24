@@ -5,6 +5,7 @@
 .continuity h2{font-size:24px;letter-spacing:-.75px;margin:20px 0 2px;line-height:1.25}
 .continuity h3{font-size:15px;margin:18px 0 6px}
 .continuity p,.continuity small{font-size:12px;color:#abb6c2;margin:4px 0 12px}
+.cw-quote{border-left:2px solid #a1c67d;background:#21282c;color:#d9e6d2;padding:12px;border-radius:0 8px 8px 0;white-space:pre-wrap;max-height:210px;overflow:auto}
 .continuity .cw-list{border-block:1px solid #323a43;margin:20px 0}
 .continuity .cw-row{display:flex;gap:11px;padding:13px 0;align-items:baseline}
 .continuity .cw-row+.cw-row{border-top:1px solid #2b323a}

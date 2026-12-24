@@ -37,6 +37,7 @@ writeFileSync(path.join(repo,'release.md'),'Check build');
 save(path.join(home,'.config/muster/desktop.json'),{url:origin,dataDir:data});
 save(path.join(data,'setup.json'),{version:1,revision:1,step:'ready',history:{sources:['pi'],projects:[repo]},scope:'legacy'});
 save(path.join(data,'modules/settings.json'),{'github-evidence':{enabled:live}});
+thread.messages.push({id:'summary',role:'assistant',content:'Summary of earlier conversation:\n\nCheck the release and build the Mac app.'});
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -66,6 +67,13 @@ try{
  await page.locator('.continuity').waitFor({state:'hidden'});
  await click('Check what changed');
  await page.getByText('Same checkout as your last review').waitFor();
+ await choose('Context recovery');
+ await page.getByLabel('Leave retries unchanged.').check();
+ await capture('02-recovery');
+ await click('Restore to draft');
+ await page.locator('.continuity').waitFor({state:'hidden'});
+ assert.match(await page.locator('.copilotKitInput textarea').first().inputValue(),/Leave retries unchanged/);
+ await click('Check what changed');
  // Workflow assertions.
 } catch(e){
  if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));

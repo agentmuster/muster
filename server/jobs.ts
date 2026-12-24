@@ -1,3 +1,4 @@
+import {compareContext} from '../shared/recovery.js';
 import {createInterface} from 'node:readline';
 import type {QueueEvent, QueueItem, QueueState} from '../shared/queue.js';
 export type {QueueItem} from '../shared/queue.js';
@@ -235,6 +236,7 @@ export type Thread = QueueState & {
   thinking?: string;
   /** Where the thread came from when it was opened from an earlier session. */
   origin?: {action: 'continue' | 'split' | 'new'; sessionId: string; engine: string; title: string; path: string};
+  recovery?: import('../shared/recovery.js').Checkpoint;
   contextUsage?: ContextUsage;
   /** Files the agent wrote or shared, viewable from the app. */
   files?: SharedFile[];
@@ -1172,6 +1174,9 @@ export class Jobs {
       case 'auto_retry_end':
         if (record.success === false) this.fail(live, redact(String(record.finalError || 'Pi retries failed')));
         return;
+      case 'compaction_end':
+        if(!record.aborted&&record.result) this.checkpoint(live, record.result.summary,record.reason);
+        return;
       case 'compaction_start':
         this.activity(live, 'Compacting context');
         return;
@@ -1344,6 +1349,7 @@ export class Jobs {
     if (typeof state.sessionFile !== 'string') throw new Error('Pi did not report the branched session file.');
     retry.previous = thread.piSession;
     retry.branched = state.sessionFile;
+    delete thread.recovery;
     thread.piSession = {mode: 'fork', from: this.sessionArgs(thread)[1] ?? '', id: String(state.sessionId), path: state.sessionFile};
     // The first prompt carried the excerpts from earlier sessions; send them again with it.
     if (index === 0 && thread.context.length) thread.contextDelivered = false;
@@ -1435,12 +1441,21 @@ export class Jobs {
     if (live.awaitingStats) this.finish(live);
   }
 
+  private checkpoint(live:Live,summary:unknown,reason:string) {
+    const thread=live.thread;
+    const visible=typeof summary==='string'?summary.slice(0,4000):'';
+    const turns=thread.messages.slice(-200).filter(m=>m.role==='user'||m.role==='assistant').map(m=>({id:m.id,role:m.role,text:typeof m.content==='string'?m.content:Array.isArray(m.content)?m.content.map((p:any)=>p.text||'').join(' '):''}));
+    thread.recovery={run:thread.run?.id||'',at:Date.now(),reason:reason==='manual'?'Manual compaction':'Automatic compaction',summary:visible,items:compareContext(turns,visible)};
+    this.save(thread);
+  }
+
   private compacted(live: Live, record: any) {
     if (record.success === false) {
       this.fail(live, redact('Compaction failed: ' + String(record.error || 'unknown error')));
       return;
     }
     const data = record.data ?? {};
+    if(live.thread.recovery?.run!==live.thread.run?.id)this.checkpoint(live,data.summary,live.recovering?'overflow':'manual');
     const before = Number(data.tokensBefore) || 0;
     const after = Number(data.estimatedTokensAfter) || 0;
     const window = live.thread.contextUsage?.contextWindow ?? null;

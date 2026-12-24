@@ -37,3 +37,8 @@ test('stale and cross-project drafts fail closed',async()=>{
  assert(offline.facts.find(f=>f.url)?.state==='unknown');
  assert.equal((await checkout(home)).revision,'');
 });
+import {compareContext} from '../shared/recovery.js';
+test('missing wording is a candidate, preserved wording is excluded',()=>{
+ const turns=[{id:'one',role:'user',text:'Leave retries unchanged. Keep local copies.'},{id:'two',role:'assistant',text:'The first build failed.'}];
+ assert.deepEqual(compareContext(turns,'Keep local copies').map(m=>m.text),['Leave retries unchanged.','The first build failed.']);
+});

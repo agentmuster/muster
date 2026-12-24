@@ -1,3 +1,4 @@
+import {compareContext} from '../shared/recovery.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
@@ -97,6 +98,13 @@ export async function review(t:Thread,body:any):Promise<Review>{
 export async function continuity(id:string,body:any) {
  const t=jobs.get(id);
  canonicalCwd(t.cwd);
+ if(body.op==='recovery'){
+ if(t.recovery)return t.recovery;
+ const turns=messages(t);
+ const idx=turns.map(m=>m.role==='assistant'&&m.text.startsWith('Summary of earlier conversation:')).lastIndexOf(true);
+ const summary=idx<0?'':turns[idx].text.slice(32,4032);
+ return {run:t.run?.id||'',at:t.updated,summary,reason:summary?'Saved Pi summary':'Visible history only',items:compareContext(idx<0?turns:turns.slice(0,idx),summary)}
+ }
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }
