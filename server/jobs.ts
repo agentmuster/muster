@@ -1187,6 +1187,11 @@ export class Jobs {
         this.extensionUi(live, record);
         return;
       case 'tool_execution_start': {
+        if(record.toolName==='bash'&&typeof record.args?.command==='string'){
+          const commands=this.observedCommands.get(live)||new Map();
+          commands.set(String(record.toolCallId),record.args.command);
+          this.observedCommands.set(live,commands);
+        }
         this.activity(live, toolActivity(String(record.toolName), record.args, live.thread.cwd));
         if ((record.toolName === 'write' || record.toolName === 'edit') && typeof record.args?.path === 'string') {
           (live.pendingFiles ??= new Map()).set(String(record.toolCallId), record.args.path);
@@ -1207,6 +1212,12 @@ export class Jobs {
       case 'tool_execution_end': {
         const toolCallId = String(record.toolCallId);
         const content = toolResultText(record.result, record.isError === true, toolImages(record.result));
+        const cmd=this.observedCommands.get(live)?.get(toolCallId);
+        if(cmd){
+          this.observedCommands.get(live)?.delete(toolCallId);
+          const run=thread.run?.id;
+          void import('./repetition.js').then(({observe})=>observe(thread,cmd,content,record.isError===true,run)).catch(()=>{});
+        }
         const messageId = randomUUID();
         this.event(live, {type: 'TOOL_CALL_RESULT', messageId, toolCallId, content, role: 'tool'});
         thread.messages.push({id: messageId, role: 'tool', toolCallId, content});
@@ -1444,6 +1455,7 @@ export class Jobs {
     if (live.awaitingStats) this.finish(live);
   }
 
+  private observedCommands=new WeakMap<Live,Map<string,string>>();
   private checkpoint(live:Live,summary:unknown,reason:string) {
     const thread=live.thread;
     const visible=typeof summary==='string'?summary.slice(0,4000):'';

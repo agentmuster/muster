@@ -56,6 +56,7 @@ const client=path.join(home,'bin/claude');
 mkdirSync(path.dirname(client),{recursive:true});
 writeFileSync(client,'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2 fixture"; exit; fi\necho "Receiving test client"\nread -r line\n',{mode:0o700});
 env.PATH=path.dirname(client)+':'+env.PATH;
+env.FAKE_PI_SCENARIO='repeat-test';
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -74,6 +75,7 @@ try{
  desktop=await _electron.launch(packaged?{executablePath:packaged,args:['--user-data-dir='+path.join(home,'chromium')],env}:{executablePath:path.join(root,'desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),args:[path.join(root,process.env.MUSTER_DEV?'.data/dev':'','test/fixtures/queue-desktop.mjs')],env});
  if(packaged)assert(await desktop.evaluate(({app})=>app.isPackaged));
  page=await desktop.firstWindow();page.setDefaultTimeout(12000);
+ page.on('response',r=>{if(r.url().endsWith('/continuity')&&process.env.ONLY_LATE)void r.json().then(d=>{if(d.item||d.error||!Object.keys(d).length)console.log('response',d.item?.count,d.error)}).catch(()=>{})});
  page.on('pageerror',e=>console.error('Renderer:',e.message));
  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1360,864));
  await page.locator('.mac-row').filter({hasText:thread.title}).first().click();
@@ -131,6 +133,10 @@ try{
  await click('Insert handoff at ready prompt');
  await page.waitForFunction(()=>document.querySelector('.xterm-rows')?.textContent.includes('Verify the Mac release'));
  await click('Hide terminal');await click('Check what changed');
+ await choose('Repeated failures');
+ await page.evaluate(async id=>{const r=await fetch('/api/threads/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'Test the release'})});if(!r.ok)throw Error(await r.text())},id);
+ await page.evaluate(async id=>{for(let attempt=0;attempt<40;attempt++){if((await (await fetch('/api/threads/'+id+'/continuity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'repeated'})})).json()).item?.count===3)return;await new Promise(res=>setTimeout(res,300))};throw Error('Missing run evidence '+JSON.stringify((await (await fetch('/api/threads/'+id)).json()).run))},id);
+ await click('Check again');await page.getByRole('heading',{name:'3 identical failures'}).waitFor();await capture('08-failures');await click('Dismiss');await page.getByText('No current matching failures.').waitFor();
  // Workflow assertions.
  }
 } catch(e){

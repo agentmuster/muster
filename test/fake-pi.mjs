@@ -35,6 +35,11 @@ function run(prompt) {
   if (process.env.FAKE_PI_PROMPT_FILE) writeFileSync(process.env.FAKE_PI_PROMPT_FILE, prompt);
   emit({id: 'task', type: 'response', command: 'prompt', success: true});
   switch (scenario) {
+    case 'repeat-test':
+      return [...[1,2,3].flatMap(i=>[
+        {type:'tool_execution_start',toolName:'bash',toolCallId:'retry'+i,args:{command:'npm test'}},
+        {type:'tool_execution_end',toolName:'bash',toolCallId:'retry'+i,result:{content:[{type:'text',text:'Test runner could not resolve the project dependencies.'}]},isError:true}
+      ]),...reply('The test command failed.'),{type:'agent_end',messages:[],willRetry:false},{type:'agent_settled'}];
     case 'queue':
       // The first reply stays live until stopped. Released follow-ups settle without a timer race.
       if (prompt.includes('Stream export checks')) {

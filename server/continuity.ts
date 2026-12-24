@@ -109,6 +109,7 @@ export async function continuity(id:string,body:any,owner:string) {
  if(body.op==='decisions')return (await import('./decisions.js')).decisions(t,body);
  if(body.op==='verification')return (await import('./verification.js')).verification(t,body);
  if(body.op==='handoff')return (await import('./handoff.js')).handoff(t,body,owner);
+ if(body.op==='repeated')return (await import('./repetition.js')).repeated(t,body);
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }
