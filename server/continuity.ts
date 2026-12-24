@@ -106,6 +106,7 @@ export async function continuity(id:string,body:any) {
  return {run:t.run?.id||'',at:t.updated,summary,reason:summary?'Saved Pi summary':'Visible history only',items:compareContext(idx<0?turns:turns.slice(0,idx),summary)}
  }
  if(body.op==='practice')return (await import('./practice.js')).practice(t,body);
+ if(body.op==='decisions')return (await import('./decisions.js')).decisions(t,body);
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }

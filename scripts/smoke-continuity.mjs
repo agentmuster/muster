@@ -49,6 +49,7 @@ for(let n=0;n<3;n++){
  }
  writeFileSync(file,rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
 }
+writeFileSync(path.join(repo,'export.ts'),'export const retries = 5\n');
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -100,6 +101,10 @@ try{
  await p.locator('#facts').selectOption('2');await p.locator('#check').click();assert.match(await p.locator('#result').innerText(),/Try again/);
  const down=p.waitForEvent('download');await p.locator('#save').click();await (await down).saveAs(path.join(home,'variant.html'));await p.goto('file://'+home+'/variant.html');assert.equal(await p.locator('#facts').inputValue(),'2');
  }finally{await browser.close()}
+ await choose('Decisions');
+ await page.getByPlaceholder('What did we agree to?').fill('Maybe increase retries.');await click('Defer');await page.getByText(/Deferred · Owner/).waitFor();
+ await page.getByPlaceholder('What did we agree to?').fill('Leave retries unchanged.');await click('Accept decision');
+ await page.getByText('+export const retries = 5',{exact:true}).waitFor();await capture('05-decisions');
  // Workflow assertions.
 } catch(e){
  if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(-1100));
