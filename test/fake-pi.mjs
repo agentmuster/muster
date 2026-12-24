@@ -36,6 +36,12 @@ function run(prompt) {
   emit({id: 'task', type: 'response', command: 'prompt', success: true});
   switch (scenario) {
     case 'repeat-test':
+      if(prompt.includes('Monitor API')){
+        const [start, update] = reply('Reviewing the API changes');
+        emit(start);emit(update);
+        setInterval(() => {}, 1000);
+        return [];
+      }
       return [...[1,2,3].flatMap(i=>[
         {type:'tool_execution_start',toolName:'bash',toolCallId:'retry'+i,args:{command:'npm test'}},
         {type:'tool_execution_end',toolName:'bash',toolCallId:'retry'+i,result:{content:[{type:'text',text:'Test runner could not resolve the project dependencies.'}]},isError:true}

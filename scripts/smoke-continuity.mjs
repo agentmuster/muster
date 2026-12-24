@@ -60,6 +60,10 @@ env.FAKE_PI_SCENARIO='repeat-test';
 const guidance={id:'guide',rule:'Use npm test for release checks.'};
 save(path.join(data,'lessons','lessons.json'),{lessons:[{...guidance,scope:repo,status:'kept',owner:true,created:now,updated:now,how:'',why:'',evidence:[]}],processed:[],learning:'off'});
 thread.appliedLessons=[guidance];
+const other='77d697cc-9c02-4315-b224-10f754fc255a',worker=path.join(home,'worker');
+git('worktree','add','-q','-b','api-change',worker,'HEAD');
+writeFileSync(path.join(worker,'export.ts'),'export const retries = 8\n');
+save(path.join(data,'threads',other+'.json'),{...thread,id:other,cwd:worker,updated:now-15000,title:'Update the retry contract',messages:[{id:'y',role:'user',content:'Review the retry count.'}]});
 // Seed feature-specific history here.
 save(path.join(data,'threads',id+'.json'),thread);
 let desktop,page;
@@ -142,11 +146,21 @@ try{
  await click('Check again');await page.getByRole('heading',{name:'3 identical failures'}).waitFor();await capture('08-failures');await click('Dismiss');await page.getByText('No current matching failures.').waitFor();
  await choose('Memory');
  await page.getByLabel('New guidance').fill('Use pnpm test for release checks.');await click('Review impact');
- await page.getByText(/Used in this task/).waitFor();await capture('09-memory');
+ await page.getByText(/Used in this task/).nth(1).waitFor();await capture('09-memory');
  await click('Apply correction');await page.getByRole('button',{name:'Undo correction'}).waitFor();
  assert.equal(await page.getByLabel('New guidance').inputValue(),'Use pnpm test for release checks.');
  await click('Undo correction');await page.getByRole('button',{name:'Undo correction'}).waitFor({state:'hidden'});
  assert.equal(await page.getByLabel('New guidance').inputValue(),'Use npm test for release checks.');
+ await choose('Coordination');
+ const action=async(worker,kind,prompt)=>page.evaluate(async({worker,kind,prompt})=>{const response=await fetch('/api/threads/'+worker+'/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt})});if(!response.ok)throw Error(await response.text())},{worker,kind,prompt});
+ await action(id,'run','Monitor API release changes');
+ await action(other,'run','Monitor API retry contract');
+ await click('Check active work');
+ await page.getByText('export.ts · line 1').waitFor();await capture('10-coordination');
+ await click('Draft for api-change');await page.getByRole('button',{name:'Open unsent note'}).waitFor();
+ await click('Dismiss these edits');await page.getByText('No new overlapping edits found.').waitFor();
+ await click('Check active work');await page.getByText('No new overlapping edits found.').waitFor();
+ await action(id,'stop');await action(other,'stop');
  // Workflow assertions.
  }
 } catch(e){

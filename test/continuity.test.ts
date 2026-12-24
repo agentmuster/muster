@@ -94,3 +94,11 @@ test('correct selected drafts only, protect later edits and filter outdated chec
  assert.equal(readRecord<any>(key,{}).text,'A manual edit');
  jobs.threads.delete(t.id);
 });
+test('separate edits on different paths or base lines stay independent',async()=>{
+ const {hunks}=await import('../server/coordination.js');
+ const line=(file:string,at:number,value:string)=>hunks('diff --git a/x b/x\n+++ b/'+file+'\n@@ -'+at+' +1 @@\n-old\n+'+value);
+ const key=[...line('api',1,'one').keys()][0];
+ assert(!line('elsewhere',1,'one').has(key));
+ assert(!line('api',2,'one').has(key));
+ assert.equal(line('api',1,'two').get(key)?.after,'two');
+});

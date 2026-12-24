@@ -3,6 +3,7 @@ import {Verification} from './verification';
 import {Handoff} from './handoff';
 import {Repeated} from './repeated';
 import {Memory} from './memory';
+import {Coordination} from './coordination';
 import {ChallengePanel} from './challenge';
 import type {Challenge} from '../shared/challenge';
 import {Practice} from './practice';
@@ -16,7 +17,7 @@ import './continuity.css';
 
 type Transfer=(target:string,id:string,text:string)=>void;
 export type Tools={transfer:Transfer;thread:Thread; call:(body:Record<string,unknown>)=>Promise<any>; draft:(text:string)=>void; error:(e:Error)=>void; preview:boolean}
-const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion','Handoff','Repeated failures','Memory'] as const;
+const views=['Resume','Context recovery','Toolsmith','Share challenge','Decisions','Completion','Handoff','Repeated failures','Memory','Coordination'] as const;
 export function Continuity({thread,close,desktop,preview,transfer}:{transfer:Transfer;thread:Thread;close:()=>void;desktop:boolean;preview:boolean}){
  const [tab,setTab]=useState<string>('Resume'),[error,setError]=useState('');
  const [example,seed]=useState<Challenge>({kind:'release',open:0,approved:false,offline:true});
@@ -41,6 +42,7 @@ export function Continuity({thread,close,desktop,preview,transfer}:{transfer:Tra
  {tab==='Handoff'&&<Handoff {...tools}/>}
  {tab==='Repeated failures'&&<Repeated {...tools}/>}
  {tab==='Memory'&&<Memory {...tools}/>}
+ {tab==='Coordination'&&<Coordination {...tools}/>}
  {tab==='Resume'&&<Resume {...tools} seed={seed} />}
  </section>
 }

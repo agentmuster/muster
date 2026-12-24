@@ -112,6 +112,7 @@ export async function continuity(id:string,body:any,owner:string) {
  if(body.op==='handoff')return (await import('./handoff.js')).handoff(t,body,owner);
  if(body.op==='repeated')return (await import('./repetition.js')).repeated(t,body);
  if(body.op==='memory')return (await import('./memory.js')).memory(t,body);
+ if(body.op==='coordination')return (await import('./coordination.js')).coordination(t,body);
  if(body.op==='review')return review(t,body);
  throw Error('Unknown review action');
 }
